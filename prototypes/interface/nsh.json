@@ -1,0 +1,13 @@
+{
+  "name": "Jade",
+  "id": "community.jade.prototype",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.10.1, <0.11",
+  "appearance": "system",
+  "dependencies": {
+    "jade-interface-native": {
+      "path": "ext/jade-interface-native"
+    }
+  }
+}

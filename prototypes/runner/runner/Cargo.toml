@@ -1,0 +1,17 @@
+[package]
+name = "jade-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+rquickjs = { version = "*", default-features = false, features = ["std"] }
+wit-bindgen = "0.64.1"
+[lints.rust]
+unsafe_code = "deny"
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

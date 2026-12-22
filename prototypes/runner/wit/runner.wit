@@ -1,0 +1,11 @@
+package jade:runner@0.1.0;
+
+interface host {
+  call: func(name: string, payload: string) -> result<string, string>;
+}
+
+world runner {
+  import host;
+  export load: func(source: string) -> result<_, string>;
+  export handle: func(name: string, payload: string) -> result<string, string>;
+}

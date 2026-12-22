@@ -1,0 +1,11 @@
+{
+  "name": "VM",
+  "id": "com.example.vm",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "vm-native": {
+      "path": "ext/vm-native"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "harness"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[dependencies]
+wasmtime = { version = "51.0.1", default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p2"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

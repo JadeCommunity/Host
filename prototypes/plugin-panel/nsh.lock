@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "vm-native",
+      "version": "0.1.0",
+      "path": "ext/vm-native",
+      "module": "vm-native"
+    }
+  ]
+}
