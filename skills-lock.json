@@ -13,13 +13,6 @@
       "skillPath": "skills/rust-best-practices/SKILL.md",
       "source": "apollographql/skills",
       "sourceType": "github"
-    },
-    "unslop": {
-      "commit": "896748a3220f50b16070b065941d9abba9e9b4f3",
-      "computedHash": "304629915f4c8a94e67a467c3b4d2bfe25d092de900a08441aacf0737b7db604",
-      "skillPath": "skills/unslop/SKILL.md",
-      "source": "heydamir/unslop",
-      "sourceType": "github"
     }
   },
   "version": 2

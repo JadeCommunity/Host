@@ -2,7 +2,7 @@
 #
 # Adding one is one entry. `package` is the Cargo package and the folder of the
 # plugin in `crates/`. The folder holds `plugin.toml`. The build adds the
-# component that `plugin.toml` names, built by `devenv tasks run desktop:plugins`.
+# component that `plugin.toml` names, built by `devenv tasks run host:plugins`.
 # `files` lists the other files that the manifest names, such as an icon, as
 # paths inside the folder.
 

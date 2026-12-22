@@ -1,5 +1,5 @@
 //! Writes the JSON Schema of the protocol to its file in the repository. The
-//! devenv task `desktop:schema` runs it.
+//! devenv task `host:schema` runs it.
 
 use std::io::Write as _;
 use std::path::Path;

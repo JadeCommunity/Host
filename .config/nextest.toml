@@ -1,4 +1,4 @@
-# cargo-nextest runs the tests of desktop:test and desktop:commit, each test in its own process (T-0086).
+# cargo-nextest runs the tests of host:test and host:commit, each test in its own process (T-0086).
 experimental = ["setup-scripts"]
 
 # A line for each test that fails or is slow, not for each of the hundreds that pass.

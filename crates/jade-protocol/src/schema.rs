@@ -1,7 +1,7 @@
 //! The JSON Schema of the host protocol, generated from the types (D-0071).
 //!
 //! The repository keeps it in `crates/jade-protocol/schema`. The devenv task
-//! `desktop:schema` writes it again, and a test fails when the file differs
+//! `host:schema` writes it again, and a test fails when the file differs
 //! from what the types generate.
 
 use crate::Message;

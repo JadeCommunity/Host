@@ -2,7 +2,7 @@
 //!
 //! It reads `default-plugins.toml`, and for each plugin the `plugin.toml` in
 //! `crates/<package>` and the component that the manifest names. The
-//! components come from `devenv tasks run desktop:plugins`, which builds them
+//! components come from `devenv tasks run host:plugins`, which builds them
 //! for `wasm32-wasip2`. A build that does not find one stops and says so.
 
 use std::env;
@@ -86,7 +86,7 @@ fn generate() -> Result<(), String> {
 
 			if !path.is_file() {
 				return Err(format!(
-					"the file {name} of the default plugin {package} is not at {}. Build the default plugins first with `devenv tasks run desktop:plugins`",
+					"the file {name} of the default plugin {package} is not at {}. Build the default plugins first with `devenv tasks run host:plugins`",
 					path.display()
 				));
 			}
@@ -105,7 +105,7 @@ fn generate() -> Result<(), String> {
 	return fs::write(output.join("default_plugins.rs"), code).map_err(|error| return error.to_string());
 }
 
-/// Where `desktop:plugins` leaves the component of `package`: in the target
+/// Where `host:plugins` leaves the component of `package`: in the target
 /// directory of this build, for the same profile, under the WebAssembly target.
 ///
 /// `OUT_DIR` is inside `<target>/[<triple>/]<profile>/build`, below a folder for
