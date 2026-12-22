@@ -65,17 +65,17 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       - name: Check Format
-        run: devenv tasks run desktop:format
+        run: devenv tasks run host:format
 
       # The build of jade embeds the components of the default plugins, so they come before lint and tests (D-0084).
       - name: Build Plugins
-        run: devenv tasks run desktop:plugins
+        run: devenv tasks run host:plugins
 
       - name: Run Lint
-        run: devenv tasks run desktop:lint
+        run: devenv tasks run host:lint
 
       - name: Run Tests
-        run: devenv tasks run desktop:test
+        run: devenv tasks run host:test
 
       # A headless check that fails leaves the rendering, its element tree and an image of the changed pixels of its
       # screen there (T-0020).

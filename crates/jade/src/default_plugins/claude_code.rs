@@ -1,5 +1,5 @@
 //! The Claude Code plugin as the binary carries it: the component that
-//! `desktop:plugins` built, called through the plugin host.
+//! `host:plugins` built, called through the plugin host.
 
 use super::DEFAULT_PLUGINS;
 use jade_host::configuration::EnvironmentChanges;

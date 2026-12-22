@@ -8,7 +8,7 @@ fn compare(generated: &str, file: &Path) -> Result<(), String> {
 
 	if kept != generated {
 		return Err(format!(
-			"{} differs from the schema that the types generate. Run `devenv tasks run desktop:schema` and commit the file.",
+			"{} differs from the schema that the types generate. Run `devenv tasks run host:schema` and commit the file.",
 			file.display(),
 		));
 	}
@@ -33,7 +33,7 @@ fn a_schema_that_changed_fails_and_names_the_file() {
 	let message = compare(&changed, &file).expect_err("the schema changed");
 
 	assert!(message.contains(&file.display().to_string()), "{message}");
-	assert!(message.contains("desktop:schema"), "{message}");
+	assert!(message.contains("host:schema"), "{message}");
 }
 
 #[test]
