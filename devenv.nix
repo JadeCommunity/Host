@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   # The commands of host:format, host:lint and host:test, which host:commit runs too.
   # A bash task stops at the first command that fails, so each check is on its own line.
@@ -27,6 +27,11 @@ let
   docTests = [ "cargo" "gc" "test" "--workspace" "--exclude" "jade-plugin-claude-code" "--all-features" "--doc" ];
 in
 {
+  # The skill of this repository, only in its checkouts: the Jade workspace imports this file too.
+  pi.skills = lib.mkIf (config.devenv.root == toString ./.) {
+    host-tasks = ./skills/host-tasks;
+  };
+
   # The default plugins are WebAssembly components, and they build for this target (D-0032).
   languages.rust.targets = [ "wasm32-wasip2" ];
 
