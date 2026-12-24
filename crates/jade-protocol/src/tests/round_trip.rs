@@ -13,6 +13,7 @@ use crate::ConfigurationOptionControl;
 use crate::ConfigurationOptionIdentifier;
 use crate::ConfigurationOptionValue;
 use crate::ContentBlock;
+use crate::ContextPartKind;
 use crate::FailedPlugin;
 use crate::HostSessions;
 use crate::HostStatusResult;
@@ -182,6 +183,7 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 	assert_covers(requests[0].options.iter().map(|option| option.kind.as_str()), PermissionOptionKind::KNOWN);
 	assert_covers(questions.iter().map(|question| question.status.as_str()), QuestionStatus::KNOWN);
 	assert_covers(stop_reasons.iter().map(StopReason::as_str), StopReason::KNOWN);
+	assert_covers(samples::context_parts().iter().map(|part| part.kind.as_str()), ContextPartKind::KNOWN);
 
 	let settings = samples::plugin_settings().settings;
 
@@ -192,6 +194,7 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 	assert_string_enum_round_trip::<AgentState>(AgentState::KNOWN)?;
 	assert_string_enum_round_trip::<ConfigurationOptionCategory>(ConfigurationOptionCategory::KNOWN)?;
+	assert_string_enum_round_trip::<ContextPartKind>(ContextPartKind::KNOWN)?;
 	assert_string_enum_round_trip::<ImageMediaType>(ImageMediaType::KNOWN)?;
 	assert_string_enum_round_trip::<MessageRole>(MessageRole::KNOWN)?;
 	assert_string_enum_round_trip::<PermissionOptionKind>(PermissionOptionKind::KNOWN)?;

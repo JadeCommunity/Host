@@ -25,6 +25,8 @@ use crate::ConfigurationOptionsUpdate;
 use crate::ConfirmationAnswer;
 use crate::ConfirmationInput;
 use crate::ContentBlock;
+use crate::ContextPart;
+use crate::ContextPartKind;
 use crate::Cost;
 use crate::Diff;
 use crate::DiffIdentifier;
@@ -387,7 +389,28 @@ pub fn usage() -> Usage {
 		used_tokens: Some(52_000),
 		context_window: Some(200_000),
 		cost: Some(Cost { amount: 0.42, currency: "USD".to_owned() }),
+		parts: context_parts(),
 	};
+}
+
+/// A part of each kind, which add up to the tokens of [`usage`].
+pub fn context_parts() -> Vec<ContextPart> {
+	let part = |kind: ContextPartKind, tokens: u64| return ContextPart { kind, name: None, tokens, estimated: true };
+	let named = |kind: ContextPartKind, name: &str, tokens: u64| {
+		return ContextPart { kind, name: Some(name.to_owned()), tokens, estimated: false };
+	};
+
+	return vec![
+		part(ContextPartKind::SystemPrompt, 3_000),
+		part(ContextPartKind::SystemTools, 9_000),
+		part(ContextPartKind::McpTools, 1_000),
+		part(ContextPartKind::ProjectInstructions, 2_000),
+		part(ContextPartKind::Skills, 1_500),
+		part(ContextPartKind::Messages, 11_500),
+		part(ContextPartKind::ToolUses, 23_000),
+		named(ContextPartKind::Other, "Custom agents", 600),
+		named(ContextPartKind::Unknown("memories".to_owned()), "Memories", 400),
+	];
 }
 
 /// The times of a turn that worked for 72 seconds, and of the turn that runs.

@@ -112,6 +112,8 @@ pub use self::turn::Turn;
 pub use self::turn::TurnState;
 pub use self::turn::TurnTimes;
 pub use self::turn::TurnUpdate;
+pub use self::usage::ContextPart;
+pub use self::usage::ContextPartKind;
 pub use self::usage::Cost;
 pub use self::usage::Usage;
 pub use self::usage::UsageUpdate;
