@@ -7,6 +7,7 @@ members = [
 	"crates/jade-plugin-claude-code",
 	"crates/jade-plugin-pi",
 	"crates/jade-protocol",
+	"crates/jade-runner",
 ]
 resolver = "3"
 exclude = ["test-plugins"]
@@ -22,6 +23,7 @@ jade-client = { path = "crates/jade-client" }
 jade-host = { path = "crates/jade-host" }
 jade-protocol = { path = "crates/jade-protocol" }
 nix = { version = "0.32", default-features = false }
+rquickjs = { version = "0.15.0", default-features = false }
 rune = { git = "https://github.com/anomalyco/rune", rev = "1ad9eb0b29dea049174c870cd2b8cb42d62abb24" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1ad9eb0b29dea049174c870cd2b8cb42d62abb24" }
 rusqlite = { version = "0.44", default-features = false }
@@ -89,6 +91,20 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.regalloc2]
+opt-level = 3
+
+# The runner of plugins in JavaScript. Without optimization a plugin took more
+# than twice the time for a line of its agent (T-0098).
+[profile.dev.package.jade-runner]
+debug = false
+opt-level = 3
+
+[profile.dev.package.rquickjs-core]
+debug = false
+opt-level = 3
+
+[profile.dev.package.rquickjs-sys]
+debug = false
 opt-level = 3
 
 [profile.dev.package.target-lexicon]
