@@ -25,7 +25,7 @@ async fn connection_reports_both_ranges_and_stops_when_no_version_is_common() ->
 
 	let proxy = harness.proxy()?;
 
-	let newer = VersionRange { minimum: ProtocolVersion(2), maximum: ProtocolVersion(3) };
+	let newer = VersionRange { minimum: ProtocolVersion(3), maximum: ProtocolVersion(4) };
 	let mut configuration = harness.through_proxy();
 	configuration.versions = newer;
 

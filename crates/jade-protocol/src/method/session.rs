@@ -47,8 +47,8 @@ pub struct SessionListResult {
 	pub sequence: u64,
 }
 
-/// `session/create`: starts a session of an agent in a project, and returns
-/// it once it is in the index (T-0010, T-0011).
+/// `session/create`: starts a session of an agent, in a project or without
+/// one, and returns it once it is in the index (T-0010, T-0011).
 ///
 /// The session starts on the model that the person picked, when the
 /// parameters name one (D-0101).
@@ -68,7 +68,11 @@ impl Method for SessionCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCreateParameters {
-	pub project: ProjectIdentifier,
+	/// The project whose folder the agent runs in. Left out, the session has
+	/// no project: the agent runs in a new empty folder on the host, which no
+	/// other session uses (D-0143). The host never deletes that folder.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub project: Option<ProjectIdentifier>,
 	pub agent: AgentIdentifier,
 
 	/// The model that the session starts on, one of the models of the agent's

@@ -180,10 +180,15 @@ impl ShellState {
 		return self.agents.iter().find(|agent| agent.identifier == *identifier);
 	}
 
-	/// The name of the project that `session` belongs to, or nothing before the list of projects holds it.
+	/// The name of the project that `session` belongs to. It is empty for a session without a project (D-0143), and
+	/// before the list of projects holds the project.
 	#[must_use]
 	pub fn project_name(&self, session: &Session) -> &str {
-		return self.project(&session.project).map_or("", |project| project.name.as_str());
+		return session
+			.project
+			.as_ref()
+			.and_then(|project| self.project(project))
+			.map_or("", |project| project.name.as_str());
 	}
 
 	pub fn show_connection(&mut self, connection: ConnectionState) {

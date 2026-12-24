@@ -637,6 +637,7 @@ impl Host {
 			environment,
 			statuses.clone(),
 			Arc::new(projects),
+			state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
 			SessionOptions::default(),
 			Arc::new(store),
 		)

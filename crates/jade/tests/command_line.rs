@@ -199,7 +199,7 @@ async fn start_a_turn(client: &Client, folder: &Path) -> SessionIdentifier {
 
 	let session = client
 		.request::<SessionCreate>(&SessionCreateParameters {
-			project: project.identifier,
+			project: Some(project.identifier),
 			agent: AgentIdentifier::new("pi"),
 			model: None,
 		})

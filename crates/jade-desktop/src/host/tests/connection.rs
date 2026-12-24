@@ -200,7 +200,7 @@ async fn connection_shows_both_ranges_and_starts_no_host_when_the_version_is_not
 	let launcher = SilentLauncher { starts: Starts::default() };
 	let starts = launcher.starts.clone();
 
-	let newer = VersionRange { minimum: ProtocolVersion(2), maximum: ProtocolVersion(3) };
+	let newer = VersionRange { minimum: ProtocolVersion(3), maximum: ProtocolVersion(4) };
 	let mut configuration = configuration(directory.path());
 
 	configuration.versions = newer;

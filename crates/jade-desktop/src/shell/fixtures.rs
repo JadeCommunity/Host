@@ -174,7 +174,7 @@ pub fn session(identifier: &str, title: &str) -> Session {
 		identifier: SessionIdentifier::new(identifier),
 		agent: claude_code().identifier,
 		agent_session: None,
-		project: ProjectIdentifier::new(PROJECT),
+		project: Some(ProjectIdentifier::new(PROJECT)),
 		title: Some(title.to_owned()),
 		state: SessionState::Active,
 		waiting_for_person: false,
@@ -376,7 +376,7 @@ pub fn long_list() -> ShellState {
 			return Session {
 				identifier: SessionIdentifier::new(format!("long-{index}")),
 				agent: row.agent.identifier(),
-				project: ProjectIdentifier::new(row.project),
+				project: Some(ProjectIdentifier::new(row.project)),
 				state: row.group.state(),
 				waiting_for_person: row.group == Group::Waiting,
 				updated_at: minutes_ago(row.minutes_ago),
@@ -719,9 +719,14 @@ pub fn claude_code_multiple_choice() -> ShellState {
 #[must_use]
 pub fn open(snapshot: SessionSnapshot) -> ShellState {
 	let identifier = snapshot.details.identifier.clone();
-	let project = Project { identifier: snapshot.details.project.clone(), ..project("jade") };
-	let mut state =
-		ShellState { sessions: vec![snapshot.details.clone()], projects: vec![project], ..with_project(Vec::new()) };
+	let projects = snapshot
+		.details
+		.project
+		.iter()
+		.map(|identifier| Project { identifier: identifier.clone(), ..project("jade") })
+		.collect();
+
+	let mut state = ShellState { sessions: vec![snapshot.details.clone()], projects, ..with_project(Vec::new()) };
 
 	state.open(identifier.clone());
 	state.show_reading(

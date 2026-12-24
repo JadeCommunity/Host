@@ -30,8 +30,14 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
 /// runs the ones it lacks, and a new database runs all of them.
-const MIGRATIONS: [&str; 5] =
-	[SESSIONS_SCHEMA, LINE_COUNTS_MIGRATION, PROJECTS_SCHEMA, REQUESTS_SCHEMA, SETTINGS_SCHEMA];
+const MIGRATIONS: [&str; 6] = [
+	SESSIONS_SCHEMA,
+	LINE_COUNTS_MIGRATION,
+	PROJECTS_SCHEMA,
+	REQUESTS_SCHEMA,
+	SETTINGS_SCHEMA,
+	OPTIONAL_PROJECT_MIGRATION,
+];
 
 /// How long a write waits for another connection to the file, such as a copy
 /// that a person opened, before it fails.
@@ -122,6 +128,19 @@ CREATE TABLE settings (
 	value TEXT NOT NULL,
 	PRIMARY KEY (plugin, key)
 ) STRICT, WITHOUT ROWID;
+";
+
+/// Lets `sessions.project` be null, for a session without a project (D-0143).
+///
+/// SQLite cannot take `NOT NULL` off a column, so a new column takes the place
+/// of the old one. Building the table again would also do it, but dropping the
+/// old table deletes the caches, the transcripts and the asks of every session
+/// with it, because foreign keys are on.
+const OPTIONAL_PROJECT_MIGRATION: &str = "
+ALTER TABLE sessions ADD COLUMN optional_project TEXT;
+UPDATE sessions SET optional_project = project;
+ALTER TABLE sessions DROP COLUMN project;
+ALTER TABLE sessions RENAME COLUMN optional_project TO project;
 ";
 
 /// The kind of a row of `requests` that holds a permission request.
@@ -308,7 +327,7 @@ impl SessionStore {
 				details.identifier.as_str(),
 				details.agent.as_str(),
 				details.agent_session.as_ref().map(AgentSessionIdentifier::as_str),
-				details.project.as_str(),
+				details.project.as_ref().map(ProjectIdentifier::as_str),
 				session.plugin,
 				session.folder.as_os_str().as_bytes(),
 				details.title,
@@ -557,7 +576,7 @@ struct Row {
 	identifier: String,
 	agent: String,
 	agent_session: Option<String>,
-	project: String,
+	project: Option<String>,
 	plugin: String,
 	folder: Vec<u8>,
 	title: Option<String>,
@@ -578,7 +597,7 @@ impl Row {
 			identifier: SessionIdentifier::new(self.identifier),
 			agent: AgentIdentifier::new(self.agent),
 			agent_session: self.agent_session.map(AgentSessionIdentifier::new),
-			project: ProjectIdentifier::new(self.project),
+			project: self.project.map(ProjectIdentifier::new),
 			title: self.title,
 			state: SessionState::from(self.state),
 			// Only a running agent asks the person, and none runs yet.

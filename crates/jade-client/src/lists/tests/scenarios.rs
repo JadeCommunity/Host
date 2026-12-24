@@ -24,6 +24,7 @@ use crate::connection::tests::support::wait_until_reconnecting;
 use crate::connection::tests::support::within;
 use jade_protocol::Agent;
 use jade_protocol::AgentState;
+use jade_protocol::ProjectIdentifier;
 use jade_protocol::ProtocolVersion;
 use jade_protocol::Session;
 use jade_protocol::SessionState;
@@ -64,7 +65,7 @@ async fn lists_start_from_what_the_host_returns() -> TestResult {
 	assert_eq!(sessions.len(), 1);
 	assert_eq!(sessions[0].identifier.as_str(), "session-1");
 	assert_eq!(sessions[0].agent.to_string(), "claude-code");
-	assert_eq!(sessions[0].project.to_string(), "project-1");
+	assert_eq!(sessions[0].project.as_ref().map(ProjectIdentifier::as_str), Some("project-1"));
 	assert_eq!(sessions[0].title.as_deref(), Some("List the files"));
 	assert_eq!(sessions[0].state, SessionState::Active);
 	assert!(!sessions[0].waiting_for_person);
@@ -387,7 +388,7 @@ async fn lists_fail_when_the_host_speaks_no_common_version() -> TestResult {
 	let mut host = ListHost::recorded(1024)?;
 	host.serve(&harness.state_directory)?;
 
-	let newer = VersionRange { minimum: ProtocolVersion(2), maximum: ProtocolVersion(3) };
+	let newer = VersionRange { minimum: ProtocolVersion(3), maximum: ProtocolVersion(4) };
 	let mut configuration = harness.direct();
 	configuration.versions = newer;
 

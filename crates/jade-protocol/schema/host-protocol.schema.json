@@ -2778,8 +2778,15 @@
 					"type": "integer"
 				},
 				"project": {
-					"$ref": "#/$defs/ProjectIdentifier",
-					"description": "The project the session belongs to (D-0045)."
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ProjectIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The project the session belongs to (D-0045). Absent, the session has no\nproject, and its agent runs in a folder that the host made for this\nsession alone (D-0143)."
 				},
 				"state": {
 					"$ref": "#/$defs/SessionState"
@@ -2803,7 +2810,6 @@
 			"required": [
 				"identifier",
 				"agent",
-				"project",
 				"state",
 				"waitingForPerson",
 				"createdAt",
@@ -2948,11 +2954,18 @@
 					"description": "The model that the session starts on, one of the models of the agent's\nlist (T-0078). Without it, the agent starts on its default model."
 				},
 				"project": {
-					"$ref": "#/$defs/ProjectIdentifier"
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ProjectIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The project whose folder the agent runs in. Left out, the session has\nno project: the agent runs in a new empty folder on the host, which no\nother session uses (D-0143). The host never deletes that folder."
 				}
 			},
 			"required": [
-				"project",
 				"agent"
 			],
 			"type": "object"
@@ -5730,6 +5743,6 @@
 			}
 		}
 	},
-	"protocolVersion": 1,
+	"protocolVersion": 2,
 	"title": "Jade host protocol"
 }

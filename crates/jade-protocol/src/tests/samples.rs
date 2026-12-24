@@ -145,7 +145,7 @@ pub fn session() -> Session {
 		identifier: session_identifier(),
 		agent: AgentIdentifier::new("claude-code"),
 		agent_session: Some(AgentSessionIdentifier::new("3f0c6a52")),
-		project: ProjectIdentifier::new("01JADE0PROJECT"),
+		project: Some(ProjectIdentifier::new("01JADE0PROJECT")),
 		title: Some("List the files".to_owned()),
 		state: SessionState::Working,
 		waiting_for_person: true,

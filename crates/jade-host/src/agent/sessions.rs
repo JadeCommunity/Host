@@ -20,6 +20,7 @@ use crate::session_store::SessionIndex;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::socket::Topic;
+use crate::state::DIRECTORY_MODE;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentModel;
 use jade_protocol::AgentSessionIdentifier;
@@ -58,7 +59,11 @@ use jade_protocol::method::reason::ProjectNotFound;
 use jade_protocol::method::reason::SessionNotFound;
 use jade_protocol::method::reason::SessionNotOpen;
 use std::collections::HashMap;
+use std::fs::DirBuilder;
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
@@ -90,6 +95,11 @@ pub(super) struct Inner {
 	environment: Arc<HostEnvironment>,
 	statuses: AgentStatuses,
 	projects: Arc<dyn ProjectFolders>,
+
+	/// Holds the folder of each session without a project, named after the
+	/// session.
+	session_folders: PathBuf,
+
 	options: SessionOptions,
 	storage: Storage,
 	records: Mutex<HashMap<SessionIdentifier, Arc<SessionRecord>>>,
@@ -107,9 +117,11 @@ struct FoundAgent<'a> {
 
 impl Sessions {
 	/// The sessions of `store`, whose agents come from `plugins` and run
-	/// with `environment` (D-0043), in the folders that `projects` gives.
-	/// `statuses` tells whether an agent can start a session, and learns from a
-	/// session that an agent needs a sign-in (T-0013).
+	/// with `environment` (D-0043), in the folders that `projects` gives. A
+	/// session without a project gets a folder of its own in
+	/// `session_folders` (D-0143), which is an absolute path. `statuses` tells
+	/// whether an agent can start a session, and learns from a session that an
+	/// agent needs a sign-in (T-0013).
 	///
 	/// No agent runs yet, so a session that worked when the host stopped is
 	/// active.
@@ -122,6 +134,7 @@ impl Sessions {
 		environment: Arc<HostEnvironment>,
 		statuses: AgentStatuses,
 		projects: Arc<dyn ProjectFolders>,
+		session_folders: PathBuf,
 		options: SessionOptions,
 		store: Arc<SessionStore>,
 	) -> Result<Self, StoreError> {
@@ -153,6 +166,7 @@ impl Sessions {
 			environment,
 			statuses,
 			projects,
+			session_folders,
 			options,
 			storage,
 			records: Mutex::new(records),
@@ -164,8 +178,9 @@ impl Sessions {
 	}
 
 	/// Starts a session of `parameters.agent` in the folder of
-	/// `parameters.project`, on the model of `parameters.model` when it names
-	/// one, and returns it once its agent's process runs.
+	/// `parameters.project`, or in a new folder of its own when they name no
+	/// project (D-0143), on the model of `parameters.model` when it names one,
+	/// and returns it once its agent's process runs.
 	///
 	/// A failure after the checks, such as a plugin that fails or a program
 	/// that does not start, does not fail the call: the session shows the
@@ -179,15 +194,12 @@ impl Sessions {
 	/// when the agent's list of models does not offer the model and the effort
 	/// (T-0078).
 	pub async fn create(&self, parameters: &SessionCreateParameters) -> Result<Session, SessionCreateError> {
-		let folder = self
-			.inner
-			.projects
-			.folder(&parameters.project)
-			.ok_or_else(|| return ProjectNotFound { project: parameters.project.clone() })?;
+		let identifier = SessionIdentifier::new(random_identifier());
 
-		if !folder.is_dir() {
-			return Err(missing_folder(&parameters.project, &folder).into());
-		}
+		let folder = match &parameters.project {
+			Some(project) => self.inner.project_folder(project)?,
+			None => self.inner.session_folders.join(identifier.as_str()),
+		};
 
 		let agent = self
 			.inner
@@ -202,7 +214,7 @@ impl Sessions {
 
 		let created_at = now();
 		let details = Session {
-			identifier: SessionIdentifier::new(random_identifier()),
+			identifier: identifier.clone(),
 			agent: parameters.agent.clone(),
 			agent_session: None,
 			project: parameters.project.clone(),
@@ -216,7 +228,6 @@ impl Sessions {
 			lines_removed: 0,
 		};
 
-		let identifier = details.identifier.clone();
 		let plugin = agent.plugin.manifest().identifier.clone();
 		let record = SessionRecord::create(details, plugin, folder, &self.inner.storage);
 
@@ -265,6 +276,10 @@ impl Sessions {
 	/// opened or after its agent ended, the agent starts first, resumes the
 	/// agent's own session when the agent gave one, and gets the values of the
 	/// session's configuration options before the prompt.
+	///
+	/// When the folder of a session without a project is gone, the host makes
+	/// it again, empty. The host chose that folder, so the person could not
+	/// bring it back, and the agent finds its own history by the same path.
 	///
 	/// # Errors
 	///
@@ -532,8 +547,10 @@ impl Sessions {
 
 		let details = record.details();
 
-		if !record.folder().is_dir() {
-			return Err(missing_folder(&details.project, record.folder()).into());
+		if let Some(project) = &details.project
+			&& !record.folder().is_dir()
+		{
+			return Err(missing_folder(project, record.folder()).into());
 		}
 
 		let agent = self
@@ -580,6 +597,19 @@ impl Sessions {
 		let plugin_failures = inner.plugin_failures(record.plugin());
 
 		record.set_error(None);
+
+		if details.project.is_none()
+			&& let Err(error) = create_session_folder(record.folder())
+		{
+			let folder = record.folder().display();
+
+			record.set_error(Some(SessionError {
+				message: format!("the folder of the session, {folder}, could not be created: {error}"),
+				standard_error: Vec::new(),
+			}));
+
+			return;
+		}
 
 		let start = SessionStart {
 			session: session.clone(),
@@ -667,6 +697,20 @@ impl Inner {
 		self.statuses.sign_in_required(agent, hint);
 	}
 
+	/// The folder of a project, where a new session of it runs.
+	fn project_folder(&self, project: &ProjectIdentifier) -> Result<PathBuf, SessionCreateError> {
+		let folder = self
+			.projects
+			.folder(project)
+			.ok_or_else(|| return ProjectNotFound { project: project.clone() })?;
+
+		if !folder.is_dir() {
+			return Err(missing_folder(project, &folder).into());
+		}
+
+		return Ok(folder);
+	}
+
 	/// Takes the records of the sessions of a project out of the host, so no
 	/// request finds them.
 	fn take_records_of(&self, project: &ProjectIdentifier) -> Vec<Arc<SessionRecord>> {
@@ -674,7 +718,7 @@ impl Inner {
 
 		let identifiers: Vec<SessionIdentifier> = known
 			.iter()
-			.filter(|(_, record)| return record.details().project == *project)
+			.filter(|(_, record)| return record.details().project.as_ref() == Some(project))
 			.map(|(identifier, _)| return identifier.clone())
 			.collect();
 
@@ -772,6 +816,12 @@ fn check_offered(models: &[AgentModel], agent: &AgentIdentifier, choice: &ModelC
 	}
 
 	return Err(ModelNotOffered { agent: agent.clone(), model: choice.model.clone(), effort: choice.effort.clone() });
+}
+
+/// Creates the folder of a session without a project, which no other user can
+/// open. A folder that exists stays as it is.
+fn create_session_folder(folder: &Path) -> io::Result<()> {
+	return DirBuilder::new().recursive(true).mode(DIRECTORY_MODE).create(folder);
 }
 
 fn missing_folder(project: &ProjectIdentifier, folder: &Path) -> ProjectFolderMissing {

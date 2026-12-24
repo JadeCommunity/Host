@@ -6,7 +6,10 @@ use super::support::messages;
 use super::support::snapshot_of;
 use super::support::turn;
 use crate::session_store::SessionStore;
+use crate::session_store::StoredSession;
 use crate::socket::DEFAULT_RETENTION;
+use jade_protocol::ProjectIdentifier;
+use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
@@ -15,6 +18,11 @@ use jade_protocol::TurnState;
 use jade_protocol::Update;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// The database of a host from before sessions without a project (T-0147), as
+/// `sqlite3 .dump` writes it. The host of commit b78ecec made it: two projects
+/// with a session each, and one settled.
+const VERSION_5: &str = include_str!("fixtures/version-5.sql");
 
 fn reply(text: &str) -> Vec<(String, String)> {
 	return vec![("reply".to_owned(), text.to_owned())];
@@ -109,6 +117,73 @@ async fn a_session_stored_before_turn_times_loads_without_them() {
 	assert_eq!(snapshot.turn_times, []);
 }
 
+#[test]
+fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
+	let directory = tempfile::tempdir().expect("a temporary folder");
+	let path = directory.path().join("sessions.sqlite");
+
+	let older = rusqlite::Connection::open(&path).expect("the database opens");
+	older.execute_batch(VERSION_5).expect("the older database is written");
+	drop(older);
+
+	let store = SessionStore::open(&path).expect("the store migrates");
+	let sessions = store.sessions().expect("the sessions read");
+
+	let found: Vec<_> = sessions
+		.iter()
+		.map(|session| {
+			let details = &session.details;
+			let project = details.project.as_ref().map(ProjectIdentifier::as_str);
+
+			return (details.identifier.as_str(), project, details.state.clone(), session.sequence);
+		})
+		.collect();
+
+	assert_eq!(
+		found,
+		[
+			("79a56f9dee6e6659866462f7d30fc93f", Some("bc636df56bc0a327caa4065633de84cb"), SessionState::Settled, 5),
+			("6e148f81e928203d63ad8f898ce9db5b", Some("e234d02ea7182ddd0a5c7ea2f487155f"), SessionState::Active, 5),
+		]
+	);
+
+	for session in &sessions {
+		let cache = store.cache(&session.details.identifier).expect("the cache reads");
+		let texts: Vec<_> = messages(&cache.transcript).into_iter().map(|(_, text)| return text).collect();
+
+		assert_eq!(texts, ["Work"], "the transcript stays");
+		assert_eq!(cache.extras.turn_times.len(), 1, "the rest of the cache stays");
+	}
+
+	// The migrated database takes a session without a project, and removing a
+	// project does not reach it.
+	let without = StoredSession {
+		details: Session { project: None, ..details("without") },
+		plugin: "scripted".to_owned(),
+		folder: "/tmp".into(),
+		sequence: 0,
+	};
+
+	store.insert(&without).expect("the session is written");
+	drop(store);
+
+	let store = SessionStore::open(&path).expect("the store opens again");
+	let removed = ProjectIdentifier::new("bc636df56bc0a327caa4065633de84cb");
+	let count = store.delete_project_sessions(&removed).expect("the sessions are deleted");
+
+	let left: Vec<_> = store
+		.sessions()
+		.expect("the sessions read")
+		.into_iter()
+		.map(|session| return session.details.project)
+		.collect();
+
+	assert_eq!(count, 1);
+	assert_eq!(left.len(), 2);
+	assert!(left.contains(&None), "{left:?}");
+	assert!(left.contains(&Some(ProjectIdentifier::new("e234d02ea7182ddd0a5c7ea2f487155f"))), "{left:?}");
+}
+
 #[tokio::test]
 async fn the_index_keeps_the_details_of_a_session() {
 	let host = TestHost::new(DEFAULT_RETENTION);
@@ -145,12 +220,12 @@ fn a_database_of_a_newer_host_is_refused() {
 	let path = directory.path().join("sessions.sqlite");
 
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-	connection.pragma_update(None, "user_version", 6).expect("the version is set");
+	connection.pragma_update(None, "user_version", 7).expect("the version is set");
 	drop(connection);
 
 	let error = SessionStore::open(&path).err().expect("the store refuses the file");
 
-	assert!(error.to_string().contains("version 6"), "{error}");
+	assert!(error.to_string().contains("version 7"), "{error}");
 }
 
 #[test]

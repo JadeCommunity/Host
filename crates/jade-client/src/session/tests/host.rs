@@ -8,11 +8,11 @@ use jade_protocol::INITIALIZE_METHOD;
 use jade_protocol::InitializeResult;
 use jade_protocol::Message;
 use jade_protocol::Notification;
-use jade_protocol::ProtocolVersion;
 use jade_protocol::Response;
 use jade_protocol::RunIdentifier;
 use jade_protocol::SUBSCRIBE_METHOD;
 use jade_protocol::SUBSCRIPTION_UPDATE_METHOD;
+use jade_protocol::SUPPORTED_VERSIONS;
 use jade_protocol::SubscribeParameters;
 use jade_protocol::SubscribeResult;
 use jade_protocol::SubscriptionIdentifier;
@@ -119,7 +119,7 @@ async fn serve(
 
 		let result = match request.method.as_str() {
 			INITIALIZE_METHOD => to_value(&InitializeResult {
-				version: ProtocolVersion(1),
+				version: SUPPORTED_VERSIONS.maximum,
 				capabilities: Capabilities::default(),
 				run: run.clone(),
 			})?,

@@ -48,7 +48,7 @@ fn progress_starts_no_host_when_the_version_is_not_supported() {
 	let mut progress = Progress::default();
 	let error = NoCommonVersion {
 		client: SUPPORTED_VERSIONS,
-		host: VersionRange { minimum: ProtocolVersion(2), maximum: ProtocolVersion(2) },
+		host: VersionRange { minimum: ProtocolVersion(3), maximum: ProtocolVersion(3) },
 	};
 
 	assert!(!progress.observe(&ClientState::VersionNotSupported(error)));

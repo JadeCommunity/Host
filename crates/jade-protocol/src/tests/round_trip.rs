@@ -40,6 +40,7 @@ use crate::QuestionIdentifier;
 use crate::QuestionInput;
 use crate::QuestionStatus;
 use crate::SUPPORTED_VERSIONS;
+use crate::Session;
 use crate::SessionCreateParameters;
 use crate::SessionDeleteOutcome;
 use crate::SessionDeleteResult;
@@ -225,14 +226,17 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 	];
 
 	for model in choices {
-		assert_round_trip(&SessionCreateParameters {
-			project: project.clone(),
-			agent: AgentIdentifier::new("pi"),
-			model,
-		})?;
+		for project in [Some(project.clone()), None] {
+			assert_round_trip(&SessionCreateParameters {
+				project,
+				agent: AgentIdentifier::new("pi"),
+				model: model.clone(),
+			})?;
+		}
 	}
 
 	assert_round_trip(&samples::session())?;
+	assert_round_trip(&Session { project: None, ..samples::session() })?;
 	assert_round_trip(&SessionParameters { session: session() })?;
 	assert_round_trip(&SessionPromptParameters { session: session(), prompt: samples::prompt() })?;
 	assert_round_trip(&SessionPromptResult { message: MessageIdentifier::new("message-0") })?;

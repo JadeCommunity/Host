@@ -36,8 +36,11 @@ pub struct Session {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub agent_session: Option<AgentSessionIdentifier>,
 
-	/// The project the session belongs to (D-0045).
-	pub project: ProjectIdentifier,
+	/// The project the session belongs to (D-0045). Absent, the session has no
+	/// project, and its agent runs in a folder that the host made for this
+	/// session alone (D-0143).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub project: Option<ProjectIdentifier>,
 
 	/// The title, once the agent or the person gave one.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
