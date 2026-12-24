@@ -2,8 +2,10 @@
 //!
 //! A host that runs as a service starts with almost no `PATH`. At start it runs
 //! the login shell of the user's account once and reads the environment the
-//! shell builds, so that it finds the agents the person installed. When the
-//! shell fails or takes too long, the host falls back to its own environment.
+//! shell builds, so that it finds the agents the person installed. The shell
+//! starts as in a new window of the terminal, and not with what the host
+//! inherited (T-0158). When the shell fails or takes too long, the host falls
+//! back to its own environment.
 
 use crate::configuration::EnvironmentChanges;
 use std::collections::BTreeMap;
@@ -15,6 +17,7 @@ pub use self::error::CaptureError;
 pub use self::shell::DEFAULT_TIMEOUT;
 
 mod error;
+mod login;
 mod program;
 mod shell;
 
@@ -64,7 +67,8 @@ impl HostEnvironment {
 	}
 
 	/// Like [`capture`](Self::capture), with the environment of the service
-	/// given by the caller.
+	/// given by the caller. The shell gets only what belongs to the login
+	/// session from it, such as the language and `SSH_AUTH_SOCK`.
 	#[must_use]
 	pub fn capture_with(
 		options: &CaptureOptions,

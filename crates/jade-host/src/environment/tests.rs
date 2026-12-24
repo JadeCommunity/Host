@@ -85,6 +85,63 @@ fn agent_only_on_the_shell_path_is_found() -> TestResult {
 	return Ok(());
 }
 
+/// What a host that a devenv shell started inherits, and what the login
+/// session of the person gives it.
+#[test]
+fn shell_starts_with_the_login_session_and_not_with_what_the_host_inherited() -> TestResult {
+	let folder = tempfile::tempdir()?;
+	let shell = executable(folder.path(), "fake-shell", &format!("export JADE_DIRECTORY=\"$PWD\"\n{RUN_SCRIPT}"))?;
+	let home = folder.path().canonicalize()?.display().to_string();
+
+	let service: BTreeMap<String, String> = [
+		("HOME", home.as_str()),
+		("PATH", "/checkout/.devenv/profile/bin:/usr/bin:/bin"),
+		("SHELL", "/checkout/bash"),
+		("TMPDIR", "/checkout/temporary"),
+		("DEVENV_ROOT", "/checkout"),
+		("JADE_STATE_DIRECTORY", "/checkout/state"),
+		("LANG", "pt_BR.UTF-8"),
+		("LC_CTYPE", "UTF-8"),
+		("SSH_AUTH_SOCK", "/run/agent"),
+	]
+	.map(|(name, value)| return (name.to_owned(), value.to_owned()))
+	.into();
+
+	let environment = retry_while_busy(
+		|| {
+			return HostEnvironment::capture_with(
+				&options(shell.clone(), Duration::from_secs(10)),
+				&EnvironmentChanges::default(),
+				service.clone(),
+			);
+		},
+		|environment| return matches!(environment.fallback(), Some(CaptureError::Spawn { .. })),
+	);
+
+	assert_eq!(environment.fallback(), None);
+
+	let value = |name: &str| return environment.variables().get(name).map(String::as_str);
+	let shell = shell.display().to_string();
+	let user = command_output("/usr/bin/id", &["-un"]);
+
+	for name in ["DEVENV_ROOT", "JADE_STATE_DIRECTORY"] {
+		assert_eq!(value(name), None, "{name}");
+	}
+
+	assert!(!value("PATH").is_some_and(|path| return path.contains("/checkout")), "{:?}", value("PATH"));
+	assert_ne!(value("TMPDIR"), Some("/checkout/temporary"));
+	assert_eq!(value("HOME"), Some(home.as_str()));
+	assert_eq!(value("JADE_DIRECTORY"), Some(home.as_str()), "the shell starts in the home folder");
+	assert_eq!(value("SHELL"), Some(shell.as_str()));
+	assert_eq!(value("USER"), user.as_deref().map(str::trim));
+	assert_eq!(value("LOGNAME"), user.as_deref().map(str::trim));
+	assert_eq!(value("LANG"), Some("pt_BR.UTF-8"));
+	assert_eq!(value("LC_CTYPE"), Some("UTF-8"));
+	assert_eq!(value("SSH_AUTH_SOCK"), Some("/run/agent"));
+
+	return Ok(());
+}
+
 #[test]
 fn changes_replace_and_remove_variables() -> TestResult {
 	let folder = tempfile::tempdir()?;
