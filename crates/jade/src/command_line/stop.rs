@@ -15,14 +15,14 @@ use tokio::time::timeout;
 /// and a host built before this command stops too.
 pub(super) async fn stop(arguments: &StateDirectoryArguments) -> Result<(), StopError> {
 	let state_directory = arguments.resolve().ok_or(StopError::NoStateDirectory)?;
-	let socket = socket_path_in(&state_directory);
+	let socket = socket_path_in(&state_directory.path);
 
-	let found = timeout(PATIENCE, host::find(&state_directory))
+	let found = timeout(PATIENCE, host::find(&state_directory.path))
 		.await
 		.map_err(|_| return HostError::TimedOut { socket: socket.clone(), seconds: PATIENCE.as_secs() })??;
 
 	let Host::Serving { process, .. } = found else {
-		return Err(StopError::NoHost { state_directory, socket });
+		return Err(StopError::NoHost { state_directory: state_directory.path, socket });
 	};
 
 	return Ok(host::stop(&state_directory, process).await?);

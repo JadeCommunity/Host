@@ -46,20 +46,21 @@ const FILE_MODE: u32 = 0o600;
 /// leads a process group of its own, reads nothing, and appends its output to
 /// the log of the state directory.
 pub(super) async fn restart(arguments: &ServeArguments) -> Result<(), RestartError> {
-	let state_directory = arguments.state.resolve().ok_or(RestartError::NoStateDirectory)?;
-	let socket = socket_path_in(&state_directory);
+	let chosen = arguments.state.resolve().ok_or(RestartError::NoStateDirectory)?;
+	let state_directory = &chosen.path;
+	let socket = socket_path_in(state_directory);
 	let timed_out = |_| return HostError::TimedOut { socket: socket.clone(), seconds: PATIENCE.as_secs() };
 
-	let found = timeout(PATIENCE, host::find(&state_directory)).await.map_err(timed_out)??;
+	let found = timeout(PATIENCE, host::find(state_directory)).await.map_err(timed_out)??;
 
 	if let Host::Serving { process, .. } = found {
-		host::stop(&state_directory, process).await?;
+		host::stop(&chosen, process).await?;
 	}
 
-	let log = Log::open(&state_directory)?;
-	let mut child = start(arguments, &state_directory, &log)?;
+	let log = Log::open(state_directory)?;
+	let mut child = start(arguments, state_directory, &log)?;
 
-	let status = timeout(PATIENCE, answer(&state_directory, &mut child, &log))
+	let status = timeout(PATIENCE, answer(state_directory, &mut child, &log))
 		.await
 		.map_err(timed_out)??;
 

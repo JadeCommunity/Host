@@ -29,7 +29,7 @@ pub enum CommandLineError {
 #[derive(Debug, Error)]
 pub enum ServeError {
 	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, XDG_STATE_HOME or HOME")]
+	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
 	NoStateDirectory,
 
 	#[error("the configuration: {0}")]
@@ -102,7 +102,7 @@ pub enum HostError {
 #[derive(Debug, Error)]
 pub enum StatusError {
 	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, XDG_STATE_HOME or HOME")]
+	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
 	NoStateDirectory,
 
 	/// Nothing listens on the socket of the state directory.
@@ -123,7 +123,7 @@ pub enum StatusError {
 #[derive(Debug, Error)]
 pub enum StopError {
 	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, XDG_STATE_HOME or HOME")]
+	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
 	NoStateDirectory,
 
 	/// Nothing listens on the socket of the state directory.
@@ -138,7 +138,7 @@ pub enum StopError {
 #[derive(Debug, Error)]
 pub enum RestartError {
 	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, XDG_STATE_HOME or HOME")]
+	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
 	NoStateDirectory,
 
 	#[error(transparent)]
