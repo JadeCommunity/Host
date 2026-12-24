@@ -10,6 +10,7 @@ use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
 use jade_host::plugin::PluginOptions;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// An environment that runs no shell, so that the test needs nothing from the machine.
@@ -24,7 +25,7 @@ fn every_default_plugin_loads_with_no_plugin_folder() {
 	let host = PluginHost::load_with_defaults(
 		DEFAULT_PLUGINS,
 		None,
-		PluginOptions::new(PluginLimits::default(), environment()),
+		PluginOptions::new(PluginLimits::default(), environment()).with_runner(RUNNER),
 	)
 	.expect("the plugin host loads");
 
@@ -41,7 +42,7 @@ fn default_plugins_load_next_to_an_empty_state_directory() {
 	let host = PluginHost::load_with_defaults(
 		DEFAULT_PLUGINS,
 		Some(state.path()),
-		PluginOptions::new(PluginLimits::default(), environment()),
+		PluginOptions::new(PluginLimits::default(), environment()).with_runner(RUNNER),
 	)
 	.expect("the plugin host loads");
 
@@ -81,18 +82,20 @@ async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
 	assert_eq!(status.version.as_deref(), Some("test"));
 }
 
+/// An archive has the files of a plugin and nothing else, so what the build
+/// embeds is what the manifest names.
 #[test]
-fn every_default_plugin_carries_the_component_its_manifest_names() {
+fn every_default_plugin_carries_the_files_its_manifest_names() {
 	for plugin in DEFAULT_PLUGINS {
 		let manifest = Manifest::parse(plugin.manifest()).expect("a valid manifest");
-		let component = manifest.component.expect("a default plugin has a component");
-
-		let file = plugin
-			.files()
+		let icons = manifest
+			.agents
 			.iter()
-			.find(|file| return std::path::Path::new(file.path()) == component)
-			.expect("the component is in the binary");
+			.filter_map(|agent| return agent.icon.as_ref().map(PathBuf::from));
+		let named: BTreeSet<PathBuf> = manifest.server.into_iter().chain(icons).collect();
+		let carried: BTreeSet<PathBuf> = plugin.files().iter().map(|file| return PathBuf::from(file.path())).collect();
 
-		assert!(!file.contents().is_empty(), "{}", plugin.name());
+		assert_eq!(carried, named, "{}", plugin.name());
+		assert!(plugin.files().iter().all(|file| return !file.contents().is_empty()), "{}", plugin.name());
 	}
 }

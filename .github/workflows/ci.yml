@@ -65,8 +65,9 @@ jobs:
       - name: Check Format
         run: devenv tasks run host:format
 
-      # The build of jade embeds the components of the default plugins, so they come before lint and tests (D-0084).
-      - name: Build Plugins
+      # The build of jade embeds the default plugins and their runner, so they come before lint and tests (D-0084). This
+      # step downloads the plugins of the release, and builds the runner.
+      - name: Get Plugins
         run: devenv tasks run host:plugins
 
       - name: Run Lint

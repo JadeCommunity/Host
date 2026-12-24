@@ -3,8 +3,6 @@ members = [
 	"crates/jade",
 	"crates/jade-default-plugins",
 	"crates/jade-host",
-	"crates/jade-plugin-claude-code",
-	"crates/jade-plugin-pi",
 	"crates/jade-protocol",
 	"crates/jade-runner",
 ]
@@ -19,6 +17,7 @@ license = "MIT"
 [workspace.dependencies]
 clap = { version = "4", default-features = false }
 humantime = "2"
+jade-default-plugins = { path = "crates/jade-default-plugins" }
 jade-host = { path = "crates/jade-host" }
 jade-protocol = { path = "crates/jade-protocol" }
 nix = { version = "0.32", default-features = false }
@@ -49,7 +48,7 @@ pedantic = { level = "warn", priority = -1 }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
-# A debug host compiles its default plugins with Cranelift at start. Without
+# A debug host compiles the runner of its plugins with Cranelift at start. Without
 # optimization that took 13 seconds, so the compiler and what it uses run
 # optimized in the dev profile too (T-0052).
 [profile.dev.package.cranelift-assembler-x64]

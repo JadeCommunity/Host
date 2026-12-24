@@ -14,7 +14,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
 
 [build-dependencies]
-toml.workspace = true
+jade-default-plugins.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

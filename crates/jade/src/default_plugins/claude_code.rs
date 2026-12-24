@@ -1,7 +1,12 @@
-//! The Claude Code plugin as the binary carries it: the component that
-//! `host:plugins` built, called through the plugin host.
+//! The Claude Code plugin as the binary carries it, called through the plugin
+//! host.
+//!
+//! Plugins plays the recordings of Claude Code through the plugin, in the
+//! runner of a pinned revision of Host. These tests show that it works in this
+//! one, under the limits of the host.
 
 use super::DEFAULT_PLUGINS;
+use super::RUNNER;
 use jade_host::configuration::EnvironmentChanges;
 use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
@@ -17,12 +22,12 @@ use jade_host::plugin::SignIn;
 use jade_host::plugin::VersionSupport;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
-use jade_protocol::ConfigurationOptionIdentifier;
 use jade_protocol::PermissionOptionIdentifier;
-use jade_protocol::PermissionRequestIdentifier;
 use jade_protocol::Plan;
-use jade_protocol::QuestionIdentifier;
+use jade_protocol::PromptContent;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::StopReason;
+use jade_protocol::TextContent;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -39,11 +44,6 @@ const AGENT: &str = "claude-code";
 /// How long a test may take before it fails, so that one that hangs does not stop the run.
 const TEST_LIMIT: Duration = Duration::from_secs(120);
 
-/// The folder of the recordings, which the tests of the plugin replay without the component.
-fn recordings() -> PathBuf {
-	return Path::new(env!("CARGO_MANIFEST_DIR")).join("../jade-plugin-claude-code/recordings");
-}
-
 /// A host with the default plugins, whose PATH is `path`.
 fn host(path: &Path) -> (PluginHost, HostEnvironment) {
 	let options = CaptureOptions { shell: Some(PathBuf::from("/nonexistent/shell")), ..CaptureOptions::default() };
@@ -51,9 +51,8 @@ fn host(path: &Path) -> (PluginHost, HostEnvironment) {
 	let environment = HostEnvironment::capture_with(&options, &EnvironmentChanges::default(), service.clone());
 	let for_host = HostEnvironment::capture_with(&options, &EnvironmentChanges::default(), service);
 
-	let host =
-		PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, PluginOptions::new(PluginLimits::default(), for_host))
-			.expect("the plugin host loads");
+	let plugin_options = PluginOptions::new(PluginLimits::default(), for_host).with_runner(RUNNER);
+	let host = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, plugin_options).expect("the plugin host loads");
 
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
 
@@ -168,176 +167,127 @@ async fn claude_code_older_than_the_oldest_supported_version_needs_an_update() {
 	assert!(hint.contains("2.1.332"), "{hint}");
 }
 
+/// The answer of Claude Code to the request `request` of the driver.
+fn answer(request: &str, response: &Value) -> String {
+	return json!({
+		"type": "control_response",
+		"response": { "subtype": "success", "request_id": request, "response": response },
+	})
+	.to_string();
+}
+
+/// The answer to `initialize`, with one model.
+fn models() -> String {
+	let model = json!({ "value": "default", "displayName": "Default", "supportedEffortLevels": ["low", "high"] });
+
+	return answer("jade-1", &json!({ "models": [model], "current_permission_mode": "plan" }));
+}
+
 #[tokio::test]
-async fn claude_code_lists_what_it_offers_through_the_component_as_the_recording_expects() {
+async fn claude_code_lists_its_models_and_its_permission_modes() {
 	let folder = folder_with_claude("2.1.339 (Claude Code)");
 	let (host, _) = host(folder.path());
 	let plugin = claude_code(&host);
 
-	let text = fs::read_to_string(recordings().join("models.jsonl")).expect("the recording");
-	let events: Vec<Value> = text
-		.lines()
-		.map(|line| return serde_json::from_str(line).expect("an event is JSON"))
-		.collect();
-
 	let listing = within(plugin.list_models(AGENT)).await.expect("the driver gives the listing");
 	let launch = plugin.listing_launch(AGENT, &listing).expect("the plugin declares the agent");
-	let input: Vec<Value> = listing
-		.input
-		.split(|byte| return *byte == b'\n')
-		.filter(|frame| return !frame.is_empty())
-		.map(|frame| return serde_json::from_slice(frame).expect("each frame is JSON"))
-		.collect();
 
 	assert_eq!(launch.program, "claude");
-	assert_eq!(json!(launch.arguments), events[0]["arguments"]);
-	assert_eq!(json!(input), events[0]["input"]);
-	assert!(listing.input.ends_with(b"\n"), "the last frame ends with a line feed");
+	assert!(launch.arguments.contains(&"--no-session-persistence".to_owned()), "{:?}", launch.arguments);
+	assert!(listing.input.ends_with(b"\n"), "the last message ends with a line feed");
 
-	// The lines go to the component in order, as in a run, since it reads the effort before the models.
-	for (index, event) in events.iter().enumerate().skip(1) {
-		let offer = within(plugin.on_listing_output(AGENT, &event["line"].to_string()))
-			.await
-			.expect("the line translates");
+	// The driver reads the effort before the models, so both lines go to the same instance.
+	let settings = answer("jade-settings", &json!({ "applied": { "effort": "high" } }));
+	let nothing = within(plugin.on_listing_output(AGENT, &settings))
+		.await
+		.expect("the line translates");
+	let offer = within(plugin.on_listing_output(AGENT, &models()))
+		.await
+		.expect("the line translates")
+		.expect("the offer comes with the models");
 
-		assert_eq!(json!(offer), event["offer"], "event {index}");
-	}
+	assert_eq!(nothing, None);
+	assert_eq!(offer.models[0].value, "default");
+	assert_eq!(offer.models[0].default_effort.as_deref(), Some("high"));
+	assert_eq!(offer.default_mode.as_deref(), Some("plan"));
 }
 
-/// The start of a session as the `start` member of an event of a recording says.
-fn session_start(start: &Value) -> SessionStart {
-	return SessionStart {
-		session: SessionIdentifier::new("session-1"),
-		agent: AgentIdentifier::new(AGENT),
-		folder: "/work/project".to_owned(),
-		agent_session: start
-			.get("agentSession")
-			.and_then(Value::as_str)
-			.map(AgentSessionIdentifier::new),
-		plan: start
-			.get("plan")
-			.map_or_default(|plan| return serde_json::from_value::<Plan>(plan.clone()).expect("a plan")),
-		model: start
-			.get("model")
-			.map(|model| return serde_json::from_value(model.clone()).expect("a model")),
-		mode: start.get("mode").and_then(Value::as_str).map(str::to_owned),
-	};
-}
-
-fn driver_command(command: &Value) -> DriverCommand {
-	if command == "cancel" {
-		return DriverCommand::Cancel;
-	}
-
-	if let Some(prompt) = command.get("prompt") {
-		return DriverCommand::Prompt(serde_json::from_value(prompt.clone()).expect("a prompt"));
-	}
-
-	if let Some(answer) = command.get("answerPermission") {
-		return DriverCommand::AnswerPermission {
-			request: PermissionRequestIdentifier::new(answer["request"].as_str().expect("a request")),
-			option: PermissionOptionIdentifier::new(answer["option"].as_str().expect("an option")),
-		};
-	}
-
-	if let Some(answer) = command.get("answerQuestion") {
-		return DriverCommand::AnswerQuestion {
-			question: QuestionIdentifier::new(answer["question"].as_str().expect("a question")),
-			answer: serde_json::from_value(answer["answer"].clone()).expect("an answer"),
-		};
-	}
-
-	if let Some(change) = command.get("changeConfiguration") {
-		return DriverCommand::ChangeConfiguration {
-			option: ConfigurationOptionIdentifier::new(change["option"].as_str().expect("an option")),
-			value: serde_json::from_value(change["value"].clone()).expect("a value"),
-		};
-	}
-
-	panic!("a command of a recording: {command}");
-}
-
-/// An action of the host's decoded form as the recordings store it.
-fn stored(action: &DriverAction) -> Value {
-	return match action {
-		DriverAction::Emit(update) => json!({ "emit": update }),
-		DriverAction::Write(bytes) => {
-			let line = std::str::from_utf8(bytes).expect("the driver writes text");
-
-			assert!(line.ends_with('\n'), "a frame ends with a line feed");
-
-			json!({ "write": serde_json::from_str::<Value>(line).expect("the driver writes JSON") })
-		}
-		DriverAction::AskPermission(request) => json!({ "askPermission": request }),
-		DriverAction::AskQuestion(question) => json!({ "askQuestion": question }),
-		DriverAction::EndTurn(reason) => json!({ "endTurn": reason }),
-		DriverAction::SignInRequired(hint) => json!({ "signInRequired": hint }),
-		DriverAction::Stop => json!("stop"),
-	};
-}
-
-/// What the component does for one event of a recording.
-async fn translate(plugin: &Plugin, event: &Value) -> Vec<DriverAction> {
-	let session = SessionIdentifier::new("session-1");
-
-	if let Some(start) = event.get("start") {
-		let launch = within(plugin.start_session(&session_start(start)))
-			.await
-			.expect("the session starts");
-
-		let arguments: Vec<String> = serde_json::from_value(event["arguments"].clone()).expect("arguments");
-		let environment: BTreeMap<String, String> =
-			serde_json::from_value(event["environment"].clone()).expect("an environment");
-
-		assert_eq!(launch.arguments, arguments);
-		assert_eq!(launch.environment, environment);
-
-		return launch.actions;
-	}
-
-	if let Some(frame) = event.get("line") {
-		return within(plugin.on_output(&session, &frame.to_string()))
-			.await
-			.expect("the line translates");
-	}
-
-	if let Some(command) = event.get("command") {
-		return within(plugin.on_command(&session, &driver_command(command)))
-			.await
-			.expect("the command translates");
-	}
-
-	panic!("an event of a recording: {event}");
-}
-
+/// A turn in which Claude Code asks for permission. The person answers, and
+/// nothing before that writes an answer (D-0034).
 #[tokio::test]
-async fn the_component_translates_every_recording_as_the_plugin_does() {
+async fn claude_code_asks_the_person_before_it_runs_a_command() {
 	let empty = tempfile::tempdir().expect("a temporary folder");
-
-	// `models.jsonl` is a listing of the models, not a session, and has a test of its own.
-	let mut names: Vec<PathBuf> = fs::read_dir(recordings())
-		.expect("the folder of recordings")
-		.map(|entry| return entry.expect("an entry").path())
-		.filter(|path| return path.extension().is_some_and(|extension| return extension == "jsonl"))
-		.filter(|path| return path.file_stem().is_none_or(|stem| return stem != "models"))
-		.collect();
-
-	names.sort();
-
-	assert!(names.len() >= 9, "{names:?}");
-
-	// One instance plays every recording, as a host runs many sessions in one. Starting a session resets it.
 	let (host, _) = host(empty.path());
 	let plugin = claude_code(&host);
+	let session = SessionIdentifier::new("session-1");
 
-	for path in names {
-		let text = fs::read_to_string(&path).expect("the recording");
+	let start = SessionStart {
+		session: session.clone(),
+		agent: AgentIdentifier::new(AGENT),
+		folder: "/work/project".to_owned(),
+		agent_session: Some(AgentSessionIdentifier::new("claude-1")),
+		plan: Plan::default(),
+		model: None,
+		mode: Some("plan".to_owned()),
+	};
 
-		for (index, line) in text.lines().enumerate() {
-			let event: Value = serde_json::from_str(line).expect("an event is JSON");
-			let actions: Vec<Value> = translate(plugin, &event).await.iter().map(stored).collect();
+	let launch = within(plugin.start_session(&start)).await.expect("the session starts");
 
-			assert_eq!(Value::Array(actions), event["actions"], "{}, event {index}", path.display());
-		}
+	assert_eq!(launch.arguments[launch.arguments.len() - 4..], ["--resume", "claude-1", "--permission-mode", "plan"]);
+	assert_eq!(launch.environment.get("CLAUDE_CODE_ENABLE_TODO_TOOLS").map(String::as_str), Some("1"));
+
+	let prompt = DriverCommand::Prompt(vec![PromptContent::Text(TextContent::new("List the files."))]);
+	let prompted = within(plugin.on_command(&session, &prompt))
+		.await
+		.expect("the prompt translates");
+
+	assert!(matches!(prompted.as_slice(), [DriverAction::Write(_)]), "{prompted:?}");
+
+	let input = json!({ "command": "ls" });
+	let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": input });
+	let request = json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": input, "tool_use_id": "toolu_1" });
+	let mut asked = Vec::new();
+
+	for line in [
+		json!({ "type": "assistant", "message": { "id": "msg_1", "content": [call] } }),
+		json!({ "type": "control_request", "request_id": "request-1", "request": request }),
+	] {
+		asked.extend(
+			within(plugin.on_output(&session, &line.to_string()))
+				.await
+				.expect("the line translates"),
+		);
 	}
+
+	let [DriverAction::Emit(_), DriverAction::Emit(_), DriverAction::AskPermission(permission)] = asked.as_slice()
+	else {
+		panic!("the tool call, its wait and the request: {asked:?}");
+	};
+
+	assert_eq!(permission.title, "Run ls");
+
+	let allow = DriverCommand::AnswerPermission {
+		request: permission.identifier.clone(),
+		option: PermissionOptionIdentifier::new("allow"),
+	};
+
+	let allowed = within(plugin.on_command(&session, &allow))
+		.await
+		.expect("the answer translates");
+
+	let Some(DriverAction::Write(bytes)) = allowed.first() else {
+		panic!("the answer goes to Claude Code: {allowed:?}");
+	};
+
+	let written: Value = serde_json::from_slice(bytes).expect("the driver writes JSON");
+
+	assert_eq!(written["response"]["request_id"], "request-1");
+	assert_eq!(written["response"]["response"], json!({ "behavior": "allow", "updatedInput": input }));
+
+	let result = json!({ "type": "result", "subtype": "success", "is_error": false, "stop_reason": "end_turn" });
+	let ended = within(plugin.on_output(&session, &result.to_string()))
+		.await
+		.expect("the line translates");
+
+	assert_eq!(ended.last(), Some(&DriverAction::EndTurn(Some(StopReason::TurnEnded))));
 }

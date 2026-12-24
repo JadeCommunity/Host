@@ -367,7 +367,7 @@ fn command_line_status_of_a_running_host() {
 	assert!(report.contains("  claude-code 0.1.0"), "{report}");
 }
 
-/// A debug host compiles the default plugins before it listens. Without
+/// A debug host compiles the runner of its plugins before it listens. Without
 /// optimized wasmtime and Cranelift in the dev profile, it took 13 seconds
 /// (T-0052). It takes about one second now, so this limit leaves room for a
 /// slow CI runner and fails when the optimization is lost.

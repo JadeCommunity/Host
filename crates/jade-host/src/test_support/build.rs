@@ -42,7 +42,7 @@ pub fn build_test_program(name: &str, binary: &str) -> PathBuf {
 	return target.join(format!("debug/{binary}"));
 }
 
-/// The runner of the plugins in JavaScript, which `host:plugins` built.
+/// The runner of the plugins in JavaScript, which `host:runner` built.
 pub fn runner_component() -> &'static [u8] {
 	static COMPONENT: OnceLock<Vec<u8>> = OnceLock::new();
 
@@ -50,7 +50,7 @@ pub fn runner_component() -> &'static [u8] {
 		let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/wasm32-wasip2/debug/jade_runner.wasm");
 
 		return fs::read(&path).unwrap_or_else(|error| {
-			panic!("{}: {error}. Build it with `devenv tasks run host:plugins`", path.display())
+			panic!("{}: {error}. Build it with `devenv tasks run host:runner`", path.display())
 		});
 	});
 }
