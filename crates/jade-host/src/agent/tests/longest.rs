@@ -115,3 +115,12 @@ async fn the_longest_line_of_an_agent_fits_in_its_plugin() {
 	// An emoji has two characters in JavaScript.
 	assert_eq!(length_of_the_reply(&script, &[text("Hi")]).await, length + 2);
 }
+
+#[tokio::test]
+async fn a_session_goes_on_without_a_line_that_is_too_long_for_its_plugin() {
+	let too_long = json!({ "type": "text", "text": "a".repeat(OUTPUT_LINE_BYTES) });
+	let next = json!({ "type": "text", "text": "next" });
+	let script = json!({ "prompt": [print(&too_long), print(&next), done("turnEnded")] });
+
+	assert_eq!(length_of_the_reply(&script, &[text("Hi")]).await, 4);
+}

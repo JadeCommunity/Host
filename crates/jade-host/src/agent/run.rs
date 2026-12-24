@@ -241,14 +241,6 @@ impl Run {
 
 		self.started = true;
 
-		if line.truncated {
-			self.fail(format!(
-				"the agent wrote a line longer than {OUTPUT_LINE_BYTES} bytes, which the host cannot pass to its plugin"
-			));
-
-			return;
-		}
-
 		if !self.plugin_usable || self.ending == Some(Ending::Failed) {
 			return;
 		}
@@ -257,6 +249,14 @@ impl Run {
 		let Some(plugin) = plugins.plugin(self.record.plugin()) else {
 			return;
 		};
+
+		// The long lines of an agent repeat what came before, such as every message of a run with its images. The
+		// session goes on without them.
+		if line.truncated {
+			plugin.miss_output(self.record.identifier(), OUTPUT_LINE_BYTES);
+
+			return;
+		}
 
 		let result = plugin.on_output(self.record.identifier(), &line.text).await;
 		self.settle(result);
