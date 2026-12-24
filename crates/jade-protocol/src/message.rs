@@ -1,4 +1,5 @@
 use crate::Frame;
+use crate::MAXIMUM_PAYLOAD_LENGTH;
 use crate::error_code;
 use schemars::JsonSchema;
 use schemars::Schema;
@@ -8,7 +9,14 @@ use serde::Deserializer;
 use serde::Serialize;
 use serde::Serializer;
 use serde::de::Error as _;
+#[cfg(feature = "framing")]
+use serde::de::IgnoredAny;
+#[cfg(feature = "framing")]
+use serde::de::MapAccess;
+#[cfg(feature = "framing")]
+use serde::de::Visitor;
 use serde_json::Value;
+use serde_json::json;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -56,6 +64,50 @@ impl JsonSchema for JSONRPCVersion {
 pub enum RequestIdentifier {
 	Number(i64),
 	Text(String),
+}
+
+#[cfg(feature = "framing")]
+impl RequestIdentifier {
+	/// The identifier of the request whose JSON begins with `beginning`. Nothing
+	/// when the member `id` does not end in it.
+	pub(crate) fn at_the_beginning_of(beginning: &[u8]) -> Option<Self> {
+		let mut identifier = None;
+
+		// The JSON is cut, so this always fails, after the member was found or not.
+		let _ = serde_json::Deserializer::from_slice(beginning).deserialize_map(FindIdentifier(&mut identifier));
+
+		return identifier;
+	}
+}
+
+/// Reads the members of a message up to its identifier.
+#[cfg(feature = "framing")]
+struct FindIdentifier<'a>(&'a mut Option<RequestIdentifier>);
+
+#[cfg(feature = "framing")]
+impl<'de> Visitor<'de> for FindIdentifier<'_> {
+	type Value = ();
+
+	fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		return formatter.write_str("a message");
+	}
+
+	fn visit_map<A>(self, mut members: A) -> Result<(), A::Error>
+	where
+		A: MapAccess<'de>,
+	{
+		while let Some(name) = members.next_key::<String>()? {
+			if name == "id" {
+				*self.0 = Some(members.next_value()?);
+
+				return Ok(());
+			}
+
+			members.next_value::<IgnoredAny>()?;
+		}
+
+		return Ok(());
+	}
 }
 
 /// A JSON-RPC 2.0 request.
@@ -131,6 +183,18 @@ impl ErrorObject {
 		self.data = Some(data);
 
 		return self;
+	}
+
+	/// The error for a message of `length` bytes, which no frame carries
+	/// ([`Frame::excessive_length`]). It has the code
+	/// [`MESSAGE_TOO_LONG`](error_code::MESSAGE_TOO_LONG).
+	#[must_use]
+	pub fn message_too_long(length: usize) -> Self {
+		return Self::new(
+			error_code::MESSAGE_TOO_LONG,
+			format!("the message has {length} bytes, and a frame holds at most {MAXIMUM_PAYLOAD_LENGTH}"),
+		)
+		.with_data(json!({ "length": length, "maximum": MAXIMUM_PAYLOAD_LENGTH }));
 	}
 }
 

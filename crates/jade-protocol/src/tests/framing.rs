@@ -76,15 +76,62 @@ async fn a_stream_that_ends_inside_a_frame_is_an_error() {
 	assert!(!error.is_recoverable());
 }
 
+/// The text of a frame that is one byte too long and begins with `beginning`.
+fn too_long(beginning: &str) -> String {
+	return format!("{beginning}{}", "a".repeat(MAXIMUM_PAYLOAD_LENGTH + 1 - beginning.len()));
+}
+
 #[tokio::test]
-async fn a_frame_longer_than_the_maximum_is_refused_before_its_payload_is_read() {
-	let bytes = raw_frame(MAXIMUM_PAYLOAD_LENGTH + 1, 0, &[]);
-	let mut reader = bytes.as_slice();
+async fn a_frame_longer_than_the_maximum_names_its_request_and_leaves_the_stream_at_the_next_frame() -> TestResult {
+	let requests = [
+		(r#"{"jsonrpc":"2.0","id":7,"method":"run","params":""#, Some(RequestIdentifier::Number(7))),
+		(r#"{"params":{"id":1},"id":"seven","method":""#, Some(RequestIdentifier::Text("seven".to_owned()))),
+		(r#"{"jsonrpc":"2.0","method":"run","params":""#, None),
+		(r#"{"jsonrpc":"2.0","id":""#, None),
+		("a", None),
+	];
 
-	let error = read_frame(&mut reader).await.expect_err("the frame is too long");
+	for (beginning, identifier) in requests {
+		let text = too_long(beginning);
+		let mut bytes = raw_frame(text.len(), 0, text.as_bytes());
+		bytes.extend(raw_frame(1, 0, b"c"));
+		let mut reader = bytes.as_slice();
 
-	assert!(matches!(error, FrameError::TooLong { .. }));
-	assert!(!error.is_recoverable());
+		let error = read_frame(&mut reader).await.expect_err("the frame is too long");
+
+		assert!(error.is_recoverable());
+		assert!(
+			matches!(&error, FrameError::TooLong { length, request, .. } if *length == text.len() && *request == identifier),
+			"{beginning}: {error:?}"
+		);
+
+		assert_eq!(read_frame(&mut reader).await?, Some(Frame::Text("c".to_owned())));
+	}
+
+	return Ok(());
+}
+
+#[tokio::test]
+async fn a_stream_that_ends_inside_a_frame_that_is_too_long_is_an_error() {
+	for payload in [&[][..], &[b'a'; 5000]] {
+		let bytes = raw_frame(MAXIMUM_PAYLOAD_LENGTH + 1, 0, payload);
+		let mut reader = bytes.as_slice();
+
+		let error = read_frame(&mut reader).await.expect_err("the frame is cut short");
+
+		assert!(matches!(error, FrameError::Io(_)));
+		assert!(!error.is_recoverable());
+	}
+}
+
+#[test]
+fn only_a_frame_longer_than_the_maximum_has_an_excessive_length() {
+	let length = MAXIMUM_PAYLOAD_LENGTH + 1;
+
+	assert_eq!(Frame::Binary(vec![0; MAXIMUM_PAYLOAD_LENGTH]).excessive_length(), None);
+	assert_eq!(Frame::Binary(vec![0; length]).excessive_length(), Some(length));
+	assert_eq!(Frame::Text(too_long("")).excessive_length(), Some(length));
+	assert_eq!(crate::ErrorObject::message_too_long(length).code, error_code::MESSAGE_TOO_LONG);
 }
 
 #[tokio::test]

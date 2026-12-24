@@ -1,3 +1,4 @@
+use crate::RequestIdentifier;
 use std::io;
 use thiserror::Error;
 #[cfg(feature = "framing")]
@@ -21,6 +22,11 @@ pub const HEADER_LENGTH: usize = 5;
 /// travels in parts ([`crate::SubscriptionUpdatePart`]).
 pub const MAXIMUM_PAYLOAD_LENGTH: usize = 16 * 1024 * 1024;
 
+/// How much of a payload that is too long is kept, to find the identifier of
+/// its request. A client writes that near the beginning.
+#[cfg(feature = "framing")]
+const BEGINNING_LENGTH: usize = 4 * 1024;
+
 #[cfg(feature = "framing")]
 const TEXT_KIND: u8 = 0;
 #[cfg(feature = "framing")]
@@ -40,6 +46,29 @@ pub enum Frame {
 	Binary(Vec<u8>),
 }
 
+impl Frame {
+	/// The length of the payload when it is longer than
+	/// [`MAXIMUM_PAYLOAD_LENGTH`]. No transport carries such a frame, so the side
+	/// that made it answers for it with [`ErrorObject::message_too_long`]. A
+	/// client that queues it instead loses its connection, and loses it again
+	/// each time that it repeats the request.
+	///
+	/// [`ErrorObject::message_too_long`]: crate::ErrorObject::message_too_long
+	#[must_use]
+	pub const fn excessive_length(&self) -> Option<usize> {
+		let length = match self {
+			Self::Text(text) => text.len(),
+			Self::Binary(bytes) => bytes.len(),
+		};
+
+		if length > MAXIMUM_PAYLOAD_LENGTH {
+			return Some(length);
+		}
+
+		return None;
+	}
+}
+
 /// A failure to read or write a frame.
 #[derive(Debug, Error)]
 pub enum FrameError {
@@ -47,9 +76,18 @@ pub enum FrameError {
 	#[error("the transport failed: {0}")]
 	Io(#[from] io::Error),
 
-	/// The frame's payload is longer than [`MAXIMUM_PAYLOAD_LENGTH`].
+	/// The frame's payload is longer than [`MAXIMUM_PAYLOAD_LENGTH`]. A payload
+	/// that arrived was read and dropped, and nothing was written of one to
+	/// write, so the next frame can follow.
 	#[error("a frame of {length} bytes is longer than the {maximum} bytes allowed")]
-	TooLong { length: usize, maximum: usize },
+	TooLong {
+		length: usize,
+		maximum: usize,
+
+		/// The identifier of the request in a frame that arrived, when the
+		/// beginning of the payload has one.
+		request: Option<RequestIdentifier>,
+	},
 
 	/// The kind byte is not one that this protocol defines. The payload was
 	/// read, so the next frame can follow.
@@ -67,7 +105,7 @@ impl FrameError {
 	/// go on with the next frame.
 	#[must_use]
 	pub const fn is_recoverable(&self) -> bool {
-		return matches!(self, Self::UnknownKind { .. } | Self::InvalidText);
+		return !matches!(self, Self::Io(_));
 	}
 }
 
@@ -80,7 +118,8 @@ impl FrameError {
 /// # Errors
 ///
 /// Returns an error when the transport fails, when the stream ends inside a
-/// frame, when the frame is too long, or when its kind or text is not valid.
+/// frame, when the frame is too long, or when its kind or text is not valid. A
+/// frame that is too long is read to its end first, and takes no memory.
 #[cfg(feature = "framing")]
 pub async fn read_frame<R>(reader: &mut R) -> Result<Option<Frame>, FrameError>
 where
@@ -99,7 +138,9 @@ where
 	let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
 
 	if length > MAXIMUM_PAYLOAD_LENGTH {
-		return Err(FrameError::TooLong { length, maximum: MAXIMUM_PAYLOAD_LENGTH });
+		let request = drop_payload(reader, length).await?;
+
+		return Err(FrameError::TooLong { length, maximum: MAXIMUM_PAYLOAD_LENGTH, request });
 	}
 
 	let mut payload = vec![0_u8; length];
@@ -112,6 +153,26 @@ where
 		BINARY_KIND => Ok(Some(Frame::Binary(payload))),
 		kind => Err(FrameError::UnknownKind { kind }),
 	};
+}
+
+/// Reads a payload of `length` bytes, which is too long, and keeps only the
+/// identifier of its request.
+#[cfg(feature = "framing")]
+async fn drop_payload<R>(reader: &mut R, length: usize) -> io::Result<Option<RequestIdentifier>>
+where
+	R: AsyncRead + Unpin,
+{
+	let mut beginning = [0_u8; BEGINNING_LENGTH];
+	reader.read_exact(&mut beginning).await?;
+
+	let rest = (length - BEGINNING_LENGTH) as u64;
+	let dropped = tokio::io::copy(&mut reader.take(rest), &mut tokio::io::sink()).await?;
+
+	if dropped < rest {
+		return Err(io::ErrorKind::UnexpectedEof.into());
+	}
+
+	return Ok(RequestIdentifier::at_the_beginning_of(&beginning));
 }
 
 /// Writes one frame and flushes it.
@@ -132,7 +193,7 @@ where
 	let length = u32::try_from(payload.len())
 		.ok()
 		.filter(|length| *length as usize <= MAXIMUM_PAYLOAD_LENGTH)
-		.ok_or(FrameError::TooLong { length: payload.len(), maximum: MAXIMUM_PAYLOAD_LENGTH })?;
+		.ok_or(FrameError::TooLong { length: payload.len(), maximum: MAXIMUM_PAYLOAD_LENGTH, request: None })?;
 
 	let mut buffer = Vec::with_capacity(HEADER_LENGTH + payload.len());
 	buffer.extend_from_slice(&length.to_be_bytes());

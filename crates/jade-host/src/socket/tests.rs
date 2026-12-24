@@ -688,17 +688,26 @@ async fn socket_answers_an_unknown_frame_kind_and_keeps_the_connection_open() ->
 }
 
 #[tokio::test]
-async fn socket_closes_the_connection_after_a_frame_that_is_too_long() -> TestResult {
-	let (host, _, _) = start()?;
+async fn socket_answers_a_request_that_does_not_fit_in_a_frame_and_keeps_the_connection_open() -> TestResult {
+	let (host, _, runs) = start()?;
 	let mut client = host.connect_initialized().await?;
-	let length = u32::try_from(MAXIMUM_PAYLOAD_LENGTH + 1)?;
+	let identifier = RequestIdentifier::Text("too long".to_owned());
+	let parameters = json!("a".repeat(MAXIMUM_PAYLOAD_LENGTH));
+	let request = Request::new(identifier.clone(), "count", Some(parameters)).with_idempotency_key("K");
+	let text = serde_json::to_string(&request)?;
 
-	client.writer.write_all(&length.to_be_bytes()).await?;
+	// The library refuses to write such a frame, so the test writes it by itself.
+	client.writer.write_all(&u32::try_from(text.len())?.to_be_bytes()).await?;
 	client.writer.write_all(&[0]).await?;
+	client.writer.write_all(text.as_bytes()).await?;
 
-	let response = client.receive_response().await?;
-	assert_eq!(failure(response)?.code, error_code::INVALID_REQUEST);
-	assert!(client.receive().await?.is_none());
+	let refusal = client.receive_response().await?;
+	let echoed = client.call("echo", Some(json!("still here")), None).await?;
+
+	assert_eq!(refusal.identifier, Some(identifier));
+	assert_eq!(failure(refusal)?, ErrorObject::message_too_long(text.len()));
+	assert_eq!(success::<Value>(echoed)?, json!("still here"));
+	assert_eq!(runs.load(Ordering::SeqCst), 0);
 
 	return Ok(());
 }

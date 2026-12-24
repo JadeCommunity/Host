@@ -65,16 +65,16 @@ where
 					break;
 				}
 			}
+			// The stream is at an end, or out of step.
 			Ok(None) | Err(FrameError::Io(_)) => break,
-			Err(error) if error.is_recoverable() => {
-				let failure = ErrorObject::new(error_code::INVALID_REQUEST, error.to_string());
-				connection.outgoing.answer(Response::failure(None, failure)).await;
+			// The answer names the request, so the client does not wait for another one or send it again.
+			Err(FrameError::TooLong { length, request, .. }) => {
+				let failure = ErrorObject::message_too_long(length);
+				connection.outgoing.answer(Response::failure(request, failure)).await;
 			}
 			Err(error) => {
-				// The stream is out of step, so the host cannot read on.
 				let failure = ErrorObject::new(error_code::INVALID_REQUEST, error.to_string());
 				connection.outgoing.answer(Response::failure(None, failure)).await;
-				break;
 			}
 		}
 
