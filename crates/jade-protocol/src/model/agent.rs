@@ -80,6 +80,34 @@ pub struct Agent {
 	/// (D-0101, T-0078).
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub models: Vec<AgentModel>,
+
+	/// The permission modes that a session of the agent can start in, in its
+	/// order: values that the configuration option of category `mode` of a
+	/// session takes. They come with the models, and stay empty for an agent
+	/// that has no modes (D-0142, T-0152).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub modes: Vec<ConfigurationOptionChoice>,
+
+	/// The value, among `modes`, of the mode that the agent starts a session in
+	/// when the person picks none, outside of any project: the settings of a
+	/// project can name another. Nothing when the agent does not say.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default_mode: Option<String>,
+}
+
+/// What an agent offers for a new session, as the driver of its plugin tells
+/// the host (`driver.on-listing-output` in `wit/host.wit`). A client gets the
+/// members in [`Agent`], which documents them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOffer {
+	pub models: Vec<AgentModel>,
+
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub modes: Vec<ConfigurationOptionChoice>,
+
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default_mode: Option<String>,
 }
 
 /// A model that an agent offers, before any session exists (D-0101).

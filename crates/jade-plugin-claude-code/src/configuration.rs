@@ -1,5 +1,5 @@
 //! The model, the effort and the permission mode of a session, as
-//! configuration options, and the models that Claude Code offers.
+//! configuration options, and the models and the modes that Claude Code offers.
 
 use jade_protocol::AgentModel;
 use jade_protocol::ConfigurationOption;
@@ -22,14 +22,20 @@ pub const PERMISSION_MODE_OPTION: &str = "permissionMode";
 /// Claude Code calls its effort.
 pub const EFFORT_OPTION: &str = "effort";
 
-/// The modes that the option offers, with what each one does. Claude Code has
-/// more of them, and the option adds the one that a session runs in when it
-/// is not here.
+/// The modes that Jade offers, with what each one does. Claude Code reports no
+/// list of its modes, only the one that holds, so they are written here, from
+/// `claude --help` of 2.1.339 (T-0152). It has more of them, and
+/// [`permission_modes`] adds the one that holds when it is not here.
 const PERMISSION_MODES: [(&str, &str, &str); 3] = [
 	("default", "Default", "Asks before it edits a file or runs a command."),
 	("acceptEdits", "Accept edits", "Edits files without asking, and asks before it runs a command."),
 	("plan", "Plan", "Plans and changes nothing."),
 ];
+
+/// The mode in which Claude Code does everything without asking. A session gets
+/// into it only when it starts in it, so Jade offers it only when the person
+/// made it the default of Claude Code.
+const UNRESTRICTED_MODE: &str = "bypassPermissions";
 
 /// A model that Claude Code offers, as its answer to `initialize` lists it.
 #[derive(Debug, Clone, Deserialize)]
@@ -83,6 +89,57 @@ pub fn read_models(response: &Value) -> Vec<Model> {
 		.unwrap_or_default();
 }
 
+/// The permission mode of an answer to `initialize`: the one that Claude Code
+/// started in.
+pub fn read_permission_mode(response: &Value) -> Option<String> {
+	return response
+		.get("current_permission_mode")
+		.and_then(Value::as_str)
+		.map(str::to_owned);
+}
+
+/// The permission modes that Jade offers, and `current` after them when it is
+/// another one, so that the mode that holds always shows.
+pub fn permission_modes(current: Option<&str>) -> Vec<ConfigurationOptionChoice> {
+	let mut modes: Vec<ConfigurationOptionChoice> = PERMISSION_MODES
+		.iter()
+		.map(|(value, name, description)| {
+			return ConfigurationOptionChoice {
+				value: (*value).to_owned(),
+				name: (*name).to_owned(),
+				description: Some((*description).to_owned()),
+				unrestricted: false,
+			};
+		})
+		.collect();
+
+	let other = current.filter(|current| return modes.iter().all(|mode| return mode.value != *current));
+
+	modes.extend(other.map(other_mode));
+
+	return modes;
+}
+
+/// A mode that Jade does not offer by itself. Of those, Jade can tell the person
+/// about `bypassPermissions` only, and the others go by their value.
+fn other_mode(value: &str) -> ConfigurationOptionChoice {
+	if value == UNRESTRICTED_MODE {
+		return ConfigurationOptionChoice {
+			value: value.to_owned(),
+			name: "Bypass permissions".to_owned(),
+			description: Some("Edits files and runs commands without asking.".to_owned()),
+			unrestricted: true,
+		};
+	}
+
+	return ConfigurationOptionChoice {
+		value: value.to_owned(),
+		name: value.to_owned(),
+		description: None,
+		unrestricted: false,
+	};
+}
+
 /// The effort of an answer to `get_settings`: the one that applies, from
 /// `--effort`, from the person's settings, or else Claude Code's own. The
 /// answer holds the person's variables and tokens too, which this leaves alone.
@@ -94,7 +151,12 @@ pub fn applied_effort(response: &Value) -> Option<String> {
 
 /// An effort level of Claude Code, as a choice for the person.
 pub fn effort_choice(level: &str) -> ConfigurationOptionChoice {
-	return ConfigurationOptionChoice { value: level.to_owned(), name: capitalize(level), description: None };
+	return ConfigurationOptionChoice {
+		value: level.to_owned(),
+		name: capitalize(level),
+		description: None,
+		unrestricted: false,
+	};
 }
 
 fn capitalize(text: &str) -> String {
@@ -177,10 +239,7 @@ impl Configuration {
 			.or_else(|| return self.models.first())
 			.map(|model| return model.value.clone());
 
-		self.permission_mode = response
-			.get("current_permission_mode")
-			.and_then(Value::as_str)
-			.map(str::to_owned);
+		self.permission_mode = read_permission_mode(response);
 
 		self.known = true;
 	}
@@ -249,6 +308,7 @@ impl Configuration {
 						value: model.value.clone(),
 						name: model.name(),
 						description: model.description.clone(),
+						unrestricted: false,
 					};
 				})
 				.collect();
@@ -261,31 +321,12 @@ impl Configuration {
 		}
 
 		if let Some(current) = &self.permission_mode {
-			let mut choices: Vec<ConfigurationOptionChoice> = PERMISSION_MODES
-				.iter()
-				.map(|(value, name, description)| {
-					return ConfigurationOptionChoice {
-						value: (*value).to_owned(),
-						name: (*name).to_owned(),
-						description: Some((*description).to_owned()),
-					};
-				})
-				.collect();
-
-			if choices.iter().all(|choice| return choice.value != *current) {
-				choices.push(ConfigurationOptionChoice {
-					value: current.clone(),
-					name: current.clone(),
-					description: None,
-				});
-			}
-
 			options.push(option(
 				PERMISSION_MODE_OPTION,
 				"Permission mode",
 				ConfigurationOptionCategory::Mode,
 				current,
-				choices,
+				permission_modes(Some(current)),
 			));
 		}
 

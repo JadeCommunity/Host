@@ -141,9 +141,9 @@ impl driver::Guest for Plugin {
 	}
 
 	fn on_listing_output(_agent: String, line: String) -> Option<String> {
-		let models = LISTING.with_borrow_mut(|reading| return reading.read(&line));
+		let offer = LISTING.with_borrow_mut(|reading| return reading.read(&line));
 
-		return models.map(|models| return json(&models));
+		return offer.map(|offer| return json(&offer));
 	}
 }
 

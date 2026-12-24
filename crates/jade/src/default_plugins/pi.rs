@@ -196,12 +196,18 @@ async fn pi_lists_its_models_through_the_component_as_the_recording_expects() {
 
 	// The outputs go to the component in order, as in a run, since it reads the thinking level before the models.
 	for (index, step) in steps.iter().enumerate().skip(1) {
-		let models = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &step["output"].to_string()))
+		let offer = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &step["output"].to_string()))
 			.await
 			.expect("the call ends in time")
 			.expect("the line translates");
 
-		assert_eq!(serde_json::json!(models), step["expect"], "step {}", index + 1);
+		if let Some(offer) = &offer {
+			assert_eq!((offer.modes.len(), offer.default_mode.as_ref()), (0, None), "Pi has no modes");
+		}
+
+		let listed = offer.map(|offer| return offer.models);
+
+		assert_eq!(serde_json::json!(listed), step["expect"], "step {}", index + 1);
 	}
 }
 

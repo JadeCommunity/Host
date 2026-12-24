@@ -13,7 +13,7 @@ use std::time::Instant;
 const MEMORY_BYTES: usize = 32 * 1024 * 1024;
 
 fn host(plugins: &Plugins) -> PluginHost {
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.5.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
 
 	return plugins.load_with(PluginLimits { memory_bytes: MEMORY_BYTES, call_duration: Duration::from_millis(300) });
 }
@@ -33,7 +33,7 @@ async fn call_that_never_returns_stops_at_the_time_limit() {
 #[tokio::test]
 async fn host_answers_other_requests_after_a_call_that_never_returns() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("other", &behavior_manifest("other", "0.5.0", "\"programs\"", ""));
+	plugins.add_with_component("other", &behavior_manifest("other", "0.6.0", "\"programs\"", ""));
 	let host = host(&plugins);
 
 	within(host.detect("behavior", "loop")).await.expect_err("the call is stopped");
@@ -93,7 +93,7 @@ async fn host_keeps_running_after_a_call_that_allocates_too_much() {
 #[tokio::test]
 async fn call_within_the_memory_cap_succeeds() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.5.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
 	let host =
 		plugins.load_with(PluginLimits { memory_bytes: 512 * 1024 * 1024, call_duration: Duration::from_secs(30) });
 
@@ -122,8 +122,8 @@ async fn call_that_sleeps_stops_at_the_limit_and_names_it() {
 #[tokio::test]
 async fn host_answers_while_a_plugin_sleeps() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("other", &behavior_manifest("other", "0.5.0", "\"programs\"", ""));
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.5.0", "\"programs\"", ""));
+	plugins.add_with_component("other", &behavior_manifest("other", "0.6.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
 	let host = plugins.load_with(PluginLimits { memory_bytes: MEMORY_BYTES, call_duration: Duration::from_secs(3) });
 	let start = Instant::now();
 
@@ -146,8 +146,8 @@ async fn host_answers_while_a_plugin_sleeps() {
 #[tokio::test]
 async fn host_answers_while_a_plugin_loops() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("other", &behavior_manifest("other", "0.5.0", "\"programs\"", ""));
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.5.0", "\"programs\"", ""));
+	plugins.add_with_component("other", &behavior_manifest("other", "0.6.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
 	let host = plugins.load_with(PluginLimits { memory_bytes: MEMORY_BYTES, call_duration: Duration::from_secs(3) });
 	let start = Instant::now();
 
@@ -210,7 +210,7 @@ async fn state_of_the_instance_is_gone_after_a_cancelled_call() {
 #[tokio::test]
 async fn program_that_outlives_the_call_is_ended() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.5.0", "\"programs\"", "\"sh\""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", "\"sh\""));
 	let host = plugins.load_with(PluginLimits { memory_bytes: MEMORY_BYTES, call_duration: Duration::from_secs(2) });
 
 	let folder = tempfile::tempdir().expect("a temporary folder");

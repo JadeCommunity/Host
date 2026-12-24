@@ -89,15 +89,15 @@ const CLAUDE_CODE_MODELS: &str = include_str!("../../../jade-plugin-claude-code/
 /// The listing of the models of Pi 1.8.0 (T-0078), whose last line holds the models that its plugin reads.
 const PI_MODELS: &str = include_str!("../../../jade-plugin-pi/recordings/models.jsonl");
 
-/// The models in the field `field` of the last line of a recorded listing that has it.
+/// The models at the JSON pointer `pointer` of the last line of a recorded listing that has it.
 ///
 /// # Panics
 ///
-/// When no line has the field, or it holds no list of models, which the tests of the plugin would catch first.
-fn recorded_models(recording: &str, field: &str) -> Vec<AgentModel> {
+/// When no line has the pointer, or it holds no list of models, which the tests of the plugin would catch first.
+fn recorded_models(recording: &str, pointer: &str) -> Vec<AgentModel> {
 	let models = recording
 		.lines()
-		.filter_map(|line| return serde_json::from_str::<serde_json::Value>(line).ok()?.get(field).cloned())
+		.filter_map(|line| return serde_json::from_str::<serde_json::Value>(line).ok()?.pointer(pointer).cloned())
 		.next_back()
 		.expect("a recorded listing holds the models that the plugin reads");
 
@@ -128,7 +128,7 @@ pub fn claude_code() -> Agent {
 		hint: None,
 		plugin: PluginIdentifier::new("claude-code"),
 		version: Some("2.1.339".to_owned()),
-		models: recorded_models(CLAUDE_CODE_MODELS, "models"),
+		models: recorded_models(CLAUDE_CODE_MODELS, "/offer/models"),
 	};
 }
 
@@ -147,7 +147,7 @@ pub fn pi() -> Agent {
 		hint: None,
 		plugin: PluginIdentifier::new("pi"),
 		version: Some("0.74.0".to_owned()),
-		models: recorded_models(PI_MODELS, "expect"),
+		models: recorded_models(PI_MODELS, "/expect"),
 	};
 }
 

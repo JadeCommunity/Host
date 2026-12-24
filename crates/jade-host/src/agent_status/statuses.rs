@@ -10,6 +10,7 @@ use jade_protocol::Agent;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentListResult;
 use jade_protocol::AgentModel;
+use jade_protocol::AgentOffer;
 use jade_protocol::AgentState;
 use jade_protocol::AgentsSnapshot;
 use jade_protocol::Update;
@@ -25,8 +26,8 @@ use std::sync::Weak;
 ///
 /// Detecting runs when the host starts and when a client asks for a refresh
 /// (D-0043). After each detection, the host runs every installed agent once,
-/// in the background, to list its models (T-0078), and an agent keeps the
-/// models it had until the new list comes. Between those, the list changes
+/// in the background, to list its models (T-0078) and its modes (T-0152), and
+/// an agent keeps the ones it had until the new list comes. Between those, the list changes
 /// only when a session teaches the host that an agent needs a sign-in (see
 /// [`sign_in_required`]). A change reaches the subscribers of the topic
 /// `agents` as an `agents/agent` update,
@@ -63,7 +64,7 @@ struct State {
 	taught: BTreeMap<AgentIdentifier, String>,
 
 	/// The number of the last listing that started for each agent. Only that
-	/// listing stores its models, so one that a refresh replaced changes
+	/// listing stores its offer, so one that a refresh replaced changes
 	/// nothing when it ends.
 	listings: BTreeMap<AgentIdentifier, u64>,
 }
@@ -126,9 +127,9 @@ impl AgentStatuses {
 	/// an agent that needs a sign-in shows so again only when its plugin's
 	/// detection says it, or when another session finds out.
 	///
-	/// The models of each installed agent are listed again in the background,
-	/// and reach the topic when they come. The list that this returns has the
-	/// models that the agents had.
+	/// The models and the modes of each installed agent are listed again in the
+	/// background, and reach the topic when they come. The list that this
+	/// returns has the ones that the agents had.
 	pub async fn refresh(&self) -> AgentListResult {
 		let _detecting = self.inner.detecting.lock().await;
 
@@ -232,14 +233,14 @@ impl AgentStatuses {
 					return;
 				};
 
-				// A listing that fails leaves the agent with no models: the
-				// person then starts a session with the agent's default model.
-				let models = list_models(plugin, identifier.as_str(), &environment, &options)
+				// A listing that fails leaves the agent with no models and no
+				// modes: a session then starts on the agent's own defaults.
+				let offer = list_models(plugin, identifier.as_str(), &environment, &options)
 					.await
 					.unwrap_or_default();
 
 				if let Some(inner) = inner.upgrade() {
-					inner.store_models(&identifier, number, models);
+					inner.store_offer(&identifier, number, offer);
 				}
 			});
 		}
@@ -290,7 +291,7 @@ impl Inner {
 	/// Puts `detected` into the list, with what sessions taught the host on
 	/// top, and tells the subscribers of each agent that changed. An agent that
 	/// the list does not have yet is added at the end. An agent that is still
-	/// installed keeps the models it had, and any other has none.
+	/// installed keeps the models and the modes it had, and any other has none.
 	fn store(&self, detected: Vec<Agent>) -> AgentListResult {
 		let mut state = self.lock();
 
@@ -308,6 +309,8 @@ impl Inner {
 				&& agent.state == AgentState::Installed
 			{
 				agent.models.clone_from(&known.models);
+				agent.modes.clone_from(&known.modes);
+				agent.default_mode.clone_from(&known.default_mode);
 			}
 
 			match known {
@@ -337,10 +340,10 @@ impl Inner {
 		return number;
 	}
 
-	/// Stores the models of the listing `number` of `agent`, and tells the
-	/// subscribers when they changed. A listing that another one replaced, and
-	/// the models of an agent that is no longer installed, change nothing.
-	fn store_models(&self, agent: &AgentIdentifier, number: u64, models: Vec<AgentModel>) {
+	/// Stores what the listing `number` of `agent` gave, and tells the
+	/// subscribers when it changed. A listing that another one replaced, and
+	/// the offer of an agent that is no longer installed, change nothing.
+	fn store_offer(&self, agent: &AgentIdentifier, number: u64, offer: AgentOffer) {
 		let mut state = self.lock();
 
 		if state.listings.get(agent) != Some(&number) {
@@ -351,11 +354,16 @@ impl Inner {
 			return;
 		};
 
-		if known.state != AgentState::Installed || known.models == models {
+		let AgentOffer { models, modes, default_mode } = offer;
+		let unchanged = known.models == models && known.modes == modes && known.default_mode == default_mode;
+
+		if known.state != AgentState::Installed || unchanged {
 			return;
 		}
 
 		known.models = models;
+		known.modes = modes;
+		known.default_mode = default_mode;
 
 		let update = Update::Agent(known.clone());
 

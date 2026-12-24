@@ -37,6 +37,13 @@ pub struct ConfigurationOptionChoice {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub description: Option<String>,
+
+	/// Whether the agent does everything without asking the person while this
+	/// value holds, as in Claude Code's mode `bypassPermissions` (T-0152). Only
+	/// a value of an option of category `mode` sets it, and a value that asks
+	/// for some things or refuses them does not. Left out when it is false.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub unrestricted: bool,
 }
 
 /// An option that takes one of a list of values.

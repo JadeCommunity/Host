@@ -2,7 +2,7 @@ use super::process::AgentProcess;
 use crate::environment::HostEnvironment;
 use crate::plugin::CallError;
 use crate::plugin::Plugin;
-use jade_protocol::AgentModel;
+use jade_protocol::AgentOffer;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -61,19 +61,19 @@ pub enum ListingError {
 }
 
 /// Runs `agent` of `plugin` once, as its driver says, and returns the models
-/// that it lists (T-0078).
+/// and the modes that it offers (T-0078, T-0152).
 ///
 /// The agent starts as for a session, with the host's environment, in the
 /// folder of `options`. The host writes the input of the listing, closes the
 /// input, and gives the driver each line of output until it returns the
-/// models. The agent then has a short grace to end on its own before the host
+/// offer. The agent then has a short grace to end on its own before the host
 /// kills it.
 pub async fn list_models(
 	plugin: &Plugin,
 	agent: &str,
 	environment: &HostEnvironment,
 	options: &ListingOptions,
-) -> Result<Vec<AgentModel>, ListingError> {
+) -> Result<AgentOffer, ListingError> {
 	let listing = plugin.list_models(agent).await?;
 	let launch = plugin.listing_launch(agent, &listing).ok_or(ListingError::UnknownAgent)?;
 
@@ -91,15 +91,15 @@ pub async fn list_models(
 				return Err(ListingError::LineTooLong);
 			}
 
-			if let Some(models) = plugin.on_listing_output(agent, &line.text).await? {
-				return Ok(models);
+			if let Some(offer) = plugin.on_listing_output(agent, &line.text).await? {
+				return Ok(offer);
 			}
 		}
 
 		return Err(ListingError::Ended);
 	};
 
-	let models = timeout(options.limit, reading)
+	let offer = timeout(options.limit, reading)
 		.await
 		.map_err(|_| return ListingError::TimedOut { limit: options.limit })??;
 
@@ -107,5 +107,5 @@ pub async fn list_models(
 	let ending = async { while process.output.recv().await.is_some() {} };
 	let _ = timeout(EXIT_GRACE, ending).await;
 
-	return Ok(models);
+	return Ok(offer);
 }

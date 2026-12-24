@@ -3,6 +3,13 @@
 		"Agent": {
 			"description": "An agent that a plugin declares (D-0044).",
 			"properties": {
+				"defaultMode": {
+					"description": "The value, among `modes`, of the mode that the agent starts a session in\nwhen the person picks none, outside of any project: the settings of a\nproject can name another. Nothing when the agent does not say.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"hint": {
 					"description": "What the person can do about the state: the install hint of a missing\nagent, or the hint the plugin gives for a sign-in or an update.",
 					"type": [
@@ -27,6 +34,13 @@
 					"description": "The models that the agent offers, in its order. Empty until the host\nhas listed them, which it does after it detects an installed agent\n(D-0101, T-0078).",
 					"items": {
 						"$ref": "#/$defs/AgentModel"
+					},
+					"type": "array"
+				},
+				"modes": {
+					"description": "The permission modes that a session of the agent can start in, in its\norder: values that the configuration option of category `mode` of a\nsession takes. They come with the models, and stay empty for an agent\nthat has no modes (D-0142, T-0152).",
+					"items": {
+						"$ref": "#/$defs/ConfigurationOptionChoice"
 					},
 					"type": "array"
 				},
@@ -461,6 +475,10 @@
 				"name": {
 					"description": "The name of the value, for the person.",
 					"type": "string"
+				},
+				"unrestricted": {
+					"description": "Whether the agent does everything without asking the person while this\nvalue holds, as in Claude Code's mode `bypassPermissions` (T-0152). Only\na value of an option of category `mode` sets it, and a value that asks\nfor some things or refuses them does not. Left out when it is false.",
+					"type": "boolean"
 				},
 				"value": {
 					"description": "The value as the agent knows it.",

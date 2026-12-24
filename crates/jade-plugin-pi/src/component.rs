@@ -13,6 +13,7 @@ use bindings::exports::jade::host::agents;
 use bindings::exports::jade::host::driver;
 use bindings::jade::host::programs;
 use bindings::jade::host::settings::Setting;
+use jade_protocol::AgentOffer;
 use jade_protocol::ModelChoice;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -150,7 +151,8 @@ impl driver::Guest for Plugin {
 	fn on_listing_output(_agent: String, line: String) -> Option<String> {
 		let models = LISTING.with_borrow_mut(|reading| return reading.read(&line));
 
-		return models.map(|models| return json(&models));
+		// Pi has no permission modes.
+		return models.map(|models| return json(&AgentOffer { models, ..AgentOffer::default() }));
 	}
 }
 

@@ -79,6 +79,7 @@ pub use self::method::SubscribeError;
 pub use self::model::Agent;
 pub use self::model::AgentIdentifier;
 pub use self::model::AgentModel;
+pub use self::model::AgentOffer;
 pub use self::model::AgentSessionIdentifier;
 pub use self::model::AgentState;
 pub use self::model::Answerer;

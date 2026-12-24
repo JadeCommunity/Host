@@ -9,7 +9,7 @@ pub use self::start::SessionLaunch;
 pub use self::start::SessionStart;
 
 pub(super) use self::action::decode_actions;
-pub(super) use self::listing::decode_models;
+pub(super) use self::listing::decode_offer;
 
 mod action;
 mod command;

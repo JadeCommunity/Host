@@ -1,16 +1,17 @@
-//! The listing of the models of Claude Code (T-0078), with the effort that
-//! each one starts on (T-0088), replayed from `recordings/models.jsonl`.
+//! The listing of what Claude Code offers: its models (T-0078), with the effort
+//! that each one starts on (T-0088), and its permission modes (T-0152), replayed
+//! from `recordings/models.jsonl`.
 //!
 //! The first event, `{"listing": {}}`, holds the `arguments` and the `input`
 //! that the driver gives the host for the run. Each later event is a `line`
-//! that Claude Code printed, with the `models` that the driver reads from it,
+//! that Claude Code printed, with the `offer` that the driver reads from it,
 //! or null for none. One reading reads the lines in order, as in a run. Run
 //! the tests with `JADE_BLESS_RECORDINGS=1` to write the expected members
 //! again, and read the diff.
 
 use crate::listing::Reading;
 use crate::listing::listing;
-use jade_protocol::AgentModel;
+use jade_protocol::AgentOffer;
 use serde_json::Value;
 use serde_json::json;
 use std::fs;
@@ -30,7 +31,7 @@ fn events() -> Vec<Value> {
 }
 
 /// What the driver gives for `event`: the listing for the first event, and
-/// the models that `reading` reads from a line for the others.
+/// the offer that `reading` reads from a line for the others.
 fn expected_members(event: &Value, reading: &mut Reading) -> Vec<(&'static str, Value)> {
 	if event.get("listing").is_some() {
 		let listing = listing();
@@ -40,12 +41,11 @@ fn expected_members(event: &Value, reading: &mut Reading) -> Vec<(&'static str, 
 
 	let line = event.get("line").expect("an event with a line").to_string();
 
-	return vec![("models", json!(reading.read(&line)))];
+	return vec![("offer", json!(reading.read(&line)))];
 }
 
-/// The models that the driver reads from the lines of the recording, read in
-/// order.
-fn recorded_models() -> Vec<AgentModel> {
+/// What the driver reads from the lines of the recording, read in order.
+fn recorded_offer() -> AgentOffer {
 	let mut reading = Reading::default();
 	let mut listed = None;
 
@@ -53,7 +53,32 @@ fn recorded_models() -> Vec<AgentModel> {
 		listed = reading.read(&line.to_string()).or(listed);
 	}
 
-	return listed.expect("the answer to initialize holds the models");
+	return listed.expect("the answer to initialize holds the offer");
+}
+
+/// The offer of a Claude Code that starts in `mode` when nobody picks one.
+fn offer_with_default_mode(mode: &Value) -> AgentOffer {
+	let line = json!({
+		"type": "control_response",
+		"response": {
+			"subtype": "success",
+			"request_id": "jade-1",
+			"response": { "models": [], "current_permission_mode": mode },
+		},
+	});
+
+	return Reading::default()
+		.read(&line.to_string())
+		.expect("the answer to initialize holds the offer");
+}
+
+/// The value of each mode of `offer`, with whether the agent asks nothing in it.
+fn modes(offer: &AgentOffer) -> Vec<(&str, bool)> {
+	return offer
+		.modes
+		.iter()
+		.map(|mode| return (mode.value.as_str(), mode.unrestricted))
+		.collect();
 }
 
 /// The answer to `get_settings`, with `effort` as the effort that applies, and
@@ -116,7 +141,7 @@ fn models_of_the_recording_are_the_ones_that_the_driver_reads() {
 
 #[test]
 fn models_of_the_recording_are_the_five_of_claude_code_with_their_efforts() {
-	let listed = recorded_models();
+	let listed = recorded_offer().models;
 
 	let values: Vec<&str> = listed.iter().map(|model| return model.value.as_str()).collect();
 	let efforts: Vec<&str> = listed[0].efforts.iter().map(|effort| return effort.value.as_str()).collect();
@@ -131,8 +156,11 @@ fn models_of_the_recording_are_the_five_of_claude_code_with_their_efforts() {
 /// medium, to every model.
 #[test]
 fn models_of_the_recording_start_on_the_effort_that_claude_code_applies() {
-	let defaults: Vec<Option<String>> =
-		recorded_models().into_iter().map(|model| return model.default_effort).collect();
+	let defaults: Vec<Option<String>> = recorded_offer()
+		.models
+		.into_iter()
+		.map(|model| return model.default_effort)
+		.collect();
 
 	assert_eq!(defaults, vec![Some("medium".to_owned()); 5]);
 }
@@ -160,7 +188,7 @@ fn models_start_on_the_effort_that_applies_only_where_they_offer_it() {
 
 	assert_eq!(reading.read(&settings("max")), None, "the settings hold no models");
 
-	let listed = reading.read(&initialize(&models)).expect("the answer holds the models");
+	let listed = reading.read(&initialize(&models)).expect("the answer holds the models").models;
 	let defaults: Vec<Option<&str>> = listed.iter().map(|model| return model.default_effort.as_deref()).collect();
 
 	assert_eq!(defaults, [Some("max"), None, None]);
@@ -171,7 +199,8 @@ fn models_without_an_answer_to_get_settings_have_no_default_effort() {
 	let models = json!([{ "value": "large", "supportedEffortLevels": ["low", "high"] }]);
 	let listed = Reading::default()
 		.read(&initialize(&models))
-		.expect("the answer holds the models");
+		.expect("the answer holds the models")
+		.models;
 
 	assert_eq!(listed[0].default_effort, None);
 }
@@ -183,7 +212,7 @@ fn models_carry_nothing_of_the_settings_but_the_effort() {
 
 	reading.read(&settings("high"));
 
-	let listed = reading.read(&initialize(&models)).expect("the answer holds the models");
+	let listed = reading.read(&initialize(&models)).expect("the answer holds the models").models;
 	let written = serde_json::to_string(&listed).expect("the models encode");
 
 	assert_eq!(listed[0].default_effort.as_deref(), Some("high"));
@@ -207,9 +236,46 @@ fn models_come_from_no_other_line() {
 #[test]
 fn models_without_effort_levels_offer_no_effort() {
 	let line = r#"{"type":"control_response","response":{"subtype":"success","request_id":"jade-1","response":{"models":[{"value":"local"}]}}}"#;
-	let listed = Reading::default().read(line).expect("the answer holds the models");
+	let listed = Reading::default().read(line).expect("the answer holds the models").models;
 
 	assert_eq!(listed.len(), 1);
 	assert_eq!(listed[0].name, "local");
 	assert_eq!(listed[0].efforts, []);
+}
+
+#[test]
+fn modes_of_the_recording_are_the_ones_of_the_option_with_the_one_that_claude_code_started_in() {
+	let offer = recorded_offer();
+
+	assert_eq!(modes(&offer), [("default", false), ("acceptEdits", false), ("plan", false)]);
+	assert_eq!(offer.modes[2].name, "Plan");
+	assert_eq!(offer.default_mode.as_deref(), Some("default"));
+}
+
+#[test]
+fn modes_have_the_default_that_the_person_set_in_claude_code() {
+	let offer = offer_with_default_mode(&json!("plan"));
+
+	assert_eq!(modes(&offer), [("default", false), ("acceptEdits", false), ("plan", false)]);
+	assert_eq!(offer.default_mode.as_deref(), Some("plan"));
+}
+
+/// The person can make a mode that Jade does not offer the default of Claude
+/// Code. It shows, and the one that asks nothing says so.
+#[test]
+fn modes_show_the_default_of_the_person_that_is_not_among_them() {
+	let bypass = offer_with_default_mode(&json!("bypassPermissions"));
+	let later = offer_with_default_mode(&json!("aModeOfALaterVersion"));
+
+	assert_eq!(modes(&bypass)[3..], [("bypassPermissions", true)]);
+	assert_eq!(bypass.default_mode.as_deref(), Some("bypassPermissions"));
+	assert_eq!(modes(&later)[3..], [("aModeOfALaterVersion", false)]);
+}
+
+#[test]
+fn modes_have_no_default_when_claude_code_does_not_say_its_mode() {
+	let offer = offer_with_default_mode(&Value::Null);
+
+	assert_eq!(offer.modes.len(), 3);
+	assert_eq!(offer.default_mode, None);
 }

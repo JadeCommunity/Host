@@ -2,7 +2,7 @@
 ///
 /// The version in the package identifier is the version of the host API that a
 /// plugin targets. The host supports a range of versions at once (D-0032).
-package jade:host@0.5.0;
+package jade:host@0.6.0;
 
 /// Finding and running programs on the host.
 ///
@@ -213,7 +213,8 @@ interface driver {
     }
 
     /// What the host needs to run an agent once, so that it lists the models
-    /// it offers before any session exists (T-0078).
+    /// and the permission modes that it offers before any session exists
+    /// (T-0078, T-0152).
     record listing {
         /// Arguments for this run. They take the place of the arguments of a
         /// session in `launch`.
@@ -316,19 +317,20 @@ interface driver {
     /// until it starts again, so the driver can drop what it keeps for it.
     on-exit: func(session: string, code: option<s32>) -> list<action>;
 
-    /// Says how to run `agent` once so that it lists its models. `settings`
-    /// holds every setting that the manifest declares.
+    /// Says how to run `agent` once so that it lists its models and its
+    /// permission modes. `settings` holds every setting that the manifest
+    /// declares.
     ///
     /// The host starts the program of the manifest as it does for a session,
     /// with the variables and the settings of the person, in an empty folder.
     /// It writes the input of the listing, closes the input, and calls
     /// `on-listing-output` with each line that the agent writes, until the
-    /// driver returns the models, the agent exits or a time limit passes.
+    /// driver returns the offer, the agent exits or a time limit passes.
     list-models: func(agent: string, settings: list<setting>) -> listing;
 
     /// Translates a line that `agent` wrote during a listing, without the
-    /// line feed. Returns the models, as the JSON of a list of `AgentModel`,
-    /// once a line holds them, and nothing for any other line.
+    /// line feed. Returns what the agent offers, as the JSON of `AgentOffer`,
+    /// once it has read all of it, and nothing for any other line.
     on-listing-output: func(agent: string, line: string) -> option<string>;
 }
 

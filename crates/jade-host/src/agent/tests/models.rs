@@ -20,7 +20,12 @@ use serde_json::json;
 /// with none.
 fn models() -> Vec<AgentModel> {
 	let effort = |value: &str| {
-		return ConfigurationOptionChoice { value: value.to_owned(), name: value.to_owned(), description: None };
+		return ConfigurationOptionChoice {
+			value: value.to_owned(),
+			name: value.to_owned(),
+			description: None,
+			unrestricted: false,
+		};
 	};
 
 	return vec![

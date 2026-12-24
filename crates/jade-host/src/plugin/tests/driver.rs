@@ -40,7 +40,7 @@ const DRIVER: &str = r#"
 identifier = "driver"
 name = "Driver"
 version = "0.1.0"
-host_api_version = "0.5.0"
+host_api_version = "0.6.0"
 interfaces = ["programs"]
 programs = ["sh"]
 exports = ["driver"]
@@ -369,22 +369,27 @@ async fn agent_models_listing_with_a_variable_that_is_not_valid_is_refused() {
 }
 
 #[tokio::test]
-async fn agent_models_come_from_the_line_that_holds_them() {
+async fn agent_models_and_modes_come_from_the_line_that_holds_them() {
 	let host = load_driver();
 	let plugin = driver(&host);
-	let models = json!([{ "value": "large", "name": "Large", "efforts": [{ "value": "low", "name": "Low" }] }]);
+
+	let offer = json!({
+		"models": [{ "value": "large", "name": "Large", "efforts": [{ "value": "low", "name": "Low" }] }],
+		"modes": [{ "value": "ask", "name": "Ask" }, { "value": "all", "name": "All", "unrestricted": true }],
+		"defaultMode": "ask",
+	});
 
 	let before = within(plugin.on_listing_output("test", "starting"))
 		.await
 		.expect("the call works");
 
-	let listed = within(plugin.on_listing_output("test", &format!("models {models}")))
+	let listed = within(plugin.on_listing_output("test", &format!("offer {offer}")))
 		.await
 		.expect("the call works")
-		.expect("the line holds the models");
+		.expect("the line holds the offer");
 
 	assert_eq!(before, None);
-	assert_eq!(serde_json::to_value(&listed).expect("the models encode"), models);
+	assert_eq!(serde_json::to_value(&listed).expect("the offer encodes"), offer);
 }
 
 #[tokio::test]
@@ -394,11 +399,11 @@ async fn agent_models_that_do_not_decode_are_refused_and_the_instance_stays() {
 
 	within(plugin.list_models("test")).await.expect("the call works");
 
-	let error = within(plugin.on_listing_output("test", r#"models [{"value": 3}]"#))
+	let error = within(plugin.on_listing_output("test", r#"offer {"models": [{"value": 3}]}"#))
 		.await
-		.expect_err("the host refuses the models");
+		.expect_err("the host refuses the offer");
 
-	assert!(matches!(&error, CallError::InvalidModels { plugin, .. } if plugin == "driver"), "{error}");
+	assert!(matches!(&error, CallError::InvalidOffer { plugin, .. } if plugin == "driver"), "{error}");
 	assert!(!error.discards_instance());
 	assert_eq!(plugin.instantiation_count(), 1);
 }

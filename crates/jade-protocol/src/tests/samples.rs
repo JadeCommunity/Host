@@ -288,11 +288,17 @@ pub fn configuration_options() -> Vec<ConfigurationOption> {
 		control: ConfigurationOptionControl::Select(SelectControl {
 			current_value: "sonnet".to_owned(),
 			choices: vec![
-				ConfigurationOptionChoice { value: "sonnet".to_owned(), name: "Sonnet".to_owned(), description: None },
+				ConfigurationOptionChoice {
+					value: "sonnet".to_owned(),
+					name: "Sonnet".to_owned(),
+					description: None,
+					unrestricted: false,
+				},
 				ConfigurationOptionChoice {
 					value: "opus".to_owned(),
 					name: "Opus".to_owned(),
 					description: Some("Slower".to_owned()),
+					unrestricted: false,
 				},
 			],
 		}),
@@ -529,6 +535,8 @@ pub fn agents() -> Vec<Agent> {
 				hint: missing.then(|| "Install it with npm".to_owned()),
 				searched_path,
 				models: installed.then(agent_models).unwrap_or_default(),
+				modes: installed.then(agent_modes).unwrap_or_default(),
+				default_mode: installed.then(|| return "plan".to_owned()),
 			};
 		})
 		.collect();
@@ -537,7 +545,12 @@ pub fn agents() -> Vec<Agent> {
 /// A model with a description, efforts and a default effort, and one with none of them.
 pub fn agent_models() -> Vec<AgentModel> {
 	let effort = |value: &str, name: &str| {
-		return ConfigurationOptionChoice { value: value.to_owned(), name: name.to_owned(), description: None };
+		return ConfigurationOptionChoice {
+			value: value.to_owned(),
+			name: name.to_owned(),
+			description: None,
+			unrestricted: false,
+		};
 	};
 
 	return vec![
@@ -554,6 +567,24 @@ pub fn agent_models() -> Vec<AgentModel> {
 			description: None,
 			efforts: Vec::new(),
 			default_effort: None,
+		},
+	];
+}
+
+/// A mode that asks, and one in which the agent does everything without asking.
+pub fn agent_modes() -> Vec<ConfigurationOptionChoice> {
+	return vec![
+		ConfigurationOptionChoice {
+			value: "plan".to_owned(),
+			name: "Plan".to_owned(),
+			description: Some("Plans and changes nothing.".to_owned()),
+			unrestricted: false,
+		},
+		ConfigurationOptionChoice {
+			value: "bypassPermissions".to_owned(),
+			name: "Bypass permissions".to_owned(),
+			description: None,
+			unrestricted: true,
 		},
 	];
 }

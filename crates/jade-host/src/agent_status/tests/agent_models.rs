@@ -17,7 +17,12 @@ use std::time::Duration;
 /// efforts and the agent's own default among them, and one with none.
 fn models(name: &str) -> Vec<AgentModel> {
 	let effort = |value: &str| {
-		return ConfigurationOptionChoice { value: value.to_owned(), name: value.to_owned(), description: None };
+		return ConfigurationOptionChoice {
+			value: value.to_owned(),
+			name: value.to_owned(),
+			description: None,
+			unrestricted: false,
+		};
 	};
 
 	return vec![
@@ -202,4 +207,37 @@ async fn agent_models_are_listed_in_a_folder_of_the_host_and_not_in_a_project() 
 
 	assert!(fixture.listing_folder().join("listing.pid").is_file());
 	assert!(!fixture.folder("first").join("listing.pid").exists());
+}
+
+#[tokio::test]
+async fn agent_modes_reach_the_topic_with_the_default_and_go_away_with_the_listing() {
+	let modes = json!([{ "value": "ask", "name": "Ask" }, { "value": "all", "name": "All", "unrestricted": true }]);
+	let offer = json!({ "type": "models", "models": models("first"), "modes": modes, "defaultMode": "ask" });
+	let fixture = Fixture::new(&json!({ "models": [print(&offer)] }));
+	let mut client = fixture.client().await;
+
+	client.subscribe_from("agents", Some(0)).await;
+	fixture.statuses.refresh().await;
+	until_models(&mut client, "scripted", &models("first")).await;
+
+	let agent = listed(&mut client, "scripted").await;
+
+	assert_eq!(serde_json::to_value(&agent.modes).expect("the modes encode"), modes);
+	assert_eq!(agent.default_mode.as_deref(), Some("ask"));
+
+	fixture.write_script(&json!({ "models": [{ "exit": 1 }] }));
+
+	let refreshed = fixture.statuses.refresh().await;
+	let kept = refreshed
+		.agents
+		.iter()
+		.find(|agent| return agent.identifier.as_str() == "scripted");
+
+	assert_eq!(kept.map(|agent| return agent.modes.len()), Some(2), "the modes stay until the listing ends");
+
+	until_models(&mut client, "scripted", &[]).await;
+
+	let agent = listed(&mut client, "scripted").await;
+
+	assert_eq!((agent.modes, agent.default_mode), (Vec::new(), None));
 }
