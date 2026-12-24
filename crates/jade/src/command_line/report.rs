@@ -21,6 +21,11 @@ impl fmt::Display for StatusReport<'_> {
 
 		writeln!(formatter, "Environment: {environment}")?;
 
+		match &status.sessions {
+			Some(sessions) => writeln!(formatter, "Work: {sessions}")?,
+			None => writeln!(formatter, "Work: unknown, because the host is older than this jade")?,
+		}
+
 		writeln!(formatter, "Plugins loaded:")?;
 
 		if status.loaded_plugins.is_empty() {
