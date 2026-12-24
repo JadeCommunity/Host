@@ -111,6 +111,7 @@ method_error! {
 		AgentNotReady,
 		ModelNotOffered,
 		ModeNotOffered,
+		HostStopping,
 	}
 }
 
@@ -203,6 +204,7 @@ method_error! {
 		TurnRunning,
 		ProjectFolderMissing,
 		AgentNotReady,
+		HostStopping,
 	}
 }
 
@@ -264,6 +266,7 @@ method_error! {
 		ConfigurationOptionValueInvalid,
 		ProjectFolderMissing,
 		AgentNotReady,
+		HostStopping,
 	}
 }
 

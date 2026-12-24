@@ -40,6 +40,7 @@ pub fn generate() -> String {
 	describe::<method::Subscribe>(&mut generator, &mut methods);
 	describe::<method::Unsubscribe>(&mut generator, &mut methods);
 	describe::<method::HostStatus>(&mut generator, &mut methods);
+	describe::<method::HostStop>(&mut generator, &mut methods);
 	describe::<method::AgentList>(&mut generator, &mut methods);
 	describe::<method::AgentRefresh>(&mut generator, &mut methods);
 	describe::<method::ProjectList>(&mut generator, &mut methods);

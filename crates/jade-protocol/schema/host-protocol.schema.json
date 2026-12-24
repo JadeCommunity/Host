@@ -920,6 +920,35 @@
 			],
 			"type": "object"
 		},
+		"HostSessions": {
+			"description": "How many sessions have work that ends with the host. A session that waits\nfor the person does not count as working.",
+			"properties": {
+				"starting": {
+					"description": "The requests that the host took and that have not started their turn or\ntheir agent yet. They run for a moment, and the turn counts above then.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"waitingForPerson": {
+					"description": "The sessions that wait for an answer of the person, in a turn or after\none.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"working": {
+					"description": "The sessions whose agent works in a turn.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"working",
+				"waitingForPerson",
+				"starting"
+			],
+			"type": "object"
+		},
 		"HostStatusResult": {
 			"description": "The result of `host/status`.",
 			"properties": {
@@ -953,6 +982,17 @@
 					},
 					"type": "array"
 				},
+				"sessions": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/HostSessions"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "What the sessions do at the time of the answer. Absent from a host that\nis older than the field (T-0158)."
+				},
 				"socket": {
 					"description": "The path of the socket the host listens on.",
 					"type": "string"
@@ -975,6 +1015,28 @@
 				"configurationProblems",
 				"environmentCaptured"
 			],
+			"type": "object"
+		},
+		"HostStopError": {
+			"description": "Why the host goes on after `host/stop`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionsWorking",
+					"properties": {
+						"reason": {
+							"const": "sessionsWorking",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"HostStopping": {
+			"description": "The host stops, so it did not take a request that starts a turn or an agent\n(T-0158). The next host takes it.",
 			"type": "object"
 		},
 		"Icon": {
@@ -3019,6 +3081,19 @@
 						"reason"
 					],
 					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
 				}
 			]
 		},
@@ -3396,6 +3471,19 @@
 						"reason"
 					],
 					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
 				}
 			]
 		},
@@ -3517,6 +3605,19 @@
 					"properties": {
 						"reason": {
 							"const": "agentNotReady",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
 							"type": "string"
 						}
 					},
@@ -3662,6 +3763,18 @@
 				}
 			],
 			"description": "Where a session is, as the sidebar groups sessions (D-0069)."
+		},
+		"SessionsWorking": {
+			"description": "Sessions have work that ends with the host, so the host goes on (T-0158).",
+			"properties": {
+				"sessions": {
+					"$ref": "#/$defs/HostSessions"
+				}
+			},
+			"required": [
+				"sessions"
+			],
+			"type": "object"
 		},
 		"Setting": {
 			"description": "A setting of a plugin, with its value.",
@@ -5636,6 +5749,18 @@
 			},
 			"result": {
 				"$ref": "#/$defs/HostStatusResult"
+			}
+		},
+		"host/stop": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/HostStopError"
+			},
+			"params": {
+				"$ref": "#/$defs/Empty"
+			},
+			"result": {
+				"type": "null"
 			}
 		},
 		"initialize": {

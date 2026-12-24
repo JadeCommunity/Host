@@ -83,6 +83,7 @@ pub fn host_status(sources: &StatusSources<'_>) -> HostStatusResult {
 		configuration_problems,
 		environment_captured: environment_problem.is_none(),
 		environment_problem,
+		sessions: None,
 	};
 }
 

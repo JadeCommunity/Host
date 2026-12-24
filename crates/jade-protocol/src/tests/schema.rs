@@ -45,6 +45,7 @@ fn the_schema_names_every_method_and_every_type() -> Result<(), serde_json::Erro
 		"subscribe",
 		"unsubscribe",
 		"host/status",
+		"host/stop",
 		"agent/list",
 		"agent/refresh",
 		"project/list",

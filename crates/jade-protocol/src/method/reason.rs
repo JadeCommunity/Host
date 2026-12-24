@@ -5,6 +5,7 @@
 use crate::AgentIdentifier;
 use crate::AgentState;
 use crate::ConfigurationOptionIdentifier;
+use crate::HostSessions;
 use crate::PermissionOptionIdentifier;
 use crate::PermissionRequestIdentifier;
 use crate::PermissionRequestStatus;
@@ -18,6 +19,29 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
+
+/// Sessions have work that ends with the host, so the host goes on (T-0158).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("{sessions}")]
+pub struct SessionsWorking {
+	pub sessions: HostSessions,
+}
+
+impl SessionsWorking {
+	pub const CODE: i64 = error_code::SESSIONS_WORKING;
+}
+
+/// The host stops, so it did not take a request that starts a turn or an agent
+/// (T-0158). The next host takes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the host stops, and did not take the request")]
+pub struct HostStopping {}
+
+impl HostStopping {
+	pub const CODE: i64 = error_code::HOST_STOPPING;
+}
 
 /// No session of the index has the identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]

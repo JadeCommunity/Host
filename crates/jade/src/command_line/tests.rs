@@ -27,6 +27,7 @@ fn status() -> HostStatusResult {
 		configuration_problems: Vec::new(),
 		environment_captured: true,
 		environment_problem: None,
+		sessions: None,
 	};
 }
 

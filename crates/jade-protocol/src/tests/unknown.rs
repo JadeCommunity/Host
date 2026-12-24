@@ -5,6 +5,7 @@ use super::TestResult;
 use super::samples;
 use crate::Agent;
 use crate::ContentBlock;
+use crate::HostStatusResult;
 use crate::Message;
 use crate::MessageRole;
 use crate::PlanEntry;
@@ -82,6 +83,23 @@ fn parameters_with_fields_this_version_does_not_define_decode() -> TestResult {
 	};
 
 	assert_eq!(decoded, expected);
+
+	return Ok(());
+}
+
+#[test]
+fn the_status_of_a_host_that_does_not_say_what_its_sessions_do_decodes() -> TestResult {
+	let status: HostStatusResult = serde_json::from_value(json!({
+		"version": "0.1.0",
+		"stateDirectory": "/state",
+		"socket": "/state/host.sock",
+		"loadedPlugins": [],
+		"failedPlugins": [],
+		"configurationProblems": [],
+		"environmentCaptured": true,
+	}))?;
+
+	assert_eq!(status.sessions, None);
 
 	return Ok(());
 }
