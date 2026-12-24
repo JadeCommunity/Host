@@ -1,6 +1,8 @@
 use super::identifier::now;
 use super::identifier::random_identifier;
 use super::prompt::CheckedPrompt;
+use super::thought::keep_times;
+use super::thought::time_piece;
 use super::title::is_blank;
 use super::title::title_for;
 use crate::session_store::Ask;
@@ -200,10 +202,12 @@ impl SessionRecord {
 	/// state of the session, its error, whether it waits for the person and
 	/// whether it settles after its turn are the host's own. A blank title says
 	/// that the agent has none, so the session keeps the title it has (T-0153).
-	pub(super) fn apply_driver_update(&self, update: &Update) {
+	///
+	/// The thoughts of a message get the times that the host saw (T-0181).
+	pub(super) fn apply_driver_update(&self, mut update: Update) {
 		let mut state = self.lock();
 
-		match update {
+		match &mut update {
 			Update::SessionDetails(details) => {
 				let update = SessionDetailsUpdate {
 					agent_session: details.agent_session.clone(),
@@ -215,13 +219,22 @@ impl SessionRecord {
 				};
 
 				state.cache.publish(&Update::SessionDetails(update));
+
+				return;
 			}
-			Update::SessionConfigurationOptions(options) => {
-				state.settle_model(&options.configuration_options);
-				state.cache.publish(update);
+			Update::SessionConfigurationOptions(options) => state.settle_model(&options.configuration_options),
+			Update::SessionMessageChunk(chunk) => {
+				time_piece(state.cache.content().message(&chunk.message), chunk, now());
 			}
-			_ => state.cache.publish(update),
+			Update::SessionMessage(message) => {
+				if let Some(content) = &mut message.content {
+					keep_times(state.cache.content().message(&message.message), content);
+				}
+			}
+			_ => {}
 		}
+
+		state.cache.publish(&update);
 
 		drop(state);
 	}

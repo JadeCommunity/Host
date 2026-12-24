@@ -420,7 +420,7 @@ impl Run {
 	fn carry_out(&mut self, actions: Vec<DriverAction>) {
 		for action in actions {
 			match action {
-				DriverAction::Emit(update) => self.record.apply_driver_update(&update),
+				DriverAction::Emit(update) => self.record.apply_driver_update(*update),
 				DriverAction::Write(bytes) => self.process.write(bytes),
 				DriverAction::AskPermission(request) => self.record.ask(&Ask::Permission(*request)),
 				DriverAction::AskQuestion(question) => self.record.ask(&Ask::Question(*question)),

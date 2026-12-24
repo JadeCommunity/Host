@@ -843,7 +843,8 @@ fn text(content: &[ContentBlock]) -> String {
 		.iter()
 		.filter_map(|block| {
 			return match block {
-				ContentBlock::Text(text) | ContentBlock::Thinking(text) => Some(text.text.as_str()),
+				ContentBlock::Text(text) => Some(text.text.as_str()),
+				ContentBlock::Thinking(thought) => Some(thought.text.as_str()),
 				ContentBlock::Image(_) | ContentBlock::Unknown(_) => None,
 			};
 		})

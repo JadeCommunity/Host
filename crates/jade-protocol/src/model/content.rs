@@ -1,5 +1,6 @@
 use crate::ImageContent;
 use crate::PromptImage;
+use crate::Timestamp;
 use crate::open::open_union;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -29,6 +30,38 @@ impl TextContent {
 	}
 }
 
+/// The reasoning that an agent shows while it works, with the time that it took
+/// (T-0181).
+///
+/// The host keeps the times, so a session that is opened again still has them. A
+/// thought that came whole, or from a host of before, has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThinkingContent {
+	/// The text of the thought, in Markdown.
+	pub text: String,
+
+	/// When the agent started to think. A driver gives it with the first piece
+	/// when its agent says so, because a provider can hold the text back until
+	/// much of the thought is done. The host takes the time of the first piece
+	/// otherwise.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub started_at: Option<Timestamp>,
+
+	/// When the last piece of the thought came. While the agent thinks, it grows
+	/// with each piece.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ended_at: Option<Timestamp>,
+}
+
+impl ThinkingContent {
+	/// A thought without times.
+	#[must_use]
+	pub fn new(text: impl Into<String>) -> Self {
+		return Self { text: text.into(), started_at: None, ended_at: None };
+	}
+}
+
 open_union! {
 	/// A block of the content of a message or of a tool call.
 	#[derive(Eq)]
@@ -37,11 +70,26 @@ open_union! {
 		Text(TextContent) = "text",
 
 		/// The reasoning that an agent shows while it works.
-		Thinking(TextContent) = "thinking",
+		Thinking(ThinkingContent) = "thinking",
 
 		/// An image that the person added to a prompt. Only the host makes one,
 		/// because it keeps the bytes.
 		Image(ImageContent) = "image",
+	}
+}
+
+impl ContentBlock {
+	/// Adds the block of a [`MessageChunk`](crate::MessageChunk) to the content of
+	/// its message, as the chunk says. The host and a client both do it with this.
+	pub fn append_to(&self, content: &mut Vec<Self>) {
+		match (content.last_mut(), self) {
+			(Some(Self::Text(last)), Self::Text(piece)) => last.text.push_str(&piece.text),
+			(Some(Self::Thinking(last)), Self::Thinking(piece)) => {
+				last.text.push_str(&piece.text);
+				last.ended_at = piece.ended_at.or(last.ended_at);
+			}
+			_ => content.push(self.clone()),
+		}
 	}
 }
 

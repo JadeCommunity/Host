@@ -99,6 +99,7 @@ use crate::TextContent;
 use crate::TextInput;
 use crate::TextSettingControl;
 use crate::TextSettingValue;
+use crate::ThinkingContent;
 use crate::Timestamp;
 use crate::ToolCall;
 use crate::ToolCallCategory;
@@ -134,7 +135,12 @@ pub fn unknown_variant(tag: &str) -> UnknownVariant {
 
 pub fn content_blocks() -> Vec<ContentBlock> {
 	return vec![
-		ContentBlock::Thinking(TextContent::new("The person wants a list.")),
+		ContentBlock::Thinking(ThinkingContent::new("The person wants a list.")),
+		ContentBlock::Thinking(ThinkingContent {
+			text: "A **list** it is.".to_owned(),
+			started_at: Some(Timestamp(1_797_552_001_000)),
+			ended_at: Some(Timestamp(1_797_552_007_000)),
+		}),
 		ContentBlock::Text(TextContent::new("Here is the **list**.")),
 		ContentBlock::Image(ImageContent {
 			image: ImageIdentifier::new("image-0"),
