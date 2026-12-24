@@ -406,7 +406,7 @@ impl Client {
 
 		let parameters = InitializeParameters {
 			versions: SUPPORTED_VERSIONS,
-			capabilities: Capabilities { streams: false },
+			capabilities: Capabilities::default(),
 			client: name.map(|name| return ClientInformation { name: name.to_owned() }),
 		};
 

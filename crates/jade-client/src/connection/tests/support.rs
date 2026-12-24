@@ -9,6 +9,7 @@ use jade_host::socket::Server;
 use jade_host::socket::Topic as HostTopic;
 use jade_host::socket::UnixSocketListener;
 use jade_host::state::StateDirectory;
+use jade_protocol::MAXIMUM_PAYLOAD_LENGTH;
 use jade_protocol::RunIdentifier;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionRemoved;
@@ -66,6 +67,7 @@ macro_rules! test_method {
 }
 
 test_method!(Echo, "echo", false);
+test_method!(Long, "long", false);
 test_method!(Wait, "wait", false);
 test_method!(Count, "count", true);
 test_method!(Slow, "slow", true);
@@ -150,6 +152,7 @@ impl TestHost {
 			.topic("index", index.clone())
 			.topic("agents", agents.clone())
 			.query("echo", |parameters| async move { Ok(parameters.unwrap_or(Value::Null)) })
+			.query("long", |_| async move { Ok(Value::String("a".repeat(MAXIMUM_PAYLOAD_LENGTH))) })
 			.query("wait", move |_| {
 				waiting.started.fetch_add(1, Ordering::SeqCst);
 

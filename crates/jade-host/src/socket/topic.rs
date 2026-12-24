@@ -284,6 +284,12 @@ pub(super) struct Subscription {
 }
 
 impl Subscription {
+	/// The snapshot that the subscription starts with, when it starts with
+	/// one.
+	pub(super) fn snapshot(&self) -> Option<&Payload> {
+		return self.snapshot.as_ref().map(|update| return &update.payload);
+	}
+
 	/// Waits for updates after the last ones returned, and returns all that
 	/// are ready. When the subscriber fell behind what the topic keeps, a topic
 	/// with snapshots returns one in their place.

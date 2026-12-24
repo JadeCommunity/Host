@@ -37,6 +37,7 @@ mod caller;
 mod connection;
 mod error;
 mod idempotency;
+mod outgoing;
 mod payload;
 mod register;
 mod router;

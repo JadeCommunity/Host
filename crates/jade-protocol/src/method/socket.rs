@@ -74,6 +74,11 @@ pub enum SubscribeError {
 		latest_sequence: u64,
 	},
 
+	/// The snapshot that the subscription starts with does not fit in a frame,
+	/// and the client does not take updates in parts (T-0151).
+	#[error("the message has {length} bytes, and a frame holds at most {maximum}")]
+	MessageTooLong { length: usize, maximum: usize },
+
 	/// The host has no topic with that name. The error has no data.
 	#[error("there is no such topic")]
 	UnknownTopic,
@@ -83,6 +88,7 @@ impl MethodError for SubscribeError {
 	fn code(&self) -> i64 {
 		return match self {
 			Self::BehindRetention { .. } | Self::AheadOfTopic { .. } => error_code::RESYNCHRONIZATION_REQUIRED,
+			Self::MessageTooLong { .. } => error_code::MESSAGE_TOO_LONG,
 			Self::UnknownTopic => error_code::UNKNOWN_TOPIC,
 		};
 	}
@@ -98,17 +104,15 @@ impl MethodError for SubscribeError {
 	}
 
 	fn from_error_object(error: &ErrorObject) -> Option<Self> {
-		return match error.code {
-			error_code::UNKNOWN_TOPIC => Some(Self::UnknownTopic),
-			error_code::RESYNCHRONIZATION_REQUIRED => error
-				.data
-				.as_ref()
-				.and_then(|data| Self::deserialize(data).ok())
-				.filter(|error| {
-					return !matches!(error, Self::UnknownTopic);
-				}),
-			_ => None,
-		};
+		if error.code == error_code::UNKNOWN_TOPIC {
+			return Some(Self::UnknownTopic);
+		}
+
+		return error
+			.data
+			.as_ref()
+			.and_then(|data| Self::deserialize(data).ok())
+			.filter(|decoded| return decoded.code() == error.code);
 	}
 }
 

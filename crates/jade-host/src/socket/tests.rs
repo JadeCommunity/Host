@@ -7,8 +7,10 @@ use super::UnixSocketListener;
 use super::add_method_with_caller;
 use super::connection::forward_updates;
 use super::idempotency::IdempotencyStore;
+use super::outgoing::queue;
 use super::router::run_handler;
 use super::topic::EndReason;
+use super::topic::Snapshot;
 use super::topic::StartFailure;
 use crate::state::StateDirectory;
 use jade_protocol::Capabilities;
@@ -30,16 +32,20 @@ use jade_protocol::RunIdentifier;
 use jade_protocol::SUBSCRIBE_METHOD;
 use jade_protocol::SUBSCRIPTION_CLOSED_METHOD;
 use jade_protocol::SUBSCRIPTION_UPDATE_METHOD;
+use jade_protocol::SUBSCRIPTION_UPDATE_PART_METHOD;
+use jade_protocol::SubscribeError;
 use jade_protocol::SubscribeParameters;
 use jade_protocol::SubscribeResult;
 use jade_protocol::SubscriptionIdentifier;
 use jade_protocol::SubscriptionUpdate;
+use jade_protocol::SubscriptionUpdatePart;
 use jade_protocol::UNSUBSCRIBE_METHOD;
 use jade_protocol::UnsubscribeParameters;
 use jade_protocol::VersionRange;
 use jade_protocol::error_code;
 use jade_protocol::method::Empty;
 use jade_protocol::method::Method;
+use jade_protocol::method::MethodError;
 use jade_protocol::method::NoError;
 use jade_protocol::read_frame;
 use jade_protocol::write_frame;
@@ -159,6 +165,17 @@ impl Client {
 		};
 	}
 
+	/// The next part of an update of a subscription.
+	async fn receive_part(&mut self) -> Result<SubscriptionUpdatePart, Box<dyn Error>> {
+		return match self.receive().await? {
+			Some(Message::Notification(notification)) if notification.method == SUBSCRIPTION_UPDATE_PART_METHOD => {
+				Ok(serde_json::from_value(notification.parameters.ok_or("no parameters")?)?)
+			}
+
+			_ => Err("expected a part of an update".into()),
+		};
+	}
+
 	/// The next update of a subscription.
 	async fn receive_update(&mut self) -> Result<SubscriptionUpdate<Value>, Box<dyn Error>> {
 		return match self.receive().await? {
@@ -191,7 +208,17 @@ impl Client {
 	}
 
 	async fn initialize(&mut self, versions: VersionRange) -> Result<Response, Box<dyn Error>> {
-		let parameters = InitializeParameters { versions, capabilities: Capabilities { streams: true }, client: None };
+		return self
+			.initialize_with(versions, Capabilities { streams: true, update_parts: false })
+			.await;
+	}
+
+	async fn initialize_with(
+		&mut self,
+		versions: VersionRange,
+		capabilities: Capabilities,
+	) -> Result<Response, Box<dyn Error>> {
+		let parameters = InitializeParameters { versions, capabilities, client: None };
 
 		return self
 			.call(INITIALIZE_METHOD, Some(serde_json::to_value(parameters)?), None)
@@ -267,7 +294,7 @@ async fn socket_agrees_on_a_version_and_answers_with_its_capabilities() -> TestR
 
 	let result: InitializeResult = success(response)?;
 	assert_eq!(result.version, HOST_RANGE.maximum);
-	assert_eq!(result.capabilities, Capabilities { streams: false });
+	assert_eq!(result.capabilities, Capabilities { streams: false, update_parts: true });
 
 	return Ok(());
 }
@@ -1009,17 +1036,17 @@ async fn socket_handler_that_panics_becomes_an_error() -> TestResult {
 async fn socket_tells_a_subscriber_that_fell_behind_its_retention_to_subscribe_again() -> TestResult {
 	let topic = Topic::with_retention(2);
 	let (subscription, _) = topic.subscribe(None).map_err(|failure| format!("{failure:?}"))?;
-	let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+	let (outgoing, mut receiver) = queue();
 
 	// The forwarding task has not run yet, so the subscriber misses updates 1 and 2.
 	for number in 1..=4 {
 		topic.publish(json!(number));
 	}
 
-	tokio::spawn(forward_updates(subscription, SubscriptionIdentifier(7), sender));
+	tokio::spawn(forward_updates(subscription, SubscriptionIdentifier(7), outgoing));
 
-	let frame = timeout(PATIENCE, receiver.recv()).await?.ok_or("the task sent nothing")?;
-	let Frame::Text(text) = frame else {
+	let queued = timeout(PATIENCE, receiver.recv()).await?.ok_or("the task sent nothing")?;
+	let Frame::Text(text) = queued.frame else {
 		return Err("a binary frame".into());
 	};
 
@@ -1031,4 +1058,190 @@ async fn socket_tells_a_subscriber_that_fell_behind_its_retention_to_subscribe_a
 	assert_eq!(notification.parameters, Some(json!({ "subscription": 7 })));
 
 	return Ok(());
+}
+
+/// A text that does not fit in a frame, with characters of two bytes and
+/// quotation marks, which JSON escapes.
+fn long_text() -> String {
+	return "ééééééééééééééé\"".repeat(MAXIMUM_PAYLOAD_LENGTH / 31);
+}
+
+/// A topic whose snapshot is `payload`, at the sequence number that the topic
+/// has.
+fn topic_with_snapshot(payload: Value) -> Topic {
+	return Topic::with_snapshots(8, 5, move || {
+		return Some(Snapshot { sequence: 5, payload: payload.clone().into() });
+	});
+}
+
+/// A client that takes updates in parts.
+async fn connect_with_parts(host: &Host) -> Result<Client, Box<dyn Error>> {
+	let mut client = host.connect().await?;
+
+	client
+		.initialize_with(HOST_RANGE, Capabilities { streams: false, update_parts: true })
+		.await?;
+
+	return Ok(client);
+}
+
+/// Checks that the connection of `client` still answers.
+async fn assert_open(client: &mut Client) -> TestResult {
+	assert_eq!(success::<Value>(client.call("echo", Some(json!("still here")), None).await?)?, json!("still here"));
+
+	return Ok(());
+}
+
+#[tokio::test]
+async fn socket_sends_a_snapshot_that_does_not_fit_in_a_frame_in_parts() -> TestResult {
+	let snapshot = json!({ "text": long_text() });
+	let topic = topic_with_snapshot(snapshot.clone());
+	let host = Host::start(router(&topic, &Arc::default()))?;
+	let mut client = connect_with_parts(&host).await?;
+
+	let result: SubscribeResult = success(client.subscribe("events", None).await?)?;
+	topic.publish(json!("after"));
+
+	let mut text = String::new();
+	let mut count = 0;
+
+	loop {
+		let part = client.receive_part().await?;
+
+		assert_eq!((part.subscription, part.sequence), (result.subscription, 5));
+		text.push_str(&part.text);
+		count += 1;
+
+		if part.last {
+			break;
+		}
+	}
+
+	assert!(count > 16, "{count} parts of about 1 MiB");
+	assert!(serde_json::from_str::<Value>(&text)? == snapshot, "the parts make the snapshot");
+
+	let after = client.receive_update().await?;
+
+	assert_eq!((after.sequence, after.payload), (6, json!("after")));
+
+	return Ok(());
+}
+
+/// The client reads nothing until both updates are published, so the long one
+/// has filled its places in the queue when the short one comes.
+#[tokio::test]
+async fn socket_sends_an_update_of_another_topic_between_the_parts_of_a_long_one() -> TestResult {
+	let long = Topic::new();
+	let other = Topic::new();
+	let host = Host::start(router(&long, &Arc::default()).topic("other", other.clone()))?;
+	let mut client = connect_with_parts(&host).await?;
+
+	success::<SubscribeResult>(client.subscribe("events", None).await?)?;
+	success::<SubscribeResult>(client.subscribe("other", None).await?)?;
+
+	long.publish(json!(long_text()));
+	sleep(Duration::from_millis(100)).await;
+	other.publish(json!("short"));
+
+	let mut parts_before = 0;
+
+	loop {
+		let Some(Message::Notification(notification)) = client.receive().await? else {
+			return Err("the connection ended".into());
+		};
+
+		if notification.method == SUBSCRIPTION_UPDATE_METHOD {
+			break;
+		}
+
+		parts_before += 1;
+	}
+
+	// The places of the queue, the part that the writer holds, and the one that got a place while the short
+	// update came.
+	assert!(parts_before <= 6, "{parts_before} parts came before the short update");
+
+	return Ok(());
+}
+
+#[tokio::test]
+async fn socket_refuses_a_snapshot_that_does_not_fit_for_a_client_that_takes_no_parts() -> TestResult {
+	let topic = topic_with_snapshot(json!(long_text()));
+	let host = Host::start(router(&topic, &Arc::default()))?;
+	let mut client = host.connect_initialized().await?;
+
+	let error = failure(client.subscribe("events", None).await?)?;
+
+	assert_eq!(error.code, error_code::MESSAGE_TOO_LONG);
+	assert!(matches!(
+		SubscribeError::from_error_object(&error),
+		Some(SubscribeError::MessageTooLong { length, maximum: MAXIMUM_PAYLOAD_LENGTH }) if length > MAXIMUM_PAYLOAD_LENGTH
+	));
+
+	return assert_open(&mut client).await;
+}
+
+/// The client then subscribes again, and gets the snapshot or the error of the
+/// test above.
+#[tokio::test]
+async fn socket_closes_a_subscription_whose_update_does_not_fit_for_a_client_that_takes_no_parts() -> TestResult {
+	let (host, topic, _) = start()?;
+	let mut client = host.connect_initialized().await?;
+	let result: SubscribeResult = success(client.subscribe("events", None).await?)?;
+
+	topic.publish(json!(long_text()));
+
+	let Some(Message::Notification(closed)) = client.receive().await? else {
+		return Err("the host sent no notification".into());
+	};
+
+	assert_eq!(closed.method, SUBSCRIPTION_CLOSED_METHOD);
+	assert_eq!(closed.parameters, Some(json!({ "subscription": result.subscription })));
+
+	return assert_open(&mut client).await;
+}
+
+#[tokio::test]
+async fn socket_answers_with_an_error_when_the_result_does_not_fit_in_a_frame() -> TestResult {
+	let topic = Topic::new();
+	let router = router(&topic, &Arc::default()).query("long", |_| async move { Ok(json!(long_text())) });
+	let host = Host::start(router)?;
+	let mut client = host.connect_initialized().await?;
+
+	let response = client.call("long", None, None).await?;
+
+	assert_eq!(response.identifier, Some(RequestIdentifier::Number(2)));
+
+	let error = failure(response)?;
+	let data = error.data.ok_or("no data")?;
+
+	assert_eq!(error.code, error_code::MESSAGE_TOO_LONG);
+	assert_eq!(data["maximum"], MAXIMUM_PAYLOAD_LENGTH);
+	assert!(data["length"].as_u64() > Some(MAXIMUM_PAYLOAD_LENGTH as u64), "{data}");
+
+	return assert_open(&mut client).await;
+}
+
+/// The host repeats what the client sent: the name of a method in the message
+/// of the error, and the identifier in every answer.
+#[tokio::test]
+async fn socket_answers_a_request_whose_own_error_does_not_fit_in_a_frame() -> TestResult {
+	let (host, _, _) = start()?;
+	let mut client = host.connect_initialized().await?;
+	let almost_a_frame = "\u{e000}".repeat((MAXIMUM_PAYLOAD_LENGTH - 60) / 3);
+
+	let method = client.call(&almost_a_frame, None, None).await?;
+
+	assert_eq!(method.identifier, Some(RequestIdentifier::Number(2)));
+	assert_eq!(failure(method)?.code, error_code::MESSAGE_TOO_LONG);
+
+	client
+		.send(&Request::new(RequestIdentifier::Text(almost_a_frame), "x", None))
+		.await?;
+	let identifier = client.receive_response().await?;
+
+	assert_eq!(identifier.identifier, None);
+	assert_eq!(failure(identifier)?.code, error_code::MESSAGE_TOO_LONG);
+
+	return assert_open(&mut client).await;
 }

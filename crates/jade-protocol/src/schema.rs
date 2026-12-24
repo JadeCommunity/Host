@@ -7,9 +7,11 @@
 use crate::Message;
 use crate::SUBSCRIPTION_CLOSED_METHOD;
 use crate::SUBSCRIPTION_UPDATE_METHOD;
+use crate::SUBSCRIPTION_UPDATE_PART_METHOD;
 use crate::SUPPORTED_VERSIONS;
 use crate::SubscriptionClosed;
 use crate::SubscriptionUpdate;
+use crate::SubscriptionUpdatePart;
 use crate::method;
 use crate::method::Method;
 use schemars::SchemaGenerator;
@@ -61,6 +63,7 @@ pub fn generate() -> String {
 
 	let notifications = json!({
 		SUBSCRIPTION_UPDATE_METHOD: { "params": generator.subschema_for::<SubscriptionUpdate>() },
+		SUBSCRIPTION_UPDATE_PART_METHOD: { "params": generator.subschema_for::<SubscriptionUpdatePart>() },
 		SUBSCRIPTION_CLOSED_METHOD: { "params": generator.subschema_for::<SubscriptionClosed>() },
 	});
 

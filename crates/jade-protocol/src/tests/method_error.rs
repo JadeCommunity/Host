@@ -313,11 +313,14 @@ fn the_errors_of_the_socket_stay_as_t_0005_sends_them() -> TestResult {
 	let resynchronization = |message| return ErrorObject::new(error_code::RESYNCHRONIZATION_REQUIRED, message);
 	let behind = resynchronization("behind").with_data(json!({ "oldestSequence": 7 }));
 	let ahead = resynchronization("ahead").with_data(json!({ "latestSequence": 9 }));
+	let too_long =
+		ErrorObject::new(error_code::MESSAGE_TOO_LONG, "too long").with_data(json!({ "length": 20, "maximum": 10 }));
 	let unknown_topic = ErrorObject::new(error_code::UNKNOWN_TOPIC, "there is no topic x");
 
 	let errors = [
 		(behind, SubscribeError::BehindRetention { oldest_sequence: 7 }),
 		(ahead, SubscribeError::AheadOfTopic { latest_sequence: 9 }),
+		(too_long, SubscribeError::MessageTooLong { length: 20, maximum: 10 }),
 		(unknown_topic, SubscribeError::UnknownTopic),
 	];
 

@@ -347,6 +347,11 @@
 					"default": false,
 					"description": "Binary frames that carry streams, with credits (D-0053). No host\nsupports them before M-0002.",
 					"type": "boolean"
+				},
+				"updateParts": {
+					"default": false,
+					"description": "Updates that arrive in parts, as `subscription/updatePart` (T-0151). A\nclient that lists it puts them together. For one that does not, the host\nrefuses a subscription whose snapshot does not fit in a frame.",
+					"type": "boolean"
 				}
 			},
 			"type": "object"
@@ -4308,6 +4313,26 @@
 					"type": "object"
 				},
 				{
+					"description": "The snapshot that the subscription starts with does not fit in a frame,\nand the client does not take updates in parts (T-0151).",
+					"properties": {
+						"length": {
+							"format": "uint",
+							"minimum": 0,
+							"type": "integer"
+						},
+						"maximum": {
+							"format": "uint",
+							"minimum": 0,
+							"type": "integer"
+						}
+					},
+					"required": [
+						"length",
+						"maximum"
+					],
+					"type": "object"
+				},
+				{
 					"description": "The host has no topic with that name. The error has no data.",
 					"type": "null"
 				}
@@ -4356,7 +4381,7 @@
 			"type": "object"
 		},
 		"SubscriptionClosed": {
-			"description": "The parameters of the `subscription/closed` notification.\n\nThe host sends it when the client fell so far behind that the host no\nlonger keeps the updates it missed, on a topic that has no snapshot yet. A\ntopic with snapshots sends one instead. The client subscribes again and\ngets a snapshot.",
+			"description": "The parameters of the `subscription/closed` notification.\n\nThe host sends it when it cannot send the next update. Either the client\nfell so far behind that the host no longer keeps the updates it missed, on\na topic that has no snapshot yet. Or the update does not fit in a frame, and\nthe client does not take parts.\n\nThe client subscribes again without a sequence number. It gets a snapshot,\nor the error [`MESSAGE_TOO_LONG`] when that does not fit either.\n\n[`MESSAGE_TOO_LONG`]: crate::error_code::MESSAGE_TOO_LONG",
 			"properties": {
 				"subscription": {
 					"$ref": "#/$defs/SubscriptionIdentifier"
@@ -4392,6 +4417,35 @@
 				"subscription",
 				"sequence",
 				"payload"
+			],
+			"type": "object"
+		},
+		"SubscriptionUpdatePart": {
+			"description": "The parameters of the `subscription/updatePart` notification (T-0151).\n\nAn update that is too long for one message arrives in parts, to a client\nwith the capability `updateParts`. The texts of the parts, one after the\nother, are the JSON of the `payload` of a [`SubscriptionUpdate`], and the\npart with `last` completes it. The parts of an update come in order, and no\nother message of the same subscription comes between them. Messages of\nother subscriptions can.",
+			"properties": {
+				"last": {
+					"description": "Whether the update is complete with this part.",
+					"type": "boolean"
+				},
+				"sequence": {
+					"description": "The sequence number of the update, the same in each of its parts.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"subscription": {
+					"$ref": "#/$defs/SubscriptionIdentifier"
+				},
+				"text": {
+					"description": "The next piece of the JSON. It can end inside a string of the JSON, but\nnever inside a character.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"subscription",
+				"sequence",
+				"text",
+				"last"
 			],
 			"type": "object"
 		},
@@ -5835,6 +5889,11 @@
 		"subscription/update": {
 			"params": {
 				"$ref": "#/$defs/SubscriptionUpdate"
+			}
+		},
+		"subscription/updatePart": {
+			"params": {
+				"$ref": "#/$defs/SubscriptionUpdatePart"
 			}
 		}
 	},
