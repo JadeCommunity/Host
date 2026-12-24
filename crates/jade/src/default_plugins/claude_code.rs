@@ -23,6 +23,8 @@ use jade_host::plugin::SignIn;
 use jade_host::plugin::VersionSupport;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
+use jade_protocol::ContextPart;
+use jade_protocol::ContextPartKind;
 use jade_protocol::ImageMediaType;
 use jade_protocol::PermissionOptionIdentifier;
 use jade_protocol::Plan;
@@ -31,6 +33,7 @@ use jade_protocol::PromptImage;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
+use jade_protocol::Update;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -321,4 +324,80 @@ async fn claude_code_asks_the_person_before_it_runs_a_command() {
 		.expect("the line translates");
 
 	assert_eq!(ended.last(), Some(&DriverAction::EndTurn(Some(StopReason::TurnEnded))));
+}
+
+/// The driver asks what fills the context once a turn ended, so that no prompt
+/// waits for the answer.
+#[tokio::test]
+async fn claude_code_says_what_fills_the_context_after_a_turn() {
+	let empty = tempfile::tempdir().expect("a temporary folder");
+	let (host, _) = host(empty.path());
+	let plugin = claude_code(&host);
+	let session = SessionIdentifier::new("session-1");
+
+	let start = SessionStart {
+		session: session.clone(),
+		agent: AgentIdentifier::new(AGENT),
+		folder: "/work/project".to_owned(),
+		agent_session: None,
+		plan: Plan::default(),
+		model: None,
+		mode: None,
+	};
+
+	within(plugin.start_session(&start)).await.expect("the session starts");
+
+	let prompt = DriverCommand::Prompt(vec![PromptContent::Text(TextContent::new("Hello"))]);
+	within(plugin.on_command(&session, &prompt))
+		.await
+		.expect("the prompt translates");
+
+	let result = json!({ "type": "result", "subtype": "success", "total_cost_usd": 0.5 });
+	let ended = within(plugin.on_output(&session, &result.to_string()))
+		.await
+		.expect("the line translates");
+
+	let [DriverAction::Emit(_), DriverAction::Write(asked), DriverAction::EndTurn(_)] = ended.as_slice() else {
+		panic!("the usage, the request for the context and the end of the turn: {ended:?}");
+	};
+
+	let asked: Value = serde_json::from_slice(asked).expect("the driver writes JSON");
+
+	assert_eq!(asked["request"], json!({ "subtype": "get_context_usage", "detail": "summary" }));
+
+	let answer = json!({
+		"totalTokens": 900,
+		"categories": [
+			{ "id": "system_prompt", "name": "System prompt", "tokens": 300, "kind": "used" },
+			{ "id": "custom_agents", "name": "Custom agents", "tokens": 600, "kind": "used" },
+			{ "id": "free_space", "name": "Free space", "tokens": 199_100, "kind": "free" },
+		],
+	});
+
+	let line = json!({
+		"type": "control_response",
+		"response": { "subtype": "success", "request_id": asked["request_id"], "response": answer },
+	});
+
+	let answered = within(plugin.on_output(&session, &line.to_string()))
+		.await
+		.expect("the line translates");
+
+	let [DriverAction::Emit(update)] = answered.as_slice() else {
+		panic!("the answer gives the usage: {answered:?}");
+	};
+
+	let Update::SessionUsage(update) = update.as_ref() else {
+		panic!("the answer gives the usage: {update:?}");
+	};
+
+	let part = |kind: ContextPartKind, name: Option<&str>, tokens: u64| {
+		return ContextPart { kind, name: name.map(str::to_owned), tokens, estimated: true };
+	};
+
+	assert_eq!(update.usage.used_tokens, Some(900));
+	assert_eq!(
+		update.usage.parts,
+		[part(ContextPartKind::SystemPrompt, None, 300), part(ContextPartKind::Other, Some("Custom agents"), 600),]
+	);
 }
