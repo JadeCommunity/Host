@@ -4,6 +4,8 @@ use super::requests::Ask;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
+use jade_protocol::ContentBlock;
+use jade_protocol::MessageRole;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
@@ -422,6 +424,41 @@ impl SessionStore {
 				.map(|payload| return serde_json::from_str(payload))
 				.collect::<Result<_, _>>()?,
 		});
+	}
+
+	/// The content of the first message of the person in the transcript of a
+	/// session. It reads the entries up to that message and no further.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read or holds values that are not
+	/// valid.
+	pub fn first_prompt(&self, session: &SessionIdentifier) -> Result<Option<Vec<ContentBlock>>, StoreError> {
+		let connection = self.lock();
+
+		let mut entries =
+			connection.prepare_cached("SELECT entry FROM transcript_entries WHERE session = ?1 ORDER BY position")?;
+
+		let mut rows = entries.query([session.as_str()])?;
+		let mut prompt = None;
+
+		while let Some(row) = rows.next()? {
+			let entry: TranscriptEntry = serde_json::from_str(&row.get::<_, String>(0)?)?;
+
+			if let TranscriptEntry::Message(message) = entry
+				&& message.role == MessageRole::User
+			{
+				prompt = Some(message.content);
+
+				break;
+			}
+		}
+
+		drop(rows);
+		drop(entries);
+		drop(connection);
+
+		return Ok(prompt);
 	}
 
 	/// Writes `change` for `session` in one transaction. Adding an update to
