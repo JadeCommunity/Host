@@ -228,6 +228,7 @@ fn start() -> SessionStart {
 		agent_session: None,
 		plan: Plan::default(),
 		model: None,
+		mode: None,
 	};
 }
 

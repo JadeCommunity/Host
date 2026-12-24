@@ -35,9 +35,12 @@ pub struct SessionStart {
 	/// session (D-0098).
 	pub plan: Plan,
 
-	/// The model that the person picked for a new session (T-0078). Nothing
-	/// for a session that resumes.
+	/// The model that the person picked (T-0078). Nothing once the driver gave
+	/// the options of the session, whose values the host sets again.
 	pub model: Option<ModelChoice>,
+
+	/// The permission mode that the person picked (T-0152), as for `model`.
+	pub mode: Option<String>,
 }
 
 impl SessionStart {
@@ -54,6 +57,7 @@ impl SessionStart {
 			model: self.model.as_ref().map(|choice| {
 				return driver::ModelChoice { model: choice.model.clone(), effort: choice.effort.clone() };
 			}),
+			mode: self.mode.clone(),
 			settings,
 		};
 	}

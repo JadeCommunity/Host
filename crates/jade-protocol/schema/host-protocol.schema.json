@@ -1229,6 +1229,22 @@
 			],
 			"type": "object"
 		},
+		"ModeNotOffered": {
+			"description": "The agent's list of modes does not have the mode (T-0152). The list is empty\nfor an agent without modes, and until the host has listed what the agent\noffers.",
+			"properties": {
+				"agent": {
+					"$ref": "#/$defs/AgentIdentifier"
+				},
+				"mode": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agent",
+				"mode"
+			],
+			"type": "object"
+		},
 		"ModelChoice": {
 			"description": "A model that the person picked for a new session, from the models of the\nagent's list (D-0101).",
 			"properties": {
@@ -2974,6 +2990,19 @@
 						"reason"
 					],
 					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ModeNotOffered",
+					"properties": {
+						"reason": {
+							"const": "modeNotOffered",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
 				}
 			]
 		},
@@ -2982,6 +3011,13 @@
 			"properties": {
 				"agent": {
 					"$ref": "#/$defs/AgentIdentifier"
+				},
+				"mode": {
+					"description": "The permission mode that the session starts in, from its first turn on:\nthe `value` of one of the modes of the agent's list (T-0152). Without it,\nthe agent starts in the mode that its own settings name.",
+					"type": [
+						"string",
+						"null"
+					]
 				},
 				"model": {
 					"anyOf": [

@@ -218,6 +218,7 @@ fn session_start(start: &Value) -> SessionStart {
 		model: start
 			.get("model")
 			.map(|model| return serde_json::from_value(model.clone()).expect("a model")),
+		mode: start.get("mode").and_then(Value::as_str).map(str::to_owned),
 	};
 }
 

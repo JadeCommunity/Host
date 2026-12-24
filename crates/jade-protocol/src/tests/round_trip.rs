@@ -231,6 +231,7 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 				project,
 				agent: AgentIdentifier::new("pi"),
 				model: model.clone(),
+				mode: model.as_ref().map(|_| return "plan".to_owned()),
 			})?;
 		}
 	}

@@ -101,7 +101,7 @@ fn effort_that_the_person_picks_shows_once_claude_code_applies_it() {
 fn effort_picked_for_a_new_session_starts_claude_code_with_it_and_asks_for_no_settings() {
 	let choice = ModelChoice { model: "default".to_owned(), effort: Some("high".to_owned()) };
 	let mut session = Session::new("session-1");
-	let launch = session.start(None, Vec::new(), Some(&choice));
+	let launch = session.start(None, Vec::new(), Some(&choice), None);
 
 	assert_eq!(launch.actions.len(), 1, "only initialize: {:?}", launch.actions);
 
@@ -112,7 +112,7 @@ fn effort_picked_for_a_new_session_starts_claude_code_with_it_and_asks_for_no_se
 
 #[test]
 fn effort_of_a_session_without_a_pick_is_asked_for_at_the_start() {
-	let launch = Session::new("session-1").start(None, Vec::new(), None);
+	let launch = Session::new("session-1").start(None, Vec::new(), None, None);
 
 	let subtypes: Vec<&Value> = launch
 		.actions
@@ -132,7 +132,7 @@ fn effort_of_a_session_without_a_pick_is_asked_for_at_the_start() {
 #[test]
 fn effort_settings_give_the_person_nothing_but_the_effort() {
 	let mut session = Session::new("session-1");
-	session.start(None, Vec::new(), None);
+	session.start(None, Vec::new(), None, None);
 	session.on_output(&initialize());
 
 	let actions = session.on_output(&settings(&json!({ "model": "model-a", "effort": "low" })));
@@ -145,7 +145,7 @@ fn effort_settings_give_the_person_nothing_but_the_effort() {
 #[test]
 fn effort_settings_without_an_effort_show_no_effort() {
 	let mut session = Session::new("session-1");
-	session.start(None, Vec::new(), None);
+	session.start(None, Vec::new(), None, None);
 	session.on_output(&initialize());
 
 	let actions = session.on_output(&settings(&json!({ "model": "model-a", "effort": null })));

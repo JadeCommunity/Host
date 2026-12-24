@@ -5,7 +5,8 @@
 //! keeps the permission mode of a session across a restart of the host
 //! (T-0067), a fifth asks for a plan of two steps (T-0066), and a sixth keeps
 //! that plan across a restart of the host (T-0068). A seventh keeps the effort
-//! of a session across a restart (T-0079). Two more send no prompt: one waits
+//! of a session across a restart (T-0079), and an eighth starts a session in a
+//! permission mode that it picks (T-0152). Two more send no prompt: one waits
 //! for the host to list the models of Claude Code and Pi, and one starts Pi on
 //! a model and a thinking level that it picks from that list (T-0078). They
 //! need Pi installed too.
@@ -146,6 +147,14 @@ async fn real_agent_claude_code_keeps_the_permission_mode_of_a_session_across_a_
 
 #[tokio::test]
 #[ignore = "runs Claude Code, signed in, with the tokens of the person who runs it"]
+async fn real_agent_claude_code_runs_the_first_turn_in_the_picked_mode() {
+	timeout(LIMIT, first_turn_in_a_picked_mode())
+		.await
+		.expect("Claude Code answered within the limit");
+}
+
+#[tokio::test]
+#[ignore = "runs Claude Code, signed in, with the tokens of the person who runs it"]
 async fn real_agent_claude_code_reports_a_plan() {
 	timeout(LIMIT, plan()).await.expect("Claude Code answered within the limit");
 }
@@ -238,7 +247,7 @@ async fn pi_on_a_picked_model() {
 
 	let mut client = Client::connect(&host, "A").await;
 	let model = json!({ "model": picked, "effort": "low" });
-	let session = client.create_with("pi", Some(&model)).await;
+	let session = client.create_with("pi", json!({ "model": model })).await;
 
 	let (current, level) = loop {
 		let update = client.next_update().await;
@@ -497,6 +506,44 @@ async fn permission_mode_after_restart() {
 	assert_eq!(shown.last().map(String::as_str), Some("acceptEdits"), "the modes after the restart: {shown:?}");
 }
 
+/// The person starts a session in "Accept edits" and sends the prompt at once,
+/// before Claude Code reported its options. It makes the edit without a
+/// permission request only in that mode.
+async fn first_turn_in_a_picked_mode() {
+	let host = Host::start().await;
+	host.models("claude-code").await;
+
+	let mut client = Client::connect(&host, "A").await;
+	let picks = json!({ "model": { "model": "haiku", "effort": "low" }, "mode": "acceptEdits" });
+	let session = client.create_with("claude-code", picks).await;
+
+	client.prompt(&session, EDIT_PROMPT).await;
+
+	let mut shown = Vec::new();
+	let mut asked = false;
+
+	let stop_reason = loop {
+		match client.next_update().await {
+			Update::SessionTurn(turn) if turn.state == TurnState::Idle => break turn.stop_reason,
+			Update::SessionPermissionRequest(_) => {
+				asked = true;
+
+				break None;
+			}
+			update => shown.extend(current_value_of(&update, "permissionMode")),
+		}
+	};
+
+	let edited = host.directory.path().join("project/edited.txt").exists();
+
+	host.stop().await;
+
+	assert!(!asked, "Claude Code asked before the edit, after the modes {shown:?}");
+	assert_eq!(stop_reason, Some(StopReason::TurnEnded));
+	assert!(edited, "Claude Code made the edit");
+	assert_eq!(shown.first().map(String::as_str), Some("acceptEdits"), "the first mode that shows: {shown:?}");
+}
+
 /// The session shows the effort that Claude Code applies, and the person picks
 /// `low`. Claude Code names its session in a first turn, the host restarts,
 /// and the session that resumes shows `low` again once Claude Code applied it.
@@ -703,17 +750,15 @@ impl Client {
 	/// Creates a session of Claude Code in the project `real`, and subscribes
 	/// to it.
 	async fn create(&mut self) -> Session {
-		return self.create_with("claude-code", None).await;
+		return self.create_with("claude-code", json!({})).await;
 	}
 
-	/// Creates a session of `agent` in the project `real`, on `model` when
-	/// it is given, and subscribes to it.
-	async fn create_with(&mut self, agent: &str, model: Option<&Value>) -> Session {
-		let mut parameters = json!({ "project": "real", "agent": agent });
-
-		if let Some(model) = model {
-			parameters["model"] = model.clone();
-		}
+	/// Creates a session of `agent` in the project `real`, with the members of
+	/// `picks`, such as the model and the mode, and subscribes to it.
+	async fn create_with(&mut self, agent: &str, picks: Value) -> Session {
+		let mut parameters = picks;
+		parameters["project"] = json!("real");
+		parameters["agent"] = json!(agent);
 
 		let result = self.call("session/create", parameters).await;
 		let session: Session = serde_json::from_value(result).expect("the session decodes");

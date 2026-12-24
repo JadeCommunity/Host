@@ -98,7 +98,8 @@ impl driver::Guest for Plugin {
 			.map(|choice| return ModelChoice { model: choice.model, effort: choice.effort });
 
 		let mut state = Session::new(&session.session);
-		let launch = state.start(session.agent_session.as_deref(), plan.entries, model.as_ref());
+		let launch =
+			state.start(session.agent_session.as_deref(), plan.entries, model.as_ref(), session.mode.as_deref());
 
 		SESSIONS.with_borrow_mut(|sessions| return sessions.insert(session.session, state));
 

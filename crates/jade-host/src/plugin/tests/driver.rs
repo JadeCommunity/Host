@@ -91,6 +91,7 @@ fn start(agent: &str, agent_session: Option<&str>) -> SessionStart {
 		agent_session: agent_session.map(AgentSessionIdentifier::new),
 		plan: Plan::default(),
 		model: None,
+		mode: None,
 	};
 }
 

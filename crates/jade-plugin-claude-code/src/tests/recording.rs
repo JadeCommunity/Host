@@ -5,8 +5,8 @@
 //! - `{"start": {"agentSession": null}}` starts the session, or resumes it.
 //!   A `plan` beside `agentSession` is the plan that the host stored for a
 //!   session that resumes, and none is a plan with no entries. A `model` is
-//!   the `ModelChoice` that the person picked for a new session. The expected
-//!   `arguments`, `environment` and `actions` are what the driver asks the
+//!   the `ModelChoice` that the person picked for a new session, and a `mode`
+//!   the permission mode. The expected `arguments`, `environment` and `actions` are what the driver asks the
 //!   host.
 //! - `{"line": {...}}` is a line that Claude Code printed, as JSON.
 //! - `{"command": ...}` is a command of the person, and `sent` is the frame
@@ -120,7 +120,9 @@ fn start_session(session: &mut Session, start: &Value) -> Launch {
 		.get("model")
 		.map(|model| return serde_json::from_value(model.clone()).expect("a model"));
 
-	return session.start(agent_session, plan.entries, model.as_ref());
+	let mode = start.get("mode").and_then(Value::as_str);
+
+	return session.start(agent_session, plan.entries, model.as_ref(), mode);
 }
 
 /// What the session asked of the host when it started.

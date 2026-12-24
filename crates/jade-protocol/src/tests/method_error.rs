@@ -84,6 +84,10 @@ fn model_not_offered() -> reason::ModelNotOffered {
 	};
 }
 
+fn mode_not_offered() -> reason::ModeNotOffered {
+	return reason::ModeNotOffered { agent: AgentIdentifier::new("pi"), mode: "plan".to_owned() };
+}
+
 fn configuration_option() -> ConfigurationOptionIdentifier {
 	return ConfigurationOptionIdentifier::new("model");
 }
@@ -129,6 +133,7 @@ fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() 
 		(SessionCreateError::from(agent_not_found), error_code::AGENT_NOT_FOUND, "agentNotFound"),
 		(SessionCreateError::from(not_ready()), error_code::AGENT_NOT_READY, "agentNotReady"),
 		(SessionCreateError::from(model_not_offered()), error_code::MODEL_NOT_OFFERED, "modelNotOffered"),
+		(SessionCreateError::from(mode_not_offered()), error_code::MODE_NOT_OFFERED, "modeNotOffered"),
 	])?;
 
 	assert_errors_round_trip(vec![

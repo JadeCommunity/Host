@@ -50,8 +50,8 @@ pub struct SessionListResult {
 /// `session/create`: starts a session of an agent, in a project or without
 /// one, and returns it once it is in the index (T-0010, T-0011).
 ///
-/// The session starts on the model that the person picked, when the
-/// parameters name one (D-0101).
+/// The session starts on the model and in the permission mode that the person
+/// picked, when the parameters name them (D-0101, D-0142).
 #[derive(Debug, Clone, Copy)]
 pub struct SessionCreate;
 
@@ -73,12 +73,19 @@ pub struct SessionCreateParameters {
 	/// other session uses (D-0143). The host never deletes that folder.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub project: Option<ProjectIdentifier>,
+
 	pub agent: AgentIdentifier,
 
 	/// The model that the session starts on, one of the models of the agent's
 	/// list (T-0078). Without it, the agent starts on its default model.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub model: Option<ModelChoice>,
+
+	/// The permission mode that the session starts in, from its first turn on:
+	/// the `value` of one of the modes of the agent's list (T-0152). Without it,
+	/// the agent starts in the mode that its own settings name.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub mode: Option<String>,
 }
 
 /// A model that the person picked for a new session, from the models of the
@@ -103,6 +110,7 @@ method_error! {
 		AgentNotFound,
 		AgentNotReady,
 		ModelNotOffered,
+		ModeNotOffered,
 	}
 }
 

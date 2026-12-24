@@ -20,6 +20,7 @@ use jade_protocol::method::reason::AnswerInvalid;
 use jade_protocol::method::reason::ConfigurationOptionNotFound;
 use jade_protocol::method::reason::ConfigurationOptionValueInvalid;
 use jade_protocol::method::reason::FolderNotFound;
+use jade_protocol::method::reason::ModeNotOffered;
 use jade_protocol::method::reason::ModelNotOffered;
 use jade_protocol::method::reason::NameEmpty;
 use jade_protocol::method::reason::PermissionOptionNotFound;
@@ -101,6 +102,12 @@ impl Reason for NameEmpty {
 impl Reason for ModelNotOffered {
 	fn words(&self) -> String {
 		return "The agent no longer offers this model".to_owned();
+	}
+}
+
+impl Reason for ModeNotOffered {
+	fn words(&self) -> String {
+		return "The agent no longer offers this mode".to_owned();
 	}
 }
 
@@ -209,7 +216,7 @@ macro_rules! reasons {
 
 reasons! {
 	SessionOpenError { SessionNotFound, ProjectFolderMissing, AgentNotReady }
-	SessionCreateError { ProjectNotFound, ProjectFolderMissing, AgentNotFound, AgentNotReady, ModelNotOffered }
+	SessionCreateError { ProjectNotFound, ProjectFolderMissing, AgentNotFound, AgentNotReady, ModelNotOffered, ModeNotOffered }
 	ProjectAddError { FolderNotFound, NameEmpty }
 	SessionPromptError { SessionNotFound, SessionNotOpen, TurnRunning, ProjectFolderMissing, AgentNotReady }
 	SessionCancelError { SessionNotFound, SessionNotOpen }

@@ -146,8 +146,19 @@ impl Session {
 	/// session showed last, which Claude Code's later changes of its tasks
 	/// apply to. The driver does not show them again, since the host already
 	/// does. A new session starts on `model`, the one that the person picked,
-	/// with its effort.
-	pub fn start(&mut self, agent_session: Option<&str>, plan: Vec<PlanEntry>, model: Option<&ModelChoice>) -> Launch {
+	/// with its effort, and in the permission mode `mode`.
+	///
+	/// The mode is an argument and not a request, so it holds before Claude Code
+	/// reads the first prompt. A version that does not have the mode refuses to
+	/// start, and the session shows why. It would answer a request with an error
+	/// and run the prompt in another mode.
+	pub fn start(
+		&mut self,
+		agent_session: Option<&str>,
+		plan: Vec<PlanEntry>,
+		model: Option<&ModelChoice>,
+		mode: Option<&str>,
+	) -> Launch {
 		self.agent_identifier = agent_session.map(str::to_owned);
 		self.plan = Plan::restore(plan);
 
@@ -167,6 +178,11 @@ impl Session {
 			if let Some(effort) = &choice.effort {
 				arguments.extend(["--effort".to_owned(), effort.clone()]);
 			}
+		}
+
+		// The default mode goes too, since the person's settings can name another one.
+		if let Some(mode) = mode {
+			arguments.extend(["--permission-mode".to_owned(), mode.to_owned()]);
 		}
 
 		let environment = ENVIRONMENT

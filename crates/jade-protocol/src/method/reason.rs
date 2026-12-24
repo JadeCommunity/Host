@@ -152,6 +152,21 @@ impl ModelNotOffered {
 	pub const CODE: i64 = error_code::MODEL_NOT_OFFERED;
 }
 
+/// The agent's list of modes does not have the mode (T-0152). The list is empty
+/// for an agent without modes, and until the host has listed what the agent
+/// offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the agent {agent} does not offer the mode {mode}")]
+pub struct ModeNotOffered {
+	pub agent: AgentIdentifier,
+	pub mode: String,
+}
+
+impl ModeNotOffered {
+	pub const CODE: i64 = error_code::MODE_NOT_OFFERED;
+}
+
 /// The session has no configuration option with the identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]
