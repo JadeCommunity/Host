@@ -22,6 +22,8 @@ use jade_host::plugin::SessionStart;
 use jade_host::plugin::SignIn;
 use jade_host::plugin::VersionSupport;
 use jade_protocol::AgentIdentifier;
+use jade_protocol::ContextPart;
+use jade_protocol::ContextPartKind;
 use jade_protocol::ImageMediaType;
 use jade_protocol::Plan;
 use jade_protocol::PromptContent;
@@ -29,10 +31,12 @@ use jade_protocol::PromptImage;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
+use jade_protocol::ToolCallCategory;
 use jade_protocol::Update;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -178,6 +182,14 @@ async fn pi_detection_runs_pi_with_the_variables_set_for_pi() {
 	assert_eq!(status.version.as_deref(), Some("1.8.0"), "the run of pi did not see JADE_PI_VERSION");
 }
 
+/// The commands that a driver writes to Pi, one on each line.
+fn lines(bytes: &[u8]) -> VecDeque<Value> {
+	return serde_json::Deserializer::from_slice(bytes)
+		.into_iter()
+		.collect::<Result<_, _>>()
+		.expect("the driver writes JSON");
+}
+
 #[tokio::test]
 async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 	let folder = folder_with_pi(Some("1.8.0"));
@@ -196,28 +208,142 @@ async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 	assert!(listing.input.ends_with(b"\n"), "the last command ends with a line feed");
 
 	let model = json!({ "id": "large", "provider": "example", "reasoning": true, "input": ["text", "image"] });
-	let state = json!({ "type": "response", "command": "get_state", "success": true, "data": { "model": model, "thinkingLevel": "low" } });
-	let models = json!({ "type": "response", "command": "get_available_models", "success": true, "data": { "models": [model] } });
-	let mut answers = Vec::new();
+	let mut commands = lines(&listing.input);
+	let mut level = "low";
 
-	// The driver reads the thinking level before the models, so both lines go to the same instance.
-	for line in [state, models] {
+	// Pi has one model, and settings with the level `low`.
+	let offer = loop {
+		let command = commands.pop_front().expect("the driver asks until it has the offer");
+		let kind = command["type"].as_str().expect("a command has a type");
+
+		let data = match kind {
+			"get_available_models" => json!({ "models": [model] }),
+			"get_state" => json!({ "model": model, "thinkingLevel": level }),
+			"get_available_thinking_levels" => json!({ "levels": ["low", "high"] }),
+			"cycle_thinking_level" => {
+				level = "high";
+
+				json!({ "level": level })
+			}
+			_ => {
+				level = "low";
+
+				model.clone()
+			}
+		};
+
+		let line = json!({ "type": "response", "command": kind, "success": true, "data": data });
 		let answer = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &line.to_string()))
 			.await
 			.expect("the call ends in time")
 			.expect("the line translates");
 
-		answers.push(answer);
-	}
-
-	let [None, Some(ListingAnswer::Offer(offer))] = answers.as_slice() else {
-		panic!("the offer comes with the models: {answers:?}");
+		match answer {
+			Some(ListingAnswer::Write(bytes)) => commands.extend(lines(&bytes)),
+			Some(ListingAnswer::Offer(offer)) => break offer,
+			None => {}
+		}
 	};
 
+	let efforts: Vec<&str> = offer.models[0]
+		.efforts
+		.iter()
+		.map(|effort| return effort.value.as_str())
+		.collect();
+
 	assert_eq!(offer.models[0].value, "example/large");
+	assert_eq!(efforts, ["low", "high"]);
 	assert_eq!(offer.models[0].default_effort.as_deref(), Some("low"));
 	assert!(offer.models[0].images.is_some(), "the model takes images");
 	assert_eq!((offer.modes.len(), offer.default_mode.as_ref()), (0, None), "Pi has no modes");
+}
+
+/// What the driver emits for `lines` of Pi in a new session.
+async fn emitted(lines: &[Value]) -> Vec<Update> {
+	let folder = folder_with_pi(Some("1.8.0"));
+	let host = host(folder.path());
+	let plugin = host.plugin("pi").expect("the plugin");
+	let session = SessionIdentifier::new("session-1");
+
+	let start = SessionStart {
+		session: session.clone(),
+		agent: AgentIdentifier::new("pi"),
+		folder: "/projects/jade".to_owned(),
+		agent_session: None,
+		plan: Plan::default(),
+		model: None,
+		mode: None,
+	};
+
+	tokio::time::timeout(LIMIT, plugin.start_session(&start))
+		.await
+		.expect("the call ends in time")
+		.expect("the driver starts");
+
+	let mut updates = Vec::new();
+
+	for line in lines {
+		let actions = tokio::time::timeout(LIMIT, plugin.on_output(&session, &line.to_string()))
+			.await
+			.expect("the call ends in time")
+			.expect("the driver translates the line");
+
+		updates.extend(actions.into_iter().filter_map(|action| {
+			return match action {
+				DriverAction::Emit(update) => Some(*update),
+				_ => None,
+			};
+		}));
+	}
+
+	return updates;
+}
+
+#[tokio::test]
+async fn driver_says_which_script_runs_a_tool() {
+	let updates = emitted(&[
+		json!({ "type": "tool_execution_start", "toolCallId": "call", "toolName": "codemode", "args": { "code": "" } }),
+		json!({
+			"type": "tool_execution_start",
+			"toolCallId": "call/1",
+			"toolName": "read",
+			"args": { "path": "a" },
+			"parentToolCallId": "call",
+		}),
+	])
+	.await;
+
+	let [Update::SessionToolCall(script), _, Update::SessionToolCall(read), _] = updates.as_slice() else {
+		panic!("each call shows, and then runs: {updates:?}");
+	};
+
+	assert_eq!((script.category.as_ref(), script.parent.as_ref()), (Some(&ToolCallCategory::RunTools), None));
+	assert_eq!(read.parent.as_ref(), Some(&script.tool_call));
+}
+
+#[tokio::test]
+async fn driver_says_what_fills_the_context() {
+	let updates = emitted(&[
+		json!({ "type": "message_end", "message": { "role": "user", "content": "Hello" } }),
+		json!({
+			"type": "message_end",
+			"message": {
+				"role": "assistant",
+				"content": [{ "type": "toolCall", "name": "ls", "arguments": {} }],
+				"usage": { "totalTokens": 40, "output": 15 },
+			},
+		}),
+	])
+	.await;
+
+	let [Update::SessionUsage(update)] = updates.as_slice() else {
+		panic!("the answer gives the usage: {updates:?}");
+	};
+
+	let part = |kind: ContextPartKind, tokens: u64| return ContextPart { kind, name: None, tokens, estimated: true };
+
+	assert_eq!(update.usage.used_tokens, Some(40));
+	assert_eq!(update.usage.parts, [part(ContextPartKind::Messages, 25), part(ContextPartKind::ToolUses, 15)]);
 }
 
 #[tokio::test]
