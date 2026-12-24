@@ -25,6 +25,15 @@ let
   # doc-tests, and Cargo warns about it in a --workspace run even with `doctest = false` (T-0089).
   nextestRun = [ "cargo" "gc" "nextest" "run" "--workspace" "--all-features" ];
   docTests = [ "cargo" "gc" "test" "--workspace" "--exclude" "jade-plugin-claude-code" "--all-features" "--doc" ];
+  # A C compiler for wasm32-wasip2, in the layout of the WASI SDK, which is where rquickjs-sys looks for one. It only
+  # compiles QuickJS: Rust links it, with the libc of its own target, so the sysroot needs the headers alone. nixpkgs
+  # has them for wasip1. QuickJS uses the part of libc that both have, and clang looks in the folder of its target.
+  wasiCompiler = pkgs.runCommand "wasi-compiler" { } ''
+    mkdir -p $out/bin $out/share/wasi-sysroot/include
+    ln -s ${lib.getExe' pkgs.llvmPackages.clang-unwrapped "clang"} $out/bin/clang
+    ln -s ${lib.getExe' pkgs.llvmPackages.llvm "llvm-ar"} $out/bin/ar
+    ln -s ${pkgs.pkgsCross.wasi32.wasilibc.dev}/include/wasm32-wasip1 $out/share/wasi-sysroot/include/wasm32-wasip2
+  '';
 in
 {
   # The skill of this repository, only in its checkouts: the Jade workspace imports this file too.
@@ -34,6 +43,9 @@ in
 
   # The default plugins are WebAssembly components, and they build for this target (D-0032).
   languages.rust.targets = [ "wasm32-wasip2" ];
+
+  # Without it, the build script of rquickjs-sys downloads the WASI SDK, about 110 MB, for each target directory (T-0098).
+  env.WASI_SDK = "${wasiCompiler}";
 
   # macOS draws the window's buttons and the rest of its chrome in the current style, Liquid Glass, only for an
   # application linked against the SDK of macOS 26 or later (D-0109). On macOS 27 the 26 and the 27 SDK drew the same
