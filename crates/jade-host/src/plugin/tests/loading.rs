@@ -9,7 +9,7 @@ const MINIMAL_AGENT: &str = r#"
 identifier = "agents"
 name = "Agents"
 version = "0.1.0"
-host_api_version = "0.6.0"
+host_api_version = "0.7.0"
 
 [[agents]]
 identifier = "claude-code"
@@ -53,7 +53,7 @@ async fn call_to_an_unknown_plugin_is_an_error() {
 #[test]
 fn host_api_version_out_of_range_does_not_load() {
 	let plugins = Plugins::new();
-	plugins.add("agents", &MINIMAL_AGENT.replace("host_api_version = \"0.6.0\"", "host_api_version = \"0.9.0\""));
+	plugins.add("agents", &MINIMAL_AGENT.replace("host_api_version = \"0.7.0\"", "host_api_version = \"0.9.0\""));
 
 	let host = plugins.load();
 
@@ -61,7 +61,7 @@ fn host_api_version_out_of_range_does_not_load() {
 	let message = failure.error.to_string();
 
 	assert!(matches!(failure.error, LoadError::UnsupportedHostAPI { .. }));
-	assert!(message.contains("0.9.0") && message.contains("0.6.x"), "{message}");
+	assert!(message.contains("0.9.0") && message.contains("0.7.x"), "{message}");
 	assert!(host.plugins().next().is_none());
 	assert_eq!(host.agents().count(), 0);
 }
@@ -69,7 +69,7 @@ fn host_api_version_out_of_range_does_not_load() {
 #[test]
 fn component_that_imports_an_undeclared_interface_does_not_load() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.0", "", ""));
 
 	let host = plugins.load();
 
@@ -83,7 +83,7 @@ fn component_that_imports_an_undeclared_interface_does_not_load() {
 #[test]
 fn component_that_imports_a_declared_interface_loads() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.0", "\"programs\"", ""));
 
 	let host = plugins.load();
 
@@ -94,7 +94,7 @@ fn component_that_imports_a_declared_interface_loads() {
 #[tokio::test]
 async fn plugin_has_no_instance_until_it_is_called() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.0", "\"programs\"", ""));
 
 	let host = plugins.load();
 	let plugin = host.plugin("behavior").expect("the plugin loaded");
@@ -106,7 +106,7 @@ async fn plugin_has_no_instance_until_it_is_called() {
 #[tokio::test]
 async fn two_calls_in_a_row_use_the_same_instance() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.0", "\"programs\"", ""));
 
 	let host = plugins.load();
 
@@ -122,7 +122,7 @@ async fn two_calls_in_a_row_use_the_same_instance() {
 #[tokio::test]
 async fn plugin_finds_the_programs_its_manifest_names_and_no_others() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", "\"echo\""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.0", "\"programs\"", "\"echo\""));
 
 	let host = plugins.load();
 
@@ -178,7 +178,7 @@ fn second_plugin_with_the_same_identifier_does_not_load() {
 #[test]
 fn component_that_is_not_a_component_does_not_load() {
 	let plugins = Plugins::new();
-	let folder = plugins.add("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
+	let folder = plugins.add("behavior", &behavior_manifest("behavior", "0.7.0", "\"programs\"", ""));
 	std::fs::write(folder.join("plugin.wasm"), b"not wasm").expect("writing the file");
 
 	let host = plugins.load();

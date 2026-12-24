@@ -17,7 +17,7 @@ const AGENTS: &str = r#"
 identifier = "agents"
 name = "Agents"
 version = "0.1.0"
-host_api_version = "0.6.0"
+host_api_version = "0.7.0"
 
 [[agents]]
 identifier = "claude-code"
@@ -80,7 +80,7 @@ fn default_plugin_comes_approved_and_a_folder_plugin_does_not() {
 
 #[test]
 fn default_plugin_with_an_unsupported_host_api_does_not_load() {
-	let manifest = AGENTS.replace("host_api_version = \"0.6.0\"", "host_api_version = \"0.9.0\"");
+	let manifest = AGENTS.replace("host_api_version = \"0.7.0\"", "host_api_version = \"0.9.0\"");
 
 	let host = load(&[EmbeddedPlugin::new("agents", &manifest, &[])]);
 
@@ -88,7 +88,7 @@ fn default_plugin_with_an_unsupported_host_api_does_not_load() {
 	let message = failure.error.to_string();
 
 	assert!(matches!(failure.error, LoadError::UnsupportedHostAPI { .. }));
-	assert!(message.contains("0.9.0") && message.contains("0.6.x"), "{message}");
+	assert!(message.contains("0.9.0") && message.contains("0.7.x"), "{message}");
 	assert_eq!(failure.origin, PluginOrigin::Embedded("agents".to_owned()));
 	assert!(host.plugins().next().is_none());
 }
@@ -105,7 +105,7 @@ fn default_plugin_with_a_manifest_that_is_not_valid_is_reported_by_name() {
 
 #[test]
 fn default_plugin_whose_component_is_not_in_the_binary_does_not_load() {
-	let manifest = behavior_manifest("behavior", "0.6.0", "\"programs\"", "");
+	let manifest = behavior_manifest("behavior", "0.7.0", "\"programs\"", "");
 
 	let host = load(&[EmbeddedPlugin::new("behavior", &manifest, &[])]);
 
@@ -117,7 +117,7 @@ fn default_plugin_whose_component_is_not_in_the_binary_does_not_load() {
 
 #[test]
 fn default_plugin_goes_through_the_checks_on_its_component() {
-	let manifest = behavior_manifest("behavior", "0.6.0", "", "");
+	let manifest = behavior_manifest("behavior", "0.7.0", "", "");
 	let component = fs::read(behavior_component()).expect("the component");
 	let files = [EmbeddedFile::new("plugin.wasm", &component)];
 
@@ -130,7 +130,7 @@ fn default_plugin_goes_through_the_checks_on_its_component() {
 
 #[tokio::test]
 async fn default_plugin_runs_its_component_from_memory() {
-	let manifest = behavior_manifest("behavior", "0.6.0", "\"programs\"", "\"echo\"");
+	let manifest = behavior_manifest("behavior", "0.7.0", "\"programs\"", "\"echo\"");
 	let component = fs::read(behavior_component()).expect("the component");
 	let files = [EmbeddedFile::new("plugin.wasm", &component)];
 

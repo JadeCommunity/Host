@@ -149,6 +149,20 @@ async fn agent_models_stay_through_a_refresh_until_the_new_list_comes() {
 }
 
 #[tokio::test]
+async fn agent_models_come_after_the_driver_asked_the_agent_for_more() {
+	let more = |ask: &str| return print(&json!({ "type": "more", "ask": ask }));
+	let offer = print(&json!({ "type": "models", "models": models("first") }));
+
+	let fixture = Fixture::new(&json!({ "models": [more("one")], "one": [more("two")], "two": [offer] }));
+	let mut client = fixture.client().await;
+
+	client.subscribe_from("agents", Some(0)).await;
+	fixture.statuses.refresh().await;
+
+	until_models(&mut client, "scripted", &models("first")).await;
+}
+
+#[tokio::test]
 async fn agent_models_go_away_when_the_agent_ends_without_listing_them() {
 	let fixture = Fixture::new(&listing(&models("first"), 0));
 	let mut client = fixture.client().await;

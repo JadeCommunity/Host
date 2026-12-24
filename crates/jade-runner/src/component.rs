@@ -97,7 +97,7 @@ impl driver::Guest for Runner {
 		});
 	}
 
-	fn on_listing_output(agent: String, line: String) -> Option<String> {
+	fn on_listing_output(agent: String, line: String) -> Option<driver::ListingAnswer> {
 		return answer(ON_LISTING_OUTPUT, (agent, line), || return None);
 	}
 }

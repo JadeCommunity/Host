@@ -15,8 +15,29 @@ pub struct ModelListing {
 	/// The variables of the run, which take the place of those of a session.
 	pub environment: BTreeMap<String, String>,
 
-	/// What the host writes to the agent's standard input before it closes it.
+	/// What the host writes to the agent's standard input when it starts.
 	pub input: Vec<u8>,
+}
+
+/// What a driver wants after a line of a listing (`driver.listing-answer` in
+/// `wit/host.wit`), after the host checked it (T-0177).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListingAnswer {
+	/// Write the bytes to the agent, so that it says more.
+	Write(Vec<u8>),
+
+	/// What the agent offers, which ends the listing.
+	Offer(AgentOffer),
+}
+
+impl ListingAnswer {
+	/// Checks what the plugin `plugin` returned.
+	pub(in crate::plugin) fn decode(answer: driver::ListingAnswer, plugin: &str) -> Result<Self, CallError> {
+		return match answer {
+			driver::ListingAnswer::Write(bytes) => Ok(Self::Write(bytes)),
+			driver::ListingAnswer::Offer(json) => decode_offer(&json, plugin).map(Self::Offer),
+		};
+	}
 }
 
 impl ModelListing {
@@ -30,7 +51,7 @@ impl ModelListing {
 
 /// Reads what an agent offers, which the plugin `plugin` found in a line of a
 /// listing, as the JSON of `AgentOffer`.
-pub(in crate::plugin) fn decode_offer(json: &str, plugin: &str) -> Result<AgentOffer, CallError> {
+fn decode_offer(json: &str, plugin: &str) -> Result<AgentOffer, CallError> {
 	return serde_json::from_str(json).map_err(|error| {
 		return CallError::InvalidOffer {
 			plugin: plugin.to_owned(),

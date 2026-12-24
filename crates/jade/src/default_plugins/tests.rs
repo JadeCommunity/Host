@@ -61,7 +61,7 @@ async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
 		identifier = "server"
 		name = "Server"
 		version = "0.1.0"
-		host_api_version = "0.6.0"
+		host_api_version = "0.7.0"
 		server = "server.js"
 	"#;
 

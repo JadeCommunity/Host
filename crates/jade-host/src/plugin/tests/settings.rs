@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const HEADER: &str =
-	"identifier = \"my-plugin\"\nname = \"My plugin\"\nversion = \"0.1.0\"\nhost_api_version = \"0.6.0\"\n";
+	"identifier = \"my-plugin\"\nname = \"My plugin\"\nversion = \"0.1.0\"\nhost_api_version = \"0.7.0\"\n";
 
 const VERBOSE: &str = r#"
 [[settings]]
@@ -683,7 +683,7 @@ async fn program_access_does_not_give_the_name_of_the_changed_program_to_the_plu
 #[tokio::test]
 async fn changed_program_reaches_the_next_detection_of_the_same_instance() {
 	let plugins = Plugins::new();
-	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.6.0", "\"programs\"", ""));
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.0", "\"programs\"", ""));
 
 	let host = plugins.load();
 	let plugin = host.plugin("behavior").expect("the plugin loaded");

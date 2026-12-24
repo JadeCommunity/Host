@@ -10,6 +10,7 @@ use crate::component::bindings::exports::jade::host::driver::Command;
 use crate::component::bindings::exports::jade::host::driver::ConfigurationChange;
 use crate::component::bindings::exports::jade::host::driver::Launch;
 use crate::component::bindings::exports::jade::host::driver::Listing;
+use crate::component::bindings::exports::jade::host::driver::ListingAnswer;
 use crate::component::bindings::exports::jade::host::driver::ModelChoice;
 use crate::component::bindings::exports::jade::host::driver::PermissionAnswer;
 use crate::component::bindings::exports::jade::host::driver::QuestionAnswer;
@@ -118,6 +119,24 @@ impl FromPlugin for Listing {
 			environment: field(listing, "environment")?,
 			input: field(listing, "input")?,
 		});
+	}
+}
+
+impl FromPlugin for ListingAnswer {
+	fn from_plugin(value: &Value<'_>) -> Result<Self, Mismatch> {
+		// A plugin for the host API 0.6 gives the offer alone.
+		if value.is_string() {
+			return String::from_plugin(value).map(Self::Offer);
+		}
+
+		let variant = record(value)?;
+		let tag: Option<String> = field(variant, "tag").ok();
+
+		return match tag.as_deref() {
+			Some("write") => Ok(Self::Write(field(variant, "val")?)),
+			Some("offer") => Ok(Self::Offer(field(variant, "val")?)),
+			_ => Err(unknown_tag(variant, "\"write\" or \"offer\"")),
+		};
 	}
 }
 

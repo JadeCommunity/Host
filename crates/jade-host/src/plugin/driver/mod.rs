@@ -4,12 +4,12 @@
 
 pub use self::action::DriverAction;
 pub use self::command::DriverCommand;
+pub use self::listing::ListingAnswer;
 pub use self::listing::ModelListing;
 pub use self::start::SessionLaunch;
 pub use self::start::SessionStart;
 
 pub(super) use self::action::decode_actions;
-pub(super) use self::listing::decode_offer;
 
 mod action;
 mod command;

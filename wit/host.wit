@@ -2,7 +2,7 @@
 ///
 /// The version in the package identifier is the version of the host API that a
 /// plugin targets. The host supports a range of versions at once (D-0032).
-package jade:host@0.6.0;
+package jade:host@0.7.0;
 
 /// Finding and running programs on the host.
 ///
@@ -227,9 +227,19 @@ interface driver {
         /// Variables for this run. They take the place of the variables of a
         /// session in `launch`.
         environment: list<variable>,
-        /// The bytes that the host writes to the agent's standard input. The
-        /// host closes the input after them.
+        /// The bytes that the host writes to the agent's standard input when it
+        /// starts.
         input: list<u8>,
+    }
+
+    /// What the driver wants after a line of a listing.
+    variant listing-answer {
+        /// Writes the bytes to the agent's standard input, as they are, so that
+        /// the agent says more (T-0177).
+        write(list<u8>),
+        /// What the agent offers, as the JSON of `AgentOffer`. It ends the
+        /// listing.
+        offer(string),
     }
 
     /// The person's answer to a permission request.
@@ -331,15 +341,16 @@ interface driver {
     ///
     /// The host starts the program of the manifest as it does for a session,
     /// with the variables and the settings of the person, in an empty folder.
-    /// It writes the input of the listing, closes the input, and calls
-    /// `on-listing-output` with each line that the agent writes, until the
-    /// driver returns the offer, the agent exits or a time limit passes.
+    /// It writes the input of the listing, and calls `on-listing-output` with
+    /// each line that the agent writes, until the driver returns the offer, the
+    /// agent exits or a time limit passes. The agent's standard input stays open
+    /// until then.
     list-models: func(agent: string, settings: list<setting>) -> listing;
 
     /// Translates a line that `agent` wrote during a listing, without the
-    /// line feed. Returns what the agent offers, as the JSON of `AgentOffer`,
-    /// once it has read all of it, and nothing for any other line.
-    on-listing-output: func(agent: string, line: string) -> option<string>;
+    /// line feed. Returns more to write to the agent, or what the agent offers
+    /// once the driver has read all of it, and nothing for any other line.
+    on-listing-output: func(agent: string, line: string) -> option<listing-answer>;
 }
 
 /// What the server entry of a plugin imports and exports.
