@@ -440,7 +440,8 @@ pub fn permission_requests() -> Vec<PermissionRequest> {
 
 pub fn question_answers() -> Vec<QuestionAnswer> {
 	return vec![
-		QuestionAnswer::Choice(ChoiceAnswer { options: vec![QuestionOptionIdentifier::new("yes")] }),
+		QuestionAnswer::Choice(ChoiceAnswer { options: vec![QuestionOptionIdentifier::new("yes")], text: None }),
+		QuestionAnswer::Choice(ChoiceAnswer { options: Vec::new(), text: Some("Only the tests".to_owned()) }),
 		QuestionAnswer::Confirmation(ConfirmationAnswer { confirmed: true }),
 		QuestionAnswer::Text(TextAnswer { text: "Use tabs".to_owned() }),
 		QuestionAnswer::Dismissed(DismissedAnswer {}),
@@ -464,6 +465,7 @@ pub fn questions() -> Vec<Question> {
 				},
 			],
 			multiple: false,
+			takes_text: true,
 		}),
 		QuestionInput::Confirmation(ConfirmationInput {}),
 		QuestionInput::Text(TextInput {

@@ -230,7 +230,7 @@
 			"type": "object"
 		},
 		"AnswerInvalid": {
-			"description": "The answer does not fit the question: its type differs from the question's\ninput, or it names options the question does not have.",
+			"description": "The answer does not fit the question.\n\nIts type differs from the question's input, or a choice names options that\nthe question does not have, has a text that the question does not take or\nthat is blank, or answers nothing.",
 			"properties": {
 				"question": {
 					"$ref": "#/$defs/QuestionIdentifier"
@@ -357,13 +357,20 @@
 			"type": "object"
 		},
 		"ChoiceAnswer": {
-			"description": "The options that the person picked.",
+			"description": "The options that the person picked, and what they wrote.\n\nA question that\ntakes one option has either one option or a text, and a question that takes\nmore has at least one of the two.",
 			"properties": {
 				"options": {
 					"items": {
 						"$ref": "#/$defs/QuestionOptionIdentifier"
 					},
 					"type": "array"
+				},
+				"text": {
+					"description": "The answer in the person's own words, when they wrote one. Only a\nquestion whose input has `takesText` takes it, and it holds more than\nwhite space.",
+					"type": [
+						"string",
+						"null"
+					]
 				}
 			},
 			"required": [
@@ -372,7 +379,7 @@
 			"type": "object"
 		},
 		"ChoiceInput": {
-			"description": "A question answered by picking among options.",
+			"description": "A question answered by picking among options, or in the person's own words\nwhen the agent takes them (D-0147).",
 			"properties": {
 				"multiple": {
 					"description": "Whether the person can pick more than one option.",
@@ -383,6 +390,10 @@
 						"$ref": "#/$defs/QuestionOption"
 					},
 					"type": "array"
+				},
+				"takesText": {
+					"description": "Whether the agent takes a text of the person: in place of an option, or\nbeside the picked ones when the person can pick more than one. Left out\nwhen it is false.",
+					"type": "boolean"
 				}
 			},
 			"required": [

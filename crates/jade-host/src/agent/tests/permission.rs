@@ -272,7 +272,8 @@ async fn the_first_answer_to_a_question_reaches_the_agent() {
 	let answered = question(&mut second, QuestionStatus::Answered).await;
 	let updates = second.updates_until(ends_turn).await;
 
-	let expected = QuestionAnswer::Choice(ChoiceAnswer { options: vec![QuestionOptionIdentifier::new("yes")] });
+	let expected =
+		QuestionAnswer::Choice(ChoiceAnswer { options: vec![QuestionOptionIdentifier::new("yes")], text: None });
 
 	assert_eq!(answered.answered_by, Some(named("A")));
 	assert_eq!(answered.answer, Some(expected));
@@ -291,22 +292,102 @@ async fn an_answer_that_does_not_fit_the_question_is_refused_and_the_question_st
 	let misfits = [
 		json!({ "type": "choice", "options": ["yes", "no"] }),
 		json!({ "type": "choice", "options": ["maybe"] }),
+		json!({ "type": "choice", "options": [] }),
+		json!({ "type": "choice", "options": [], "text": "Later" }),
+		json!({ "type": "choice", "options": ["yes"], "text": "Later" }),
 		json!({ "type": "text", "text": "yes" }),
 	];
 
-	for answer in misfits {
-		let error = client
-			.call("question/answer", &question_answer(&session.identifier, &answer))
-			.await
-			.expect_err("the answer does not fit");
-
-		assert_eq!(error.code, error_code::ANSWER_INVALID, "{answer}");
-	}
+	assert_refused(&mut client, &session.identifier, &misfits).await;
 
 	client
 		.call("question/answer", &question_answer(&session.identifier, &json!({ "type": "dismissed" })))
 		.await
 		.expect("dismissing fits any question");
+}
+
+#[tokio::test]
+async fn a_question_that_takes_a_text_takes_it_in_place_of_an_option() {
+	let misfits = [
+		json!({ "type": "choice", "options": [] }),
+		json!({ "type": "choice", "options": [], "text": "" }),
+		json!({ "type": "choice", "options": [], "text": " \n" }),
+		json!({ "type": "choice", "options": ["yes"], "text": "Later" }),
+		json!({ "type": "text", "text": "Later" }),
+	];
+
+	let answer = json!({ "type": "choice", "options": [], "text": "Later" });
+
+	assert_answered(&json!({ "type": "question", "takesText": true }), &misfits, &answer).await;
+}
+
+#[tokio::test]
+async fn a_question_that_takes_several_options_takes_a_text_beside_them() {
+	let misfits = [
+		json!({ "type": "choice", "options": [] }),
+		json!({ "type": "choice", "options": ["yes"], "text": " " }),
+		json!({ "type": "choice", "options": ["maybe"], "text": "Later" }),
+	];
+
+	let question = json!({ "type": "question", "multiple": true, "takesText": true });
+
+	for answer in [
+		json!({ "type": "choice", "options": ["yes", "no"], "text": "Later" }),
+		json!({ "type": "choice", "options": [], "text": "Later" }),
+		json!({ "type": "choice", "options": ["yes", "no"] }),
+	] {
+		assert_answered(&question, &misfits, &answer).await;
+	}
+}
+
+#[tokio::test]
+async fn a_question_that_takes_several_options_and_no_text_refuses_one() {
+	let misfits = [
+		json!({ "type": "choice", "options": [] }),
+		json!({ "type": "choice", "options": ["yes"], "text": "Later" }),
+		json!({ "type": "choice", "options": [], "text": "Later" }),
+	];
+
+	let answer = json!({ "type": "choice", "options": ["yes"] });
+
+	assert_answered(&json!({ "type": "question", "multiple": true }), &misfits, &answer).await;
+}
+
+/// Asks `question`, checks that the host refuses each of `misfits`, and that
+/// the agent then gets `answer` as the client sent it.
+async fn assert_answered(question_line: &Value, misfits: &[Value], answer: &Value) {
+	let fixture = Fixture::new(&json!({
+		"prompt": [print(question_line)],
+		"answer": ["echo", done("turnEnded")],
+	}));
+
+	let mut client = fixture.client_named("A").await;
+	let session = client.create("first").await;
+
+	client.prompt(&session.identifier, "Ask me").await.expect("the prompt is sent");
+	question(&mut client, QuestionStatus::Pending).await;
+	assert_refused(&mut client, &session.identifier, misfits).await;
+
+	client
+		.call("question/answer", &question_answer(&session.identifier, answer))
+		.await
+		.expect("the answer fits");
+
+	let updates = client.updates_until(ends_turn).await;
+
+	assert_eq!(received(&updates), Some(json!({ "type": "answer", "question": "question", "answer": answer })));
+}
+
+/// Checks that the host refuses each of `answers` as one that does not fit.
+async fn assert_refused(client: &mut Client, session: &SessionIdentifier, answers: &[Value]) {
+	for answer in answers {
+		let error = client
+			.call("question/answer", &question_answer(session, answer))
+			.await
+			.expect_err("the answer does not fit");
+
+		assert_eq!(error.code, error_code::ANSWER_INVALID, "{answer}");
+	}
 }
 
 #[tokio::test]

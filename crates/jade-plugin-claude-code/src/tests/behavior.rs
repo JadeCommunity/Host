@@ -577,6 +577,7 @@ fn a_call_with_several_questions_goes_back_to_claude_code_when_each_has_an_answe
 			jade_protocol::QuestionOptionIdentifier::new("0"),
 			jade_protocol::QuestionOptionIdentifier::new("2"),
 		],
+		text: None,
 	});
 
 	let actions = session.on_command(Command::AnswerQuestion { question: "request-1:0".to_owned(), answer: first });

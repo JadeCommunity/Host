@@ -21,7 +21,8 @@ pub struct QuestionOption {
 	pub description: Option<String>,
 }
 
-/// A question answered by picking among options.
+/// A question answered by picking among options, or in the person's own words
+/// when the agent takes them (D-0147).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceInput {
@@ -29,6 +30,12 @@ pub struct ChoiceInput {
 
 	/// Whether the person can pick more than one option.
 	pub multiple: bool,
+
+	/// Whether the agent takes a text of the person: in place of an option, or
+	/// beside the picked ones when the person can pick more than one. Left out
+	/// when it is false.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub takes_text: bool,
 }
 
 /// A question answered by yes or no.
@@ -66,11 +73,21 @@ open_union! {
 	}
 }
 
-/// The options that the person picked.
+/// The options that the person picked, and what they wrote.
+///
+/// A question that
+/// takes one option has either one option or a text, and a question that takes
+/// more has at least one of the two.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceAnswer {
 	pub options: Vec<QuestionOptionIdentifier>,
+
+	/// The answer in the person's own words, when they wrote one. Only a
+	/// question whose input has `takesText` takes it, and it holds more than
+	/// white space.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub text: Option<String>,
 }
 
 /// The person's yes or no.

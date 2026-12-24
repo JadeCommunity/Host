@@ -66,6 +66,7 @@ use crate::Update;
 use crate::method::Empty;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 
@@ -101,6 +102,30 @@ fn every_update_comes_back_the_same() -> TestResult {
 		assert_round_trip(&payload)?;
 		assert_round_trip(&SubscriptionUpdate { subscription: SubscriptionIdentifier(1), sequence, payload })?;
 	}
+
+	return Ok(());
+}
+
+/// A client or a host from before T-0156 writes neither `takesText` nor
+/// `text`, and gets neither when they say nothing.
+#[test]
+fn a_choice_without_a_text_is_written_as_it_was_before_there_was_one() -> TestResult {
+	let input = json!({ "type": "choice", "options": [{ "identifier": "yes", "label": "Yes" }], "multiple": false });
+	let answer = json!({ "type": "choice", "options": ["yes"] });
+
+	let QuestionInput::Choice(choice) = serde_json::from_value(input.clone())? else {
+		return Err("a choice".into());
+	};
+
+	assert!(!choice.takes_text);
+	assert_eq!(serde_json::to_value(QuestionInput::Choice(choice))?, input);
+
+	let QuestionAnswer::Choice(picked) = serde_json::from_value(answer.clone())? else {
+		return Err("a choice".into());
+	};
+
+	assert_eq!(picked.text, None);
+	assert_eq!(serde_json::to_value(QuestionAnswer::Choice(picked))?, answer);
 
 	return Ok(());
 }

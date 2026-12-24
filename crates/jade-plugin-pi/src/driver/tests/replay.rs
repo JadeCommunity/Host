@@ -140,6 +140,7 @@ fn select_dialog_becomes_a_question_and_the_answer_goes_back_with_its_identifier
 	let labels: Vec<&str> = choice.options.iter().map(|option| return option.label.as_str()).collect();
 
 	assert_eq!(labels, ["Red", "Green", "Blue"]);
+	assert!(!choice.takes_text, "a select takes one of its options");
 
 	let responses: Vec<_> = replay
 		.writes()

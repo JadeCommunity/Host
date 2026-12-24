@@ -164,6 +164,7 @@ impl Session {
 				input: QuestionInput::Choice(ChoiceInput {
 					options: labels.iter().enumerate().map(question_option).collect(),
 					multiple: question.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
+					takes_text: false,
 				}),
 				status: QuestionStatus::Pending,
 				answer: None,

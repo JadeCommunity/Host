@@ -49,7 +49,10 @@ impl Session {
 					})
 					.collect();
 
-				(Dialog::Choice(request.options), QuestionInput::Choice(ChoiceInput { options, multiple: false }), None)
+				// Pi gives the extension any text that comes back, but an extension expects one of its options.
+				let input = ChoiceInput { options, multiple: false, takes_text: false };
+
+				(Dialog::Choice(request.options), QuestionInput::Choice(input), None)
 			}
 			"confirm" => (Dialog::Confirmation, QuestionInput::Confirmation(ConfirmationInput {}), request.message),
 			"input" => (
