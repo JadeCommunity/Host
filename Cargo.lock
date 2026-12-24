@@ -796,7 +796,6 @@ name = "jade"
 version = "0.1.0"
 dependencies = [
  "clap",
- "jade-client",
  "jade-host",
  "jade-protocol",
  "rustix",

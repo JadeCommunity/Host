@@ -1,38 +1,32 @@
 //! `jade serve`, `jade status`, `jade stop` and `jade restart`, run as the
 //! real binary on a state directory of their own.
 
-use jade_client::Client;
-use jade_client::ClientConfiguration;
-use jade_client::ConnectionState;
-use jade_client::LiveSession;
-use jade_client::SessionStatus;
+use client::Client;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
 use jade_host::state::HostLock;
 use jade_host::state::LOCK_FILE_NAME;
 use jade_host::state::StateDirectory;
-use jade_protocol::AgentIdentifier;
 use jade_protocol::ContentBlock;
 use jade_protocol::HostSessions;
 use jade_protocol::HostStatusResult;
 use jade_protocol::MAXIMUM_PAYLOAD_LENGTH;
-use jade_protocol::PromptContent;
+use jade_protocol::Project;
+use jade_protocol::SUBSCRIBE_METHOD;
+use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::SessionSnapshot;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
 use jade_protocol::TranscriptEntry;
 use jade_protocol::Turn;
 use jade_protocol::TurnState;
-use jade_protocol::method::ProjectAdd;
-use jade_protocol::method::ProjectAddParameters;
-use jade_protocol::method::SessionCreate;
-use jade_protocol::method::SessionCreateParameters;
-use jade_protocol::method::SessionPrompt;
-use jade_protocol::method::SessionPromptParameters;
+use jade_protocol::Update;
 use rustix::process::Pid;
 use rustix::process::getpgid;
 use rustix::process::test_kill_process;
+use serde_json::json;
 use std::fs;
 use std::fs::File;
 use std::io::BufRead;
@@ -60,6 +54,7 @@ use tokio::net::UnixStream;
 use tokio::runtime::Runtime;
 use tokio::time::timeout;
 
+mod client;
 mod support;
 
 fn send_terminate_signal(host: &RunningHost) {
@@ -211,54 +206,41 @@ fn assert_gone(process: Pid) {
 
 /// Adds a project, creates a session of the fake `pi` in it and sends it a
 /// prompt, so that a turn runs.
-async fn start_a_turn(client: &Client, folder: &Path) -> SessionIdentifier {
-	let folder = folder.to_str().expect("a path in UTF-8").to_owned();
+async fn start_a_turn(sandbox: &Sandbox, folder: &Path) -> SessionIdentifier {
+	let mut client = Client::connect(&sandbox.socket(), "test").await;
+	let project = client.call("project/add", json!({ "folder": folder })).await;
+	let project: Project = serde_json::from_value(project).expect("the project decodes");
 
-	let project = client
-		.request::<ProjectAdd>(&ProjectAddParameters { folder, name: None })
-		.await
-		.expect("the project is added");
+	let session = json!({ "project": project.identifier, "agent": "pi" });
+	let session = client.call("session/create", session).await;
+	let session: Session = serde_json::from_value(session).expect("the session decodes");
 
-	let session = client
-		.request::<SessionCreate>(&SessionCreateParameters {
-			project: Some(project.identifier),
-			agent: AgentIdentifier::new("pi"),
-			model: None,
-			mode: None,
-		})
-		.await
-		.expect("the session is created");
-
-	let prompt = vec![PromptContent::Text(TextContent::new("Work"))];
-
-	client
-		.request::<SessionPrompt>(&SessionPromptParameters { session: session.identifier.clone(), prompt })
-		.await
-		.expect("the prompt is sent");
+	send_prompt(sandbox, &session.identifier, "Work").await;
 
 	return session.identifier;
 }
 
-/// The turn of a session, from the snapshot that the host sends.
-async fn turn_of(client: &Client, session: SessionIdentifier) -> Turn {
-	let live = LiveSession::start(client, session);
-	let mut changes = live.watch();
+async fn send_prompt(sandbox: &Sandbox, session: &SessionIdentifier, text: &str) {
+	let mut client = Client::connect(&sandbox.socket(), "test").await;
+	let prompt = json!({ "session": session, "prompt": [{ "type": "text", "text": text }] });
 
-	loop {
-		{
-			let reading = changes.borrow_and_update();
+	client.call("session/prompt", prompt).await;
+}
 
-			if let SessionStatus::Failed(error) = &reading.status {
-				panic!("the session cannot be followed: {error}");
-			}
+/// The state of a session, which the host sends first to a client that follows
+/// it.
+async fn snapshot_of(sandbox: &Sandbox, session: &SessionIdentifier) -> SessionSnapshot {
+	let mut client = Client::connect(&sandbox.socket(), "test").await;
 
-			if let (SessionStatus::Ready, Some(state)) = (&reading.status, &reading.state) {
-				return state.turn.clone();
-			}
-		}
+	client
+		.call(SUBSCRIBE_METHOD, json!({ "topic": format!("session/{session}") }))
+		.await;
 
-		changes.changed().await.expect("the session is followed");
-	}
+	let Update::SessionSnapshot(snapshot) = client.next_update().await else {
+		panic!("the session does not start with its snapshot");
+	};
+
+	return *snapshot;
 }
 
 /// What the sessions of the host do, as `jade status --json` says it.
@@ -572,17 +554,15 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 	let mut host = sandbox.start_host();
 
 	let session = runtime.block_on(async {
-		let client = Client::start(ClientConfiguration::in_state_directory(&sandbox.state()));
-
-		let session = timeout(LIMIT, start_a_turn(&client, &folder))
+		let session = timeout(LIMIT, start_a_turn(&sandbox, &folder))
 			.await
 			.expect("the turn starts in time");
 
-		let turn = timeout(LIMIT, turn_of(&client, session.clone()))
+		let snapshot = timeout(LIMIT, snapshot_of(&sandbox, &session))
 			.await
 			.expect("the snapshot comes in time");
 
-		assert_eq!(turn.state, TurnState::Running);
+		assert_eq!(snapshot.turn.state, TurnState::Running);
 
 		return session;
 	});
@@ -596,15 +576,13 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 
 	let _host = sandbox.start_host();
 
-	let turn = runtime.block_on(async {
-		let client = Client::start(ClientConfiguration::in_state_directory(&sandbox.state()));
-
-		return timeout(LIMIT, turn_of(&client, session))
+	let snapshot = runtime.block_on(async {
+		return timeout(LIMIT, snapshot_of(&sandbox, &session))
 			.await
 			.expect("the snapshot comes in time");
 	});
 
-	assert_eq!(turn, Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) });
+	assert_eq!(snapshot.turn, Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) });
 }
 
 #[test]
@@ -620,9 +598,7 @@ fn command_line_stop_and_restart_leave_a_session_that_works() {
 	let mut host = sandbox.start_host();
 
 	runtime.block_on(async {
-		let client = Client::start(ClientConfiguration::in_state_directory(&sandbox.state()));
-
-		timeout(LIMIT, start_a_turn(&client, &folder))
+		timeout(LIMIT, start_a_turn(&sandbox, &folder))
 			.await
 			.expect("the turn starts in time");
 	});
@@ -797,14 +773,11 @@ fn command_line_session_with_a_transcript_longer_than_a_frame_opens() {
 	install_fake_pi(&sandbox);
 
 	let runtime = Runtime::new().expect("a Tokio runtime");
-	let configuration = ClientConfiguration::in_state_directory(&sandbox.state());
 	let long = "a line of text\n".repeat(MAXIMUM_PAYLOAD_LENGTH / 28);
 
 	let mut host = sandbox.start_host();
 	let session = runtime.block_on(async {
-		let client = Client::start(configuration.clone());
-
-		return timeout(LIMIT, start_a_turn(&client, &folder))
+		return timeout(LIMIT, start_a_turn(&sandbox, &folder))
 			.await
 			.expect("the turn starts in time");
 	});
@@ -816,35 +789,20 @@ fn command_line_session_with_a_transcript_longer_than_a_frame_opens() {
 		host = sandbox.start_host();
 
 		runtime.block_on(async {
-			let client = Client::start(configuration.clone());
-			let prompt = vec![PromptContent::Text(TextContent::new(&long))];
-			let parameters = SessionPromptParameters { session: session.clone(), prompt };
-
-			timeout(LIMIT, client.request::<SessionPrompt>(&parameters))
+			timeout(LIMIT, send_prompt(&sandbox, &session, &long))
 				.await
-				.expect("the host answers in time")
-				.expect("the prompt is sent");
+				.expect("the host answers in time");
 		});
 	}
 
-	let transcript = runtime.block_on(async {
-		let client = Client::start(configuration.clone());
-		let live = LiveSession::start(&client, session.clone());
-		let mut changes = live.watch();
-
-		let reading = timeout(LIMIT, changes.wait_for(|reading| return reading.status != SessionStatus::Loading))
+	let snapshot = runtime.block_on(async {
+		return timeout(LIMIT, snapshot_of(&sandbox, &session))
 			.await
-			.expect("the session opens in time")
-			.expect("the session is followed")
-			.clone();
-
-		assert_eq!(reading.status, SessionStatus::Ready);
-		assert_eq!(client.state(), ConnectionState::Connected);
-
-		return reading.state.expect("the state of the session").transcript;
+			.expect("the session opens in time");
 	});
 
-	let long_prompts = transcript
+	let long_prompts = snapshot
+		.transcript
 		.iter()
 		.filter(|entry| {
 			return matches!(

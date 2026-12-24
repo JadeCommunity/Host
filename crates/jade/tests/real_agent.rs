@@ -21,6 +21,7 @@
 //! cargo gc test --package jade --test real_agent -- --ignored --nocapture
 //! ```
 
+use client::Client;
 use jade::default_plugins::DEFAULT_PLUGINS;
 use jade_host::agent::ListingOptions;
 use jade_host::agent::SessionOptions;
@@ -42,14 +43,8 @@ use jade_host::state::DEFAULT_PROFILE;
 use jade_host::state::StateDirectory;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentModel;
-use jade_protocol::Capabilities;
-use jade_protocol::ClientInformation;
 use jade_protocol::ConfigurationOptionControl;
 use jade_protocol::ContentBlock;
-use jade_protocol::Frame;
-use jade_protocol::INITIALIZE_METHOD;
-use jade_protocol::InitializeParameters;
-use jade_protocol::Message;
 use jade_protocol::MessageRole;
 use jade_protocol::PermissionOptionKind;
 use jade_protocol::PermissionRequestStatus;
@@ -57,33 +52,22 @@ use jade_protocol::PermissionRequestUpdate;
 use jade_protocol::PlanEntry;
 use jade_protocol::PlanEntryStatus;
 use jade_protocol::ProjectIdentifier;
-use jade_protocol::Request;
-use jade_protocol::RequestIdentifier;
-use jade_protocol::ResponsePayload;
 use jade_protocol::SUBSCRIBE_METHOD;
-use jade_protocol::SUPPORTED_VERSIONS;
 use jade_protocol::Session;
 use jade_protocol::StopReason;
-use jade_protocol::SubscriptionUpdate;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
-use jade_protocol::read_frame;
-use jade_protocol::write_frame;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::net::UnixStream;
-use tokio::net::unix::OwnedReadHalf;
-use tokio::net::unix::OwnedWriteHalf;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+
+mod client;
 
 /// What the test asks Claude Code. The answer takes several lines, so it
 /// streams in pieces.
@@ -112,10 +96,6 @@ const SECOND_STEP_PROMPT: &str = "mark task 2 completed";
 
 /// How long the whole exchange with Claude Code may take.
 const LIMIT: Duration = Duration::from_mins(5);
-
-/// The next idempotency key. The host keeps the keys of every client, so the
-/// clients share the count.
-static NEXT_KEY: AtomicU64 = AtomicU64::new(1);
 
 #[tokio::test]
 #[ignore = "runs Claude Code, signed in, with the tokens of the person who runs it"]
@@ -245,7 +225,7 @@ async fn pi_on_a_picked_model() {
 	let host = Host::start().await;
 	let picked = model_that_thinks_at_low(&host).await;
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let model = json!({ "model": picked, "effort": "low" });
 	let session = client.create_with("pi", json!({ "model": model })).await;
 
@@ -274,7 +254,7 @@ async fn thinking_level_after_restart() {
 	let host = Host::start().await;
 	let model = json!({ "model": model_that_thinks_at_low(&host).await, "effort": "low" });
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create_with("pi", json!({ "model": model })).await;
 
 	client.prompt(&session, SHORT_PROMPT).await;
@@ -283,7 +263,7 @@ async fn thinking_level_after_restart() {
 	drop(client);
 	let host = host.restart().await;
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	client.watch(&session).await;
 	client.prompt(&session, SHORT_PROMPT).await;
 
@@ -323,7 +303,7 @@ async fn model_that_thinks_at_low(host: &Host) -> String {
 
 async fn exchange() {
 	let host = Host::start().await;
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create().await;
 
 	let prompt = json!({ "session": session.identifier, "prompt": [{ "type": "text", "text": PROMPT }] });
@@ -363,7 +343,7 @@ async fn exchange() {
 /// variables of the driver, so a plan proves that the process got them.
 async fn plan() {
 	let host = Host::start().await;
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create().await;
 
 	client.prompt(&session, PLAN_PROMPT).await;
@@ -381,7 +361,7 @@ async fn plan() {
 /// which the driver applies to the plan that the session showed.
 async fn plan_after_restart() {
 	let host = Host::start().await;
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create().await;
 
 	client.prompt(&session, FIRST_STEP_PROMPT).await;
@@ -394,7 +374,7 @@ async fn plan_after_restart() {
 	drop(client);
 	let host = host.restart().await;
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	client.watch(&session).await;
 	client.prompt(&session, SECOND_STEP_PROMPT).await;
 
@@ -414,8 +394,8 @@ fn statuses(entries: &[PlanEntry]) -> Vec<PlanEntryStatus> {
 /// learns that A answered, and the command runs.
 async fn permission() {
 	let host = Host::start().await;
-	let mut first = Client::connect(&host, "A").await;
-	let mut second = Client::connect(&host, "B").await;
+	let mut first = Client::connect(&host.socket, "A").await;
+	let mut second = Client::connect(&host.socket, "B").await;
 	let session = first.create().await;
 
 	second.subscribe(&session).await;
@@ -450,7 +430,7 @@ async fn permission() {
 /// Claude Code runs.
 async fn model_change() {
 	let host = Host::start().await;
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create().await;
 
 	let (current, choices) = loop {
@@ -511,7 +491,7 @@ async fn model_change() {
 /// Claude Code makes without a permission request only in that mode.
 async fn permission_mode_after_restart() {
 	let host = Host::start().await;
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create().await;
 
 	while current_value_of(&client.next_update().await, "permissionMode").is_none() {}
@@ -532,7 +512,7 @@ async fn permission_mode_after_restart() {
 	drop(client);
 	let host = host.restart().await;
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	client.watch(&session).await;
 	client.prompt(&session, EDIT_PROMPT).await;
 
@@ -568,7 +548,7 @@ async fn first_turn_in_a_picked_mode() {
 	let host = Host::start().await;
 	host.models("claude-code").await;
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let picks = json!({ "model": { "model": "haiku", "effort": "low" }, "mode": "acceptEdits" });
 	let session = client.create_with("claude-code", picks).await;
 
@@ -604,7 +584,7 @@ async fn first_turn_in_a_picked_mode() {
 /// and the session that resumes shows `low` again once Claude Code applied it.
 async fn effort_after_restart() {
 	let host = Host::start().await;
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	let session = client.create().await;
 
 	while current_value_of(&client.next_update().await, "effort").is_none() {}
@@ -625,7 +605,7 @@ async fn effort_after_restart() {
 	drop(client);
 	let host = host.restart().await;
 
-	let mut client = Client::connect(&host, "A").await;
+	let mut client = Client::connect(&host.socket, "A").await;
 	client.watch(&session).await;
 	client.prompt(&session, SHORT_PROMPT).await;
 
@@ -777,34 +757,7 @@ impl Host {
 	}
 }
 
-/// A client of the host, with the name that it gives in `initialize`
-/// (D-0097). It keeps the updates that arrive while it waits for a response.
-struct Client {
-	reader: OwnedReadHalf,
-	writer: OwnedWriteHalf,
-	next_identifier: i64,
-	updates: VecDeque<Update>,
-}
-
 impl Client {
-	async fn connect(host: &Host, name: &str) -> Self {
-		let stream = UnixStream::connect(&host.socket).await.expect("the client connects");
-		let (reader, writer) = stream.into_split();
-		let mut client = Self { reader, writer, next_identifier: 1, updates: VecDeque::new() };
-
-		let initialize = InitializeParameters {
-			versions: SUPPORTED_VERSIONS,
-			capabilities: Capabilities::default(),
-			client: Some(ClientInformation { name: name.to_owned() }),
-		};
-
-		client
-			.call(INITIALIZE_METHOD, serde_json::to_value(initialize).expect("the parameters encode"))
-			.await;
-
-		return client;
-	}
-
 	/// Creates a session of Claude Code in the project `real`, and subscribes
 	/// to it.
 	async fn create(&mut self) -> Session {
@@ -847,40 +800,6 @@ impl Client {
 		self.call("session/prompt", prompt).await;
 	}
 
-	/// Calls a method and returns its result. The method must succeed.
-	async fn call(&mut self, method: &str, parameters: Value) -> Value {
-		let identifier = self.next_identifier;
-		self.next_identifier += 1;
-
-		send(&mut self.writer, identifier, method, parameters).await;
-
-		loop {
-			match receive(&mut self.reader).await {
-				Message::Response(response) if response.identifier == Some(RequestIdentifier::Number(identifier)) => {
-					let ResponsePayload::Success { result } = response.payload else {
-						panic!("{method} failed: {:?}", response.payload);
-					};
-
-					return result;
-				}
-				Message::Notification(notification) => self.updates.push_back(update_of(notification.parameters)),
-				_ => {}
-			}
-		}
-	}
-
-	async fn next_update(&mut self) -> Update {
-		if let Some(update) = self.updates.pop_front() {
-			return update;
-		}
-
-		loop {
-			if let Message::Notification(notification) = receive(&mut self.reader).await {
-				return update_of(notification.parameters);
-			}
-		}
-	}
-
 	/// Reads updates until the permission request has `status`.
 	async fn permission_request(&mut self, status: &PermissionRequestStatus) -> PermissionRequestUpdate {
 		loop {
@@ -916,35 +835,6 @@ impl Client {
 			}
 		}
 	}
-}
-
-fn update_of(parameters: Option<Value>) -> Update {
-	let update: SubscriptionUpdate<Update> =
-		serde_json::from_value(parameters.expect("an update")).expect("the update decodes");
-
-	return update.payload;
-}
-
-async fn send(writer: &mut OwnedWriteHalf, identifier: i64, method: &str, parameters: Value) {
-	let request = Request::new(RequestIdentifier::Number(identifier), method, Some(parameters))
-		.with_idempotency_key(format!("real-{}", NEXT_KEY.fetch_add(1, Ordering::Relaxed)));
-
-	let frame = Frame::from_json(&request).expect("the request encodes");
-
-	write_frame(writer, &frame).await.expect("the request is sent");
-}
-
-async fn receive(reader: &mut OwnedReadHalf) -> Message {
-	let frame = read_frame(reader)
-		.await
-		.expect("a frame reads")
-		.expect("the host keeps the connection");
-
-	let Frame::Text(text) = frame else {
-		panic!("the host sent a binary frame");
-	};
-
-	return Message::parse(&text).expect("the message parses");
 }
 
 fn text(content: &[ContentBlock]) -> String {
