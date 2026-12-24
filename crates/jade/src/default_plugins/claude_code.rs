@@ -167,7 +167,7 @@ async fn claude_code_older_than_the_oldest_supported_version_needs_an_update() {
 }
 
 #[tokio::test]
-async fn claude_code_lists_its_models_through_the_component_as_the_recording_expects() {
+async fn claude_code_lists_what_it_offers_through_the_component_as_the_recording_expects() {
 	let folder = folder_with_claude("2.1.339 (Claude Code)");
 	let (host, _) = host(folder.path());
 	let plugin = claude_code(&host);
@@ -194,11 +194,11 @@ async fn claude_code_lists_its_models_through_the_component_as_the_recording_exp
 
 	// The lines go to the component in order, as in a run, since it reads the effort before the models.
 	for (index, event) in events.iter().enumerate().skip(1) {
-		let models = within(plugin.on_listing_output(AGENT, &event["line"].to_string()))
+		let offer = within(plugin.on_listing_output(AGENT, &event["line"].to_string()))
 			.await
 			.expect("the line translates");
 
-		assert_eq!(json!(models), event["models"], "event {index}");
+		assert_eq!(json!(offer), event["offer"], "event {index}");
 	}
 }
 

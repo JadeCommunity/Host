@@ -4,6 +4,7 @@
 
 pub use self::agent::Agent;
 pub use self::agent::AgentModel;
+pub use self::agent::AgentOffer;
 pub use self::agent::AgentState;
 pub use self::agent::Icon;
 pub use self::agent::SvgIcon;

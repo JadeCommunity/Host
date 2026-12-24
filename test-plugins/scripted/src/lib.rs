@@ -43,9 +43,9 @@
 //! waits for an hour, and any other agent is at version 1.0.0, signed in and
 //! supported.
 //!
-//! A listing of the models writes `{"type":"models"}` to the agent, and the
-//! agent's line `{"type":"models","models":…}` gives the models, a list of
-//! `AgentModel`. For the agent `slow-listing`, `list-models` waits for an
+//! A listing writes `{"type":"models"}` to the agent, and the agent's line
+//! `{"type":"models",…}` gives what it offers, with the members of an
+//! `AgentOffer`. For the agent `slow-listing`, `list-models` waits for an
 //! hour.
 
 use bindings::exports::jade::host::agents;
@@ -56,7 +56,7 @@ use bindings::exports::jade::host::driver::Launch;
 use bindings::exports::jade::host::driver::Listing;
 use bindings::exports::jade::host::driver::SessionStart;
 use bindings::jade::host::settings::Setting;
-use jade_protocol::AgentModel;
+use jade_protocol::AgentOffer;
 use jade_protocol::AgentSessionIdentifier;
 use jade_protocol::ChoiceInput;
 use jade_protocol::ConfigurationOption;
@@ -124,7 +124,7 @@ enum Output {
 	SignIn { hint: String },
 	Stop,
 	Trap,
-	Models { models: Vec<AgentModel> },
+	Models(AgentOffer),
 }
 
 /// What the plugin keeps for a session between calls.
@@ -270,11 +270,11 @@ impl Guest for Plugin {
 	}
 
 	fn on_listing_output(_agent: String, line: String) -> Option<String> {
-		let Ok(Output::Models { models }) = serde_json::from_str::<Output>(&line) else {
+		let Ok(Output::Models(offer)) = serde_json::from_str::<Output>(&line) else {
 			return None;
 		};
 
-		return Some(to_json(&models));
+		return Some(to_json(&offer));
 	}
 }
 
@@ -322,7 +322,7 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 		Output::Stop => vec![Action::Stop],
 		Output::Trap => panic!("the agent asked for a trap"),
 		// A session ignores the models, which only a listing reads.
-		Output::Models { .. } => Vec::new(),
+		Output::Models(_) => Vec::new(),
 	};
 }
 
@@ -337,7 +337,12 @@ fn message(session: &str, message: &str, text: &str) -> Action {
 
 fn model_option(current: String) -> ConfigurationOption {
 	let choice = |value: &str| {
-		return ConfigurationOptionChoice { value: value.to_owned(), name: value.to_owned(), description: None };
+		return ConfigurationOptionChoice {
+			value: value.to_owned(),
+			name: value.to_owned(),
+			description: None,
+			unrestricted: false,
+		};
 	};
 
 	return ConfigurationOption {

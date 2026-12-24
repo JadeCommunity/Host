@@ -1,10 +1,10 @@
 use super::start::decode_environment;
 use crate::plugin::CallError;
 use crate::plugin::bindings::exports::jade::host::driver;
-use jade_protocol::AgentModel;
+use jade_protocol::AgentOffer;
 use std::collections::BTreeMap;
 
-/// What the driver returns to list the models of an agent (`driver.listing`
+/// What the driver returns to list what an agent offers (`driver.listing`
 /// in `wit/host.wit`), after the host checked it: what starts the agent for
 /// one short run, and what the host writes to it (T-0078).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,13 +28,13 @@ impl ModelListing {
 	}
 }
 
-/// Reads the models that the plugin `plugin` found in a line of a listing,
-/// as the JSON of a list of `AgentModel`.
-pub(in crate::plugin) fn decode_models(json: &str, plugin: &str) -> Result<Vec<AgentModel>, CallError> {
+/// Reads what an agent offers, which the plugin `plugin` found in a line of a
+/// listing, as the JSON of `AgentOffer`.
+pub(in crate::plugin) fn decode_offer(json: &str, plugin: &str) -> Result<AgentOffer, CallError> {
 	return serde_json::from_str(json).map_err(|error| {
-		return CallError::InvalidModels {
+		return CallError::InvalidOffer {
 			plugin: plugin.to_owned(),
-			reason: format!("the models do not decode: {error}"),
+			reason: format!("the offer does not decode: {error}"),
 		};
 	});
 }

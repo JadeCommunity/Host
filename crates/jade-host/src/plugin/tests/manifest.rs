@@ -7,7 +7,7 @@ const COMPLETE: &str = r#"
 identifier = "acp"
 name = "Generic ACP"
 version = "1.2.3"
-host_api_version = "0.5.0"
+host_api_version = "0.6.0"
 interfaces = ["programs"]
 exports = ["driver"]
 programs = ["git"]
@@ -31,7 +31,7 @@ fn parse(text: &str) -> Result<Manifest, ManifestError> {
 }
 
 fn minimal(extra: &str) -> String {
-	return format!("identifier = \"one\"\nname = \"One\"\nversion = \"0.1.0\"\nhost_api_version = \"0.5.0\"\n{extra}");
+	return format!("identifier = \"one\"\nname = \"One\"\nversion = \"0.1.0\"\nhost_api_version = \"0.6.0\"\n{extra}");
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn manifest_reads_every_field() {
 
 	assert_eq!(manifest.identifier, "acp");
 	assert_eq!(manifest.version.to_string(), "1.2.3");
-	assert_eq!(manifest.host_api_version.to_string(), "0.5.0");
+	assert_eq!(manifest.host_api_version.to_string(), "0.6.0");
 	assert!(manifest.interfaces.contains(&Interface::Programs));
 	assert!(manifest.has_export(Export::Driver));
 	assert_eq!(manifest.programs, ["git"]);
@@ -125,11 +125,11 @@ fn manifest_refuses_an_agent_without_a_program() {
 }
 
 #[test]
-fn host_api_version_zero_five_patch_is_supported() {
+fn host_api_version_zero_six_patch_is_supported() {
 	let manifest = parse(&minimal("")).expect("a valid manifest");
-	let patched = Manifest { host_api_version: "0.5.7".parse().expect("a version"), ..manifest.clone() };
-	let older = Manifest { host_api_version: "0.4.0".parse().expect("a version"), ..manifest.clone() };
-	let newer = Manifest { host_api_version: "0.6.0".parse().expect("a version"), ..manifest };
+	let patched = Manifest { host_api_version: "0.6.7".parse().expect("a version"), ..manifest.clone() };
+	let older = Manifest { host_api_version: "0.5.0".parse().expect("a version"), ..manifest.clone() };
+	let newer = Manifest { host_api_version: "0.7.0".parse().expect("a version"), ..manifest };
 
 	assert!(patched.targets_supported_host_api());
 	assert!(!older.targets_supported_host_api());

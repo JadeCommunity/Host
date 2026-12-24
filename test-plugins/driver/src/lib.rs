@@ -26,10 +26,10 @@
 //! as cancelled. `on-exit` with a code other than 0 ends the turn as the agent
 //! having exited.
 //!
-//! A listing of the models runs with the arguments `--list` and the agent, the
+//! A listing runs with the arguments `--list` and the agent, the
 //! variable `TEST_AGENT` and the input `models`. The agent `bad-variable`
-//! gets a variable whose name holds `=`. A line `models <json>` gives the
-//! JSON as the models, as it is, and any other line gives none.
+//! gets a variable whose name holds `=`. A line `offer <json>` gives the
+//! JSON as the offer, as it is, and any other line gives none.
 
 use bindings::exports::jade::host::agents;
 use bindings::exports::jade::host::driver::Action;
@@ -179,7 +179,7 @@ impl Guest for Plugin {
 	}
 
 	fn on_listing_output(_agent: String, line: String) -> Option<String> {
-		return line.strip_prefix("models ").map(str::to_owned);
+		return line.strip_prefix("offer ").map(str::to_owned);
 	}
 }
 

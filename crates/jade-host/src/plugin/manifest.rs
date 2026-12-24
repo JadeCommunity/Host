@@ -14,7 +14,7 @@ pub const MANIFEST_FILE_NAME: &str = "plugin.toml";
 
 /// The series of the host API that the host supports, as `(major, minor)`.
 /// Every patch version of a series is supported (D-0032).
-pub const SUPPORTED_HOST_API: &[(u64, u64)] = &[(0, 5)];
+pub const SUPPORTED_HOST_API: &[(u64, u64)] = &[(0, 6)];
 
 /// A host interface that a plugin can import (D-0034).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]

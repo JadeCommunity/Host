@@ -67,6 +67,8 @@ fn describe(plugin: &Plugin, declaration: &AgentDeclaration) -> Agent {
 		hint: None,
 		searched_path: Vec::new(),
 		models: Vec::new(),
+		modes: Vec::new(),
+		default_mode: None,
 	};
 }
 

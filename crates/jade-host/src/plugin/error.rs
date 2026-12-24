@@ -104,10 +104,10 @@ pub enum CallError {
 	#[error("the plugin {plugin} returned a launch that the host refuses: {reason}")]
 	InvalidLaunch { plugin: String, reason: String },
 
-	/// The driver returned models that do not decode as a list of
-	/// `AgentModel` (T-0078). The host keeps the instance.
-	#[error("the plugin {plugin} returned models that the host refuses: {reason}")]
-	InvalidModels { plugin: String, reason: String },
+	/// The driver returned what an agent offers, and it does not decode as
+	/// `AgentOffer` (T-0078). The host keeps the instance.
+	#[error("the plugin {plugin} returned an offer that the host refuses: {reason}")]
+	InvalidOffer { plugin: String, reason: String },
 
 	/// The call ran longer than its limit by the clock, and the host cancelled
 	/// it. The limit counts the time the call spends waiting, for a program or

@@ -145,11 +145,21 @@ fn model_choice(model: &Model) -> ConfigurationOptionChoice {
 		.unwrap_or(&model.id)
 		.clone();
 
-	return ConfigurationOptionChoice { value: model.choice_value(), name, description: Some(model.provider.clone()) };
+	return ConfigurationOptionChoice {
+		value: model.choice_value(),
+		name,
+		description: Some(model.provider.clone()),
+		unrestricted: false,
+	};
 }
 
 fn level_choice(level: &str) -> ConfigurationOptionChoice {
-	return ConfigurationOptionChoice { value: level.to_owned(), name: capitalize(level), description: None };
+	return ConfigurationOptionChoice {
+		value: level.to_owned(),
+		name: capitalize(level),
+		description: None,
+		unrestricted: false,
+	};
 }
 
 fn thinking_level_option(current: &str, levels: &[String]) -> ConfigurationOption {
