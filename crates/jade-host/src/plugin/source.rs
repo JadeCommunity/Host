@@ -33,7 +33,7 @@ impl<'a> EmbeddedFile<'a> {
 }
 
 /// A plugin that the host program carries in memory: its manifest and the
-/// files the manifest names, such as its component (D-0084).
+/// files the manifest names, such as its server or its component (D-0084).
 ///
 /// It loads with the same checks as a plugin in a folder, and it comes
 /// approved (D-0034).

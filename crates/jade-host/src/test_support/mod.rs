@@ -13,6 +13,7 @@ pub use self::build::build_test_component;
 pub use self::build::build_test_program;
 pub use self::build::environment;
 pub use self::build::environment_with_folder;
+pub use self::build::runner_component;
 pub use self::build::within;
 pub use self::executable::executable;
 pub use self::retry::retry_while_busy;

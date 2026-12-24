@@ -1,6 +1,9 @@
 //! The host's side of the plugin API: manifests, loading, wasmtime instances
 //! that run inside limits, and the calls of a driver (D-0032, D-0034, D-0055,
 //! D-0080).
+//!
+//! The code of a plugin is a component, or a `server.js` that the runner
+//! executes (D-0112).
 
 pub use self::agent::AgentDeclaration;
 pub use self::driver::DriverAction;
@@ -19,11 +22,14 @@ pub use self::loaded::AgentStatus;
 pub use self::loaded::Plugin;
 pub use self::loaded::SignIn;
 pub use self::loaded::VersionSupport;
+pub use self::log::PLUGIN_LOG_FILE_NAME;
+pub use self::log::PluginLog;
 pub use self::manifest::Export;
 pub use self::manifest::Interface;
 pub use self::manifest::MANIFEST_FILE_NAME;
 pub use self::manifest::Manifest;
 pub use self::manifest::SUPPORTED_HOST_API;
+pub use self::options::PluginOptions;
 pub use self::programs::AgentProgram;
 pub use self::programs::ProgramAccess;
 pub use self::setting::Choice;
@@ -52,8 +58,11 @@ mod error;
 mod host;
 mod limits;
 mod loaded;
+mod log;
 mod manifest;
+mod options;
 mod programs;
+mod runner;
 mod runtime;
 mod setting;
 mod settings;

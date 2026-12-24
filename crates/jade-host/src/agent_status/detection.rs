@@ -22,9 +22,10 @@ use jade_protocol::SvgIcon;
 /// An unsupported version wins over a sign-in state, because the plugin cannot
 /// vouch for what an agent it does not support says about itself.
 ///
-/// A plugin without a component, or whose detection fails, leaves the agent
+/// A plugin without code, or whose detection fails, leaves the agent
 /// installed with no version: the program is there, and nothing says
-/// otherwise. A plugin that fails shows when a session starts.
+/// otherwise. A plugin that fails shows when a session starts, and in the log
+/// of the plugins.
 pub(super) async fn detect_agent(
 	plugin: &Plugin,
 	declaration: &AgentDeclaration,

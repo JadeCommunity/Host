@@ -32,6 +32,7 @@ use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
+use jade_host::plugin::PluginOptions;
 use jade_host::session_store::DATABASE_FILE_NAME;
 use jade_host::session_store::SessionStore;
 use jade_host::socket::Router;
@@ -720,9 +721,12 @@ impl Host {
 	async fn serve(directory: TempDir) -> Self {
 		let project = directory.path().join("project");
 		let environment = HostEnvironment::capture(&CaptureOptions::default(), &EnvironmentChanges::default());
-		let plugins =
-			PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, PluginLimits::default(), environment.clone())
-				.expect("the default plugins load");
+		let plugins = PluginHost::load_with_defaults(
+			DEFAULT_PLUGINS,
+			None,
+			PluginOptions::new(PluginLimits::default(), environment.clone()),
+		)
+		.expect("the default plugins load");
 
 		let projects = BTreeMap::from([(ProjectIdentifier::new("real"), project)]);
 		let state = StateDirectory::open(directory.path().join("state")).expect("the state directory");

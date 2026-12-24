@@ -6,12 +6,16 @@
 //! <state directory>/
 //!   version
 //!   logs/
+//!     plugins.log
 //!   profiles/
 //!     Default/
 //!       session-folders/
 //!   backups/
 //!   listing/
 //! ```
+//!
+//! `plugins.log` holds what the plugins log, and why their calls failed
+//! (T-0099).
 //!
 //! `listing/` stays empty: the host runs agents in it to list their models
 //! (T-0078), and creates it then.

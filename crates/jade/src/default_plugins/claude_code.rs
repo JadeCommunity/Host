@@ -11,6 +11,7 @@ use jade_host::plugin::DriverCommand;
 use jade_host::plugin::Plugin;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
+use jade_host::plugin::PluginOptions;
 use jade_host::plugin::SessionStart;
 use jade_host::plugin::SignIn;
 use jade_host::plugin::VersionSupport;
@@ -50,8 +51,9 @@ fn host(path: &Path) -> (PluginHost, HostEnvironment) {
 	let environment = HostEnvironment::capture_with(&options, &EnvironmentChanges::default(), service.clone());
 	let for_host = HostEnvironment::capture_with(&options, &EnvironmentChanges::default(), service);
 
-	let host = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, PluginLimits::default(), for_host)
-		.expect("the plugin host loads");
+	let host =
+		PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, PluginOptions::new(PluginLimits::default(), for_host))
+			.expect("the plugin host loads");
 
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
 

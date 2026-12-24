@@ -7,7 +7,8 @@ besides is in `wit/runner.wit` of this crate.
 
 # What a server.js is
 
-One ES module in one file, with everything it needs inside. The only module it can import is `jade:host/programs`. Any
+One ES module in one file, with everything it needs inside. The `plugin.toml` of the plugin names it with
+`server = "server.js"`, which takes the place of `component`. The only module it can import is `jade:host/programs`. Any
 other import fails the load with an error that names the module.
 
 The module runs once in each instance, before the first call. It can use `await` at the top level. The host runs a plugin
@@ -149,10 +150,14 @@ The message is the `name` and the `message` of the error. The stack is its `stac
 is thrown and is no error gives its text or its JSON, without a stack. Lines and columns count from 1 in the `server.js`
 that the host loaded, as a source map does. `Error.stackTraceLimit` is 10, and the plugin can raise it.
 
-The instance and its state stay, and the next call works.
+The host shows the message to the person, as the error of the session, and cuts it at 2,000 bytes. It writes the message
+and the stack to `logs/plugins.log` in its state directory, with the function that it called.
+
+The instance and its state stay, and the next call works. A session whose call failed ends, and the other sessions of the
+plugin go on.
 
 An error that nobody waits for does not fail a call. This is a timer that throws, a microtask that throws, or a rejected
-promise that has no handler once the microtasks ran. It goes to the log of the plugin as `Uncaught`, with its stack.
+promise that has no handler once the microtasks ran. It goes to the same log as `Uncaught`, with its stack.
 
 A source that does not parse, that throws while it loads or that lacks an export fails to load, with the same message and
 stack. The stack of a `SyntaxError` is the place where it is.
@@ -181,7 +186,8 @@ Those of ECMAScript, and:
   takes at least 1. A timer is identified by a number.
 - `queueMicrotask`.
 - `console` with `debug`, `trace`, `log`, `info`, `warn`, `error`, `group`, `groupCollapsed` and `groupEnd`, which write to
-  the log of the plugin. A string is written as it is, an error with its stack, and an object as JSON.
+  `logs/plugins.log`. A string is written as it is, an error with its stack, and an object as JSON. The host cuts an
+  entry at 16 KB.
 - `TextEncoder` with `encode`, and `TextDecoder` with `fatal`, `ignoreBOM` and `stream`, for UTF-8 only.
 - `performance.now`, `atob`, `btoa` and `DOMException`.
 

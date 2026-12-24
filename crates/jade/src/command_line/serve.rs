@@ -12,6 +12,7 @@ use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
+use jade_host::plugin::PluginOptions;
 use jade_host::project::Projects;
 use jade_host::project::add_project_methods;
 use jade_host::session_store::DATABASE_FILE_NAME;
@@ -157,8 +158,7 @@ fn load(configuration: &Configuration, stored_settings: &StoredSettings) -> Resu
 	let mut plugins = PluginHost::load_with_defaults(
 		crate::default_plugins::DEFAULT_PLUGINS,
 		None,
-		PluginLimits::default(),
-		environment.clone(),
+		PluginOptions::new(PluginLimits::default(), environment.clone()),
 	)?;
 
 	plugins.configure(configuration, stored_settings);

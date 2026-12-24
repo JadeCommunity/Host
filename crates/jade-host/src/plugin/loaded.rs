@@ -10,8 +10,11 @@ use super::driver::decode_actions;
 use super::driver::decode_offer;
 use super::error::CallError;
 use super::error::LoadError;
+use super::host::Loader;
 use super::limits::PluginLimits;
+use super::log::PluginLogger;
 use super::manifest::Export;
+use super::manifest::Interface;
 use super::manifest::Manifest;
 use super::manifest::SUPPORTED_HOST_API;
 use super::programs::ProgramAccess;
@@ -35,7 +38,6 @@ use std::sync::RwLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
-use wasmtime::Engine;
 
 /// What a plugin found out about an agent (`agents.detect` in `wit/host.wit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,14 +96,17 @@ impl From<agents::Status> for AgentStatus {
 	}
 }
 
-/// A plugin that loaded: its manifest, and its component when it has one.
+/// A plugin that loaded: its manifest, and its code when it has any, which is a
+/// component or a `server.js` in the runner (D-0112).
 ///
-/// The host keeps two instances of the component, each created on its first
+/// The host keeps two instances of the code, each created on its first
 /// call (D-0055, D-0105). One drives the sessions of the plugin's agents and
 /// keeps their state between calls. The other detects the agents and lists
 /// their models, so a call of those that fails, or runs past its limit, drops
 /// only that instance and leaves the state of the sessions alone. Calls into
 /// one instance run one at a time, and neither instance waits for the other.
+///
+/// Every failed call goes to the log of the plugin.
 ///
 /// Each call reads the settings that the plugin has when it starts, so a
 /// change of a setting reaches the next call without a new instance.
@@ -110,6 +115,7 @@ pub struct Plugin {
 	origin: PluginOrigin,
 	limits: PluginLimits,
 	environment: Arc<HostEnvironment>,
+	log: PluginLogger,
 	runtime: Option<Runtime>,
 	icons: BTreeMap<String, String>,
 	settings: RwLock<Arc<PluginSettings>>,
@@ -124,15 +130,13 @@ pub struct Plugin {
 }
 
 impl Plugin {
-	/// Checks `manifest` against the host and compiles the component, which
-	/// it reads from `files`.
+	/// Checks `manifest` against the host of `loader` and loads its code, which it
+	/// reads from `files`.
 	pub(super) fn load(
-		engine: &Engine,
+		loader: &Loader,
 		files: &PluginFiles,
 		origin: PluginOrigin,
 		manifest: Manifest,
-		limits: PluginLimits,
-		environment: Arc<HostEnvironment>,
 	) -> Result<Self, LoadError> {
 		if !manifest.targets_supported_host_api() {
 			let supported: Vec<String> = SUPPORTED_HOST_API
@@ -146,15 +150,16 @@ impl Plugin {
 			});
 		}
 
-		let runtime = Runtime::load(engine, files, &manifest)?;
+		let runtime = Runtime::load(loader.engine, &loader.runner, files, &manifest)?;
 
 		return Ok(Self {
 			settings: RwLock::new(Arc::new(PluginSettings::defaults(&manifest))),
 			icons: read_icons(files, &manifest),
+			log: loader.log.of_plugin(&manifest.identifier),
 			manifest,
 			origin,
-			limits,
-			environment,
+			limits: loader.limits,
+			environment: Arc::clone(&loader.environment),
 			runtime,
 			sessions: Mutex::new(None),
 			detection: Mutex::new(None),
@@ -218,8 +223,8 @@ impl Plugin {
 		return self.driver_launch(agent, &listing.arguments, &listing.environment);
 	}
 
-	/// Whether the plugin can drive the sessions of its agents: it has a
-	/// component and its manifest declares the driver (D-0080).
+	/// Whether the plugin can drive the sessions of its agents: it has code and
+	/// its manifest declares the driver (D-0080).
 	#[must_use]
 	pub fn has_driver(&self) -> bool {
 		return self.runtime.is_some() && self.manifest.has_export(Export::Driver);
@@ -260,15 +265,17 @@ impl Plugin {
 	/// the agent's variables (D-0085).
 	///
 	/// A call that fails drops its instance, so the next call starts a fresh
-	/// one. So does a call that the host drops before it ends, for example
-	/// when the caller gives up: the call holds the instance while it runs and
-	/// hands it back only when it succeeds. The instance that drives the
-	/// sessions stays.
+	/// one, unless the plugin itself answered with an error
+	/// ([`CallError::discards_instance`]). So does a call that the host drops
+	/// before it ends, for example when the caller gives up: the call holds the
+	/// instance while it runs and hands it back when it ends. The instance that
+	/// drives the sessions stays.
 	///
 	/// # Errors
 	///
-	/// Returns an error when the plugin has no component, when the call passes
-	/// its memory or time limit, or when the plugin traps.
+	/// Returns an error when the plugin has no code, when its code does not load,
+	/// when the call passes its memory or time limit, or when the plugin throws
+	/// or traps.
 	pub async fn detect(&self, agent: &str) -> Result<AgentStatus, CallError> {
 		let current = self.settings();
 		let settings = interface_settings(&current);
@@ -278,9 +285,8 @@ impl Plugin {
 		let mut slot = self.detection.lock().await;
 		let mut running = self.take_instance(&mut slot).await?;
 
-		let status = running.detect(agent, &settings, agent_program, &self.limits).await?;
-
-		*slot = Some(running);
+		let status = running.detect(agent, &settings, agent_program, &self.limits).await;
+		let status = self.give_back(&mut slot, running, status, "agents.detect")?;
 		drop(slot);
 
 		return Ok(AgentStatus::from(status));
@@ -305,12 +311,11 @@ impl Plugin {
 		let mut slot = self.sessions.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let launch = running.start_session(&driver, &session, &self.limits).await?;
-
-		*slot = Some(running);
+		let launch = running.start_session(&driver, &session, &self.limits).await;
+		let launch = self.give_back(&mut slot, running, launch, "driver.start")?;
 		drop(slot);
 
-		return SessionLaunch::decode(launch, &self.manifest.identifier, &start.session);
+		return self.logged("driver.start", SessionLaunch::decode(launch, &self.manifest.identifier, &start.session));
 	}
 
 	/// Gives the driver a line that the agent of `session` wrote to its
@@ -324,12 +329,11 @@ impl Plugin {
 		let mut slot = self.sessions.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let actions = running.on_output(&driver, session.as_str(), line, &self.limits).await?;
-
-		*slot = Some(running);
+		let actions = running.on_output(&driver, session.as_str(), line, &self.limits).await;
+		let actions = self.give_back(&mut slot, running, actions, "driver.on-output")?;
 		drop(slot);
 
-		return decode_actions(actions, &self.manifest.identifier, session);
+		return self.logged("driver.on-output", decode_actions(actions, &self.manifest.identifier, session));
 	}
 
 	/// Gives the driver a command of a person for `session`, and gets the
@@ -347,12 +351,11 @@ impl Plugin {
 		let mut slot = self.sessions.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let actions = running.on_command(&driver, session.as_str(), &command, &self.limits).await?;
-
-		*slot = Some(running);
+		let actions = running.on_command(&driver, session.as_str(), &command, &self.limits).await;
+		let actions = self.give_back(&mut slot, running, actions, "driver.on-command")?;
 		drop(slot);
 
-		return decode_actions(actions, &self.manifest.identifier, session);
+		return self.logged("driver.on-command", decode_actions(actions, &self.manifest.identifier, session));
 	}
 
 	/// Tells the driver that the agent's process of `session` ended, with its
@@ -370,12 +373,11 @@ impl Plugin {
 		let mut slot = self.sessions.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let actions = running.on_exit(&driver, session.as_str(), code, &self.limits).await?;
-
-		*slot = Some(running);
+		let actions = running.on_exit(&driver, session.as_str(), code, &self.limits).await;
+		let actions = self.give_back(&mut slot, running, actions, "driver.on-exit")?;
 		drop(slot);
 
-		return decode_actions(actions, &self.manifest.identifier, session);
+		return self.logged("driver.on-exit", decode_actions(actions, &self.manifest.identifier, session));
 	}
 
 	/// Asks the driver how to run `agent` once so that it lists its models and
@@ -390,12 +392,11 @@ impl Plugin {
 		let mut slot = self.detection.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let listing = running.list_models(&driver, agent, &settings, &self.limits).await?;
-
-		*slot = Some(running);
+		let listing = running.list_models(&driver, agent, &settings, &self.limits).await;
+		let listing = self.give_back(&mut slot, running, listing, "driver.list-models")?;
 		drop(slot);
 
-		return ModelListing::decode(listing, &self.manifest.identifier);
+		return self.logged("driver.list-models", ModelListing::decode(listing, &self.manifest.identifier));
 	}
 
 	/// Gives the driver a line that `agent` wrote during a listing, without
@@ -410,14 +411,15 @@ impl Plugin {
 		let mut slot = self.detection.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let offer = running.on_listing_output(&driver, agent, line, &self.limits).await?;
-
-		*slot = Some(running);
+		let offer = running.on_listing_output(&driver, agent, line, &self.limits).await;
+		let offer = self.give_back(&mut slot, running, offer, "driver.on-listing-output")?;
 		drop(slot);
 
-		return offer
+		let offer = offer
 			.map(|json| return decode_offer(&json, &self.manifest.identifier))
 			.transpose();
+
+		return self.logged("driver.on-listing-output", offer);
 	}
 
 	/// What starts `agent` for one run of the driver, with `arguments` and
@@ -438,13 +440,14 @@ impl Plugin {
 	}
 
 	/// Takes the instance out of `slot` for one call, creating it if there is
-	/// none. The caller puts it back when the call succeeds. Otherwise the slot
-	/// stays empty, and the next call starts a fresh instance.
+	/// none. The caller gives it back when the call ended
+	/// ([`give_back`](Self::give_back)). Until then the slot is empty, and a next
+	/// call starts a fresh instance.
 	async fn take_instance(&self, slot: &mut Option<Running>) -> Result<Running, CallError> {
 		let runtime = self
 			.runtime
 			.as_ref()
-			.ok_or_else(|| return CallError::NoComponent { identifier: self.manifest.identifier.clone() })?;
+			.ok_or_else(|| return CallError::NoCode { identifier: self.manifest.identifier.clone() })?;
 
 		return match slot.take() {
 			Some(running) => Ok(running),
@@ -473,12 +476,40 @@ impl Plugin {
 		return Ok((running, driver));
 	}
 
+	/// Puts `running` back into `slot` after a call of `function` that gave
+	/// `outcome`, unless its error discards the instance.
+	fn give_back<T>(
+		&self,
+		slot: &mut Option<Running>,
+		running: Running,
+		outcome: Result<T, CallError>,
+		function: &str,
+	) -> Result<T, CallError> {
+		if !outcome.as_ref().is_err_and(CallError::discards_instance) {
+			*slot = Some(running);
+		}
+
+		return self.logged(function, outcome);
+	}
+
+	/// Writes the error of `function` to the log of the plugin.
+	fn logged<T>(&self, function: &str, outcome: Result<T, CallError>) -> Result<T, CallError> {
+		return outcome.inspect_err(|error| self.log.failure(function, error));
+	}
+
 	async fn start(&self, runtime: &Runtime) -> Result<Running, CallError> {
-		let programs = ProgramAccess::new(self.manifest.named_programs(), Arc::clone(&self.environment));
+		// The runner can always ask for programs, so a plugin that does not declare them reaches none.
+		let named = self
+			.manifest
+			.named_programs()
+			.filter(|_| return self.manifest.interfaces.contains(&Interface::Programs));
+
+		let programs = ProgramAccess::new(named, Arc::clone(&self.environment));
+		let state = PluginState::new(programs, self.log.clone(), &self.limits);
 
 		self.instantiations.fetch_add(1, Ordering::Relaxed);
 
-		return runtime.start(PluginState::new(programs, &self.limits), &self.limits).await;
+		return self.logged("starting an instance", runtime.start(state, &self.limits).await);
 	}
 }
 

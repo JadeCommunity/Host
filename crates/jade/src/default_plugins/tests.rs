@@ -5,6 +5,7 @@ use jade_host::environment::HostEnvironment;
 use jade_host::plugin::Manifest;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
+use jade_host::plugin::PluginOptions;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -17,8 +18,12 @@ fn environment() -> HostEnvironment {
 
 #[test]
 fn every_default_plugin_loads_with_no_plugin_folder() {
-	let host = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, PluginLimits::default(), environment())
-		.expect("the plugin host loads");
+	let host = PluginHost::load_with_defaults(
+		DEFAULT_PLUGINS,
+		None,
+		PluginOptions::new(PluginLimits::default(), environment()),
+	)
+	.expect("the plugin host loads");
 
 	assert!(!DEFAULT_PLUGINS.is_empty());
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
@@ -30,9 +35,12 @@ fn every_default_plugin_loads_with_no_plugin_folder() {
 fn default_plugins_load_next_to_an_empty_state_directory() {
 	let state = tempfile::tempdir().expect("a temporary folder");
 
-	let host =
-		PluginHost::load_with_defaults(DEFAULT_PLUGINS, Some(state.path()), PluginLimits::default(), environment())
-			.expect("the plugin host loads");
+	let host = PluginHost::load_with_defaults(
+		DEFAULT_PLUGINS,
+		Some(state.path()),
+		PluginOptions::new(PluginLimits::default(), environment()),
+	)
+	.expect("the plugin host loads");
 
 	let declared: usize = DEFAULT_PLUGINS
 		.iter()
