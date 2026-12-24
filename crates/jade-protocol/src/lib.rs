@@ -105,6 +105,8 @@ pub use self::model::ConfigurationOptionsUpdate;
 pub use self::model::ConfirmationAnswer;
 pub use self::model::ConfirmationInput;
 pub use self::model::ContentBlock;
+pub use self::model::ContextPart;
+pub use self::model::ContextPartKind;
 pub use self::model::Cost;
 pub use self::model::Diff;
 pub use self::model::DiffIdentifier;

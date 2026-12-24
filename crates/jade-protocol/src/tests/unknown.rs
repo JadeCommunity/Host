@@ -7,6 +7,8 @@ use crate::Agent;
 use crate::AgentModel;
 use crate::ConfigurationOptionChoice;
 use crate::ContentBlock;
+use crate::ContextPart;
+use crate::ContextPartKind;
 use crate::HostStatusResult;
 use crate::Message;
 use crate::MessageRole;
@@ -218,6 +220,22 @@ fn a_model_of_a_host_without_images_decodes_and_encodes_without_them() -> TestRe
 	assert_eq!(serde_json::to_value(&model)?, listed);
 	assert_eq!(choice.images, None);
 	assert_eq!(serde_json::to_value(&choice)?, listed);
+
+	return Ok(());
+}
+
+#[test]
+fn a_part_of_a_kind_that_a_later_version_adds_keeps_its_name_and_its_tokens() -> TestResult {
+	let part: ContextPart = serde_json::from_value(json!({ "kind": "memories", "name": "Memories", "tokens": 400 }))?;
+
+	let expected = ContextPart {
+		kind: ContextPartKind::Unknown("memories".to_owned()),
+		name: Some("Memories".to_owned()),
+		tokens: 400,
+		estimated: false,
+	};
+
+	assert_eq!(part, expected);
 
 	return Ok(());
 }

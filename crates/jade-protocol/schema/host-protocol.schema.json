@@ -803,6 +803,88 @@
 				}
 			]
 		},
+		"ContextPart": {
+			"description": "A part of what the context of a session holds (T-0176).",
+			"properties": {
+				"estimated": {
+					"description": "Whether the tokens are an estimate, because the agent does not count this\npart. Left out when it is false.",
+					"type": "boolean"
+				},
+				"kind": {
+					"$ref": "#/$defs/ContextPartKind"
+				},
+				"name": {
+					"description": "The name of the part, for the person, in the words of the agent. A part\nof the kind `other` has one, and so does a part of a kind that a later\nversion adds, so that a client can show a part whose kind it does not\nknow.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"tokens": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"kind",
+				"tokens"
+			],
+			"type": "object"
+		},
+		"ContextPartKind": {
+			"anyOf": [
+				{
+					"const": "systemPrompt",
+					"description": "The prompt of the system, without what has a kind of its own."
+				},
+				{
+					"const": "systemTools",
+					"description": "The tools that the agent has without an MCP server."
+				},
+				{
+					"const": "mcpTools",
+					"description": "The tools of MCP servers."
+				},
+				{
+					"const": "projectInstructions",
+					"description": "The files with instructions for the agent, such as `AGENTS.md` and `CLAUDE.md`, with those that the person has for every project."
+				},
+				{
+					"const": "skills",
+					"description": "The list of skills that the agent can load."
+				},
+				{
+					"const": "messages",
+					"description": "What the person and the agent wrote, with the thoughts of the agent."
+				},
+				{
+					"const": "toolUses",
+					"description": "The tool calls and what the tools gave."
+				},
+				{
+					"const": "other",
+					"description": "Anything else, which the name of the part says."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"systemPrompt",
+							"systemTools",
+							"mcpTools",
+							"projectInstructions",
+							"skills",
+							"messages",
+							"toolUses",
+							"other"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "What a part of the context of a session holds (T-0176)."
+		},
 		"Cost": {
 			"description": "An amount of money.",
 			"properties": {
@@ -6047,6 +6129,13 @@
 						}
 					],
 					"description": "What the session cost so far."
+				},
+				"parts": {
+					"description": "What the tokens of `used_tokens` are, in the order of the driver. Their\ntokens add up to it, and each kind besides `other` comes at most once.\nEmpty when the agent does not say it, or not yet (T-0176).",
+					"items": {
+						"$ref": "#/$defs/ContextPart"
+					},
+					"type": "array"
 				},
 				"usedTokens": {
 					"description": "The tokens that the context of the session holds.",
