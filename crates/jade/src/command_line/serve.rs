@@ -34,6 +34,8 @@ use jade_host::state::StateError;
 use jade_host::status::StatusSources;
 use jade_host::status::add_host_status;
 use jade_host::status::host_status;
+use jade_host::stop::StopRequest;
+use jade_host::stop::add_host_stop;
 use jade_protocol::location::socket_path_in;
 use std::io;
 use std::sync::Arc;
@@ -67,7 +69,8 @@ struct Loaded {
 	plugins: PluginHost,
 }
 
-/// Runs the host until a signal ends it.
+/// Runs the host until a signal ends it, or until a client asks it to stop
+/// while no session works.
 ///
 /// The host takes the lock of the state directory first, so that a second host
 /// for the same state directory stops at once, before it replaces a socket
@@ -139,13 +142,18 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		store,
 	)?;
 
-	let router = add_session_methods(add_agent_methods(add_host_status(Router::new(), status), &statuses), &sessions);
+	let stop = StopRequest::default();
+	let work = sessions.clone();
+	let router = add_host_status(Router::new(), status, move || return work.work());
+	let router = add_host_stop(router, &sessions, &stop);
+	let router = add_session_methods(add_agent_methods(router, &statuses), &sessions);
 	let router = add_setting_methods(add_project_methods(router, &projects, &sessions), &settings);
 	let server = Server::new(router);
 
 	// Dropping the listener when this function returns removes the socket file.
 	let result = tokio::select! {
 		() = shutdown.wait() => Ok(()),
+		() = stop.accepted() => Ok(()),
 		result = server.serve(listener) => result.map_err(ServeError::Accept),
 	};
 

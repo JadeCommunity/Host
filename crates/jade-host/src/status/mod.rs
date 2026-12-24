@@ -1,7 +1,7 @@
 //! `host/status`: what the host is doing (T-0045).
 //!
 //! The host starts once and does not reload, so it builds the answer when it
-//! has loaded its plugins and gives the same answer to every request.
+//! has loaded its plugins, and only looks at its sessions for each request.
 
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
@@ -9,6 +9,7 @@ use crate::socket::Router;
 use crate::state::StateDirectory;
 use jade_protocol::ErrorObject;
 use jade_protocol::FailedPlugin;
+use jade_protocol::HostSessions;
 use jade_protocol::HostStatusResult;
 use jade_protocol::LoadedPlugin;
 use jade_protocol::PluginIdentifier;
@@ -16,7 +17,6 @@ use jade_protocol::error_code;
 use jade_protocol::method::HostStatus;
 use jade_protocol::method::Method;
 use std::path::Path;
-use std::sync::Arc;
 
 /// What the answer of `host/status` is made from.
 #[derive(Clone, Copy)]
@@ -38,7 +38,8 @@ pub struct StatusSources<'a> {
 	pub environment: &'a HostEnvironment,
 }
 
-/// Builds the answer of `host/status`.
+/// Builds the answer of `host/status`, without the work of the sessions, which
+/// [`add_host_status`] adds.
 ///
 /// A plugin that did not load shows under its identifier when its manifest
 /// was read, and under where it came from otherwise. The problems of the
@@ -87,16 +88,19 @@ pub fn host_status(sources: &StatusSources<'_>) -> HostStatusResult {
 	};
 }
 
-/// Adds `host/status` to `router`, answering with `status`.
+/// Adds `host/status` to `router`, answering with `status` and with what
+/// `sessions` returns at the time of the request.
 #[must_use]
-pub fn add_host_status(router: Router, status: HostStatusResult) -> Router {
-	let status = Arc::new(status);
-
+pub fn add_host_status(
+	router: Router,
+	status: HostStatusResult,
+	sessions: impl Fn() -> HostSessions + Send + Sync + 'static,
+) -> Router {
 	return router.query(HostStatus::NAME, move |_parameters| {
-		let status = Arc::clone(&status);
+		let status = HostStatusResult { sessions: Some(sessions()), ..status.clone() };
 
 		return async move {
-			return serde_json::to_value(&*status).map_err(|error| {
+			return serde_json::to_value(status).map_err(|error| {
 				return ErrorObject::new(error_code::INTERNAL_ERROR, format!("the status cannot be written: {error}"));
 			});
 		};

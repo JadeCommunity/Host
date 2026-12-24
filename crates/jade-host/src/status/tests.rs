@@ -13,6 +13,7 @@ use crate::socket::UnixSocketListener;
 use crate::state::StateDirectory;
 use jade_protocol::Capabilities;
 use jade_protocol::Frame;
+use jade_protocol::HostSessions;
 use jade_protocol::HostStatusResult;
 use jade_protocol::INITIALIZE_METHOD;
 use jade_protocol::InitializeParameters;
@@ -182,7 +183,8 @@ async fn status_is_a_method_of_the_socket() -> TestResult {
 
 	let state = StateDirectory::open(directory.path().join("state"))?;
 	let listener = UnixSocketListener::bind_in(&state)?;
-	let server = Server::new(add_host_status(Router::new(), expected.clone()));
+	let sessions = HostSessions { working: 2, waiting_for_person: 1, starting: 0 };
+	let server = Server::new(add_host_status(Router::new(), expected.clone(), move || return sessions));
 	let task = tokio::spawn(async move {
 		let _ = server.serve(listener).await;
 	});
@@ -218,6 +220,8 @@ async fn status_is_a_method_of_the_socket() -> TestResult {
 	let Some(ResponsePayload::Success { result }) = result else {
 		return Err("the status request failed".into());
 	};
+
+	let expected = HostStatusResult { sessions: Some(sessions), ..expected };
 
 	assert_eq!(serde_json::from_value::<HostStatusResult>(result)?, expected);
 
