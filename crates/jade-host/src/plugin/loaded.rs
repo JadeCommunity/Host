@@ -1,6 +1,7 @@
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::settings;
+use super::bindings::runner::jade::runner::reports::Level;
 use super::driver::DriverAction;
 use super::driver::DriverCommand;
 use super::driver::ModelListing;
@@ -378,6 +379,15 @@ impl Plugin {
 		drop(slot);
 
 		return self.logged("driver.on-exit", decode_actions(actions, &self.manifest.identifier, session));
+	}
+
+	/// Says in the log of the plugin that its driver did not get a line that the
+	/// agent of `session` wrote, because it was longer than `limit` bytes.
+	pub fn miss_output(&self, session: &SessionIdentifier, limit: usize) {
+		let text =
+			format!("the session {session} goes on without a line of its agent that is longer than {limit} bytes");
+
+		self.log.line(Level::Warning, &text);
 	}
 
 	/// Asks the driver how to run `agent` once so that it lists its models and
