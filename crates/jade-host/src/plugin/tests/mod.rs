@@ -4,5 +4,6 @@ mod limits;
 mod loading;
 mod manifest;
 mod programs;
+mod server;
 mod settings;
 mod support;

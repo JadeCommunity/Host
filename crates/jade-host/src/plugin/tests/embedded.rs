@@ -9,6 +9,7 @@ use crate::plugin::LoadError;
 use crate::plugin::ManifestError;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
+use crate::plugin::PluginOptions;
 use crate::plugin::PluginOrigin;
 use std::fs;
 
@@ -25,7 +26,7 @@ program = "claude"
 "#;
 
 fn load(defaults: &[EmbeddedPlugin]) -> PluginHost {
-	return PluginHost::load_with_defaults(defaults, None, PluginLimits::default(), environment())
+	return PluginHost::load_with_defaults(defaults, None, PluginOptions::new(PluginLimits::default(), environment()))
 		.expect("the plugin host loads");
 }
 
@@ -49,8 +50,7 @@ fn defaults_load_next_to_an_empty_plugin_folder() {
 	let host = PluginHost::load_with_defaults(
 		&[EmbeddedPlugin::new("agents", AGENTS, &[])],
 		Some(plugins.path()),
-		PluginLimits::default(),
-		environment(),
+		PluginOptions::new(PluginLimits::default(), environment()),
 	)
 	.expect("the plugin host loads");
 
@@ -66,8 +66,7 @@ fn default_plugin_comes_approved_and_a_folder_plugin_does_not() {
 	let host = PluginHost::load_with_defaults(
 		&[EmbeddedPlugin::new("agents", AGENTS, &[])],
 		Some(plugins.path()),
-		PluginLimits::default(),
-		environment(),
+		PluginOptions::new(PluginLimits::default(), environment()),
 	)
 	.expect("the plugin host loads");
 
@@ -149,8 +148,7 @@ fn folder_plugin_cannot_take_the_identifier_of_a_default_plugin() {
 	let host = PluginHost::load_with_defaults(
 		&[EmbeddedPlugin::new("agents", AGENTS, &[])],
 		Some(plugins.path()),
-		PluginLimits::default(),
-		environment(),
+		PluginOptions::new(PluginLimits::default(), environment()),
 	)
 	.expect("the plugin host loads");
 

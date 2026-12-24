@@ -8,6 +8,7 @@ mod permission;
 mod plan;
 mod plugin_limit;
 pub mod script;
+mod server;
 pub mod support;
 mod title;
 mod turn_time;

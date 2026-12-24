@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+humantime.workspace = true
 jade-protocol = { workspace = true, features = ["framing"] }
 nix = { workspace = true, features = ["user"] }
 rusqlite = { workspace = true, features = ["bundled", "cache", "fallible_uint"] }

@@ -7,8 +7,11 @@ use super::error::PluginHostError;
 use super::limits::PluginLimits;
 use super::loaded::AgentStatus;
 use super::loaded::Plugin;
+use super::log::PluginLog;
 use super::manifest::MANIFEST_FILE_NAME;
 use super::manifest::Manifest;
+use super::options::PluginOptions;
+use super::runner::SharedRunner;
 use super::settings::PluginSettings;
 use super::settings::SettingsProblem;
 use super::source::EmbeddedPlugin;
@@ -25,6 +28,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use wasmtime::Config;
 use wasmtime::Engine;
+
+/// How much stack the code of a plugin may use. The runner needs this much, so
+/// that JavaScript that recurses gets an error of its own at the limit of the
+/// engine in it, before the instance traps here (the README of `jade-runner`).
+/// Memory of the stack that no code touched is not used.
+const STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// The stack of a call: that of the plugin, and room for the functions of the
+/// host that it calls.
+const FIBER_BYTES: usize = STACK_BYTES + 2 * 1024 * 1024;
 
 /// A plugin that did not load, and why. `jade status` shows both.
 #[derive(Debug)]
@@ -48,8 +61,9 @@ impl fmt::Display for PluginFailure {
 /// The plugins of one host, loaded and ready to be called: the default plugins
 /// that the host program carries, and the plugins of a folder.
 ///
-/// Loading reads each manifest, checks it, and compiles the component. It
-/// runs no plugin code: instances come on the first call (D-0055).
+/// Loading reads each manifest, checks it, and compiles the component, or the
+/// runner once for all the plugins that have a `server.js` (D-0112). It runs no
+/// plugin code: instances come on the first call (D-0055).
 pub struct PluginHost {
 	plugins: BTreeMap<String, Plugin>,
 	failures: Vec<PluginFailure>,
@@ -63,18 +77,19 @@ impl PluginHost {
 	///
 	/// A plugin that does not load is not an error of the host: it goes to
 	/// [`failures`](Self::failures) with its reason. `environment` gives the
-	/// `PATH` that plugins search for the programs their manifests name.
+	/// `PATH` that plugins search for the programs their manifests name. The host
+	/// has no runner and no log ([`PluginOptions::new`]).
 	///
 	/// # Errors
 	///
 	/// Returns an error when `directory` cannot be read or the WebAssembly
 	/// engine cannot start.
 	pub fn load(directory: &Path, limits: PluginLimits, environment: HostEnvironment) -> Result<Self, PluginHostError> {
-		return Self::load_with_defaults(&[], Some(directory), limits, environment);
+		return Self::load_with_defaults(&[], Some(directory), PluginOptions::new(limits, environment));
 	}
 
 	/// Loads the `defaults` from memory, then every plugin in the subfolders
-	/// of `directory`, when there is one.
+	/// of `directory`, when there is one, and runs them with `options`.
 	///
 	/// A default plugin goes through the same checks as a plugin in a folder,
 	/// and comes approved (D-0034, D-0084). It loads first, so a plugin of the
@@ -88,11 +103,14 @@ impl PluginHost {
 	pub fn load_with_defaults(
 		defaults: &[EmbeddedPlugin],
 		directory: Option<&Path>,
-		limits: PluginLimits,
-		environment: HostEnvironment,
+		options: PluginOptions,
 	) -> Result<Self, PluginHostError> {
 		let mut configuration = Config::new();
-		configuration.wasm_component_model(true).epoch_interruption(true);
+		configuration
+			.wasm_component_model(true)
+			.epoch_interruption(true)
+			.max_wasm_stack(STACK_BYTES)
+			.async_stack_size(FIBER_BYTES);
 
 		let engine = Engine::new(&configuration)
 			.map_err(|error| return PluginHostError::Engine { detail: format!("{error:#}") })?;
@@ -104,8 +122,10 @@ impl PluginHost {
 
 		let mut loader = Loader {
 			engine: &engine,
-			limits,
-			environment: Arc::new(environment),
+			runner: SharedRunner::new(options.runner),
+			limits: options.limits,
+			environment: Arc::new(options.environment),
+			log: options.log,
 			plugins: BTreeMap::new(),
 			failures: Vec::new(),
 		};
@@ -204,10 +224,12 @@ impl PluginHost {
 }
 
 /// What loading needs, and what it has loaded so far.
-struct Loader<'a> {
-	engine: &'a Engine,
-	limits: PluginLimits,
-	environment: Arc<HostEnvironment>,
+pub(super) struct Loader<'a> {
+	pub(super) engine: &'a Engine,
+	pub(super) runner: SharedRunner<'a>,
+	pub(super) limits: PluginLimits,
+	pub(super) environment: Arc<HostEnvironment>,
+	pub(super) log: PluginLog,
 	plugins: BTreeMap<String, Plugin>,
 	failures: Vec<PluginFailure>,
 }
@@ -253,7 +275,7 @@ impl Loader<'_> {
 
 		let identifier = manifest.identifier.clone();
 
-		return Plugin::load(self.engine, files, origin.clone(), manifest, self.limits, Arc::clone(&self.environment))
+		return Plugin::load(self, files, origin.clone(), manifest)
 			.map_err(|error| return Box::new(PluginFailure { origin, identifier: Some(identifier), error }));
 	}
 }

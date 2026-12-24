@@ -40,7 +40,7 @@ async fn plugin_without_a_component_has_nothing_to_call() {
 
 	let host = plugins.load();
 
-	assert!(matches!(within(host.detect("agents", "claude-code")).await, Err(CallError::NoComponent { .. })));
+	assert!(matches!(within(host.detect("agents", "claude-code")).await, Err(CallError::NoCode { .. })));
 }
 
 #[tokio::test]

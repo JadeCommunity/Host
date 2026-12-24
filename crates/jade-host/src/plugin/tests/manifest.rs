@@ -98,6 +98,31 @@ fn manifest_refuses_a_component_outside_its_folder() {
 }
 
 #[test]
+fn manifest_reads_the_server_and_what_it_exports() {
+	let manifest = parse(&minimal("server = \"server.js\"\nexports = [\"driver\"]")).expect("a valid manifest");
+
+	assert_eq!(manifest.server.as_deref(), Some(std::path::Path::new("server.js")));
+	assert_eq!(manifest.component, None);
+	assert!(manifest.has_export(Export::Driver));
+}
+
+#[test]
+fn manifest_refuses_a_server_outside_its_folder() {
+	for server in ["../server.js", "/etc/server.js", ""] {
+		let result = parse(&minimal(&format!("server = \"{server}\"")));
+
+		assert!(matches!(result, Err(ManifestError::Invalid { ref key, .. }) if key == "server"), "{server}");
+	}
+}
+
+#[test]
+fn manifest_refuses_a_server_next_to_a_component() {
+	let result = parse(&minimal("server = \"server.js\"\ncomponent = \"plugin.wasm\""));
+
+	assert!(matches!(result, Err(ManifestError::Invalid { ref key, .. }) if key == "server"));
+}
+
+#[test]
 fn manifest_refuses_an_identifier_with_capitals() {
 	let text = minimal("").replace("\"one\"", "\"One\"");
 

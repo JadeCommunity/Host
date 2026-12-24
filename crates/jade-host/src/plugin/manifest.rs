@@ -77,13 +77,15 @@ pub struct Manifest {
 	/// The version of the host API that the plugin targets.
 	pub host_api_version: Version,
 
-	/// The host interfaces the component may import. The host links only these.
+	/// The host interfaces the plugin may use. The host links only these to a
+	/// component, and a server that uses another one gets an error.
 	#[serde(default)]
 	pub interfaces: BTreeSet<Interface>,
 
-	/// The interfaces the component exports besides `agents`. The host checks
-	/// them when it loads the plugin, and calls only these. The agents of a
-	/// plugin whose component has no driver start no session.
+	/// The interfaces the plugin exports besides `agents`. The host calls only
+	/// these. It checks them when it loads a component, and with the first
+	/// instance of a server. The agents of a plugin without a driver start no
+	/// session.
 	#[serde(default)]
 	pub exports: BTreeSet<Export>,
 
@@ -92,8 +94,12 @@ pub struct Manifest {
 	#[serde(default)]
 	pub programs: Vec<String>,
 
-	/// The component, as a path inside the plugin's folder. A plugin without a
-	/// component still declares agents.
+	/// The `server.js`, as a path inside the plugin's folder: one module in
+	/// JavaScript with everything inside it (D-0112). A plugin has a server or a
+	/// component, never both. One without either still declares agents.
+	pub server: Option<PathBuf>,
+
+	/// The component, as a path inside the plugin's folder.
 	pub component: Option<PathBuf>,
 
 	/// The agents the plugin declares.
@@ -182,13 +188,7 @@ impl Manifest {
 			}
 		}
 
-		if let Some(component) = &self.component {
-			validate_component(component)?;
-		}
-
-		if self.component.is_none() && !self.exports.is_empty() {
-			return Err(ManifestError::invalid("exports", "a plugin without a component exports nothing"));
-		}
+		self.validate_code()?;
 
 		let mut identifiers = BTreeSet::new();
 
@@ -216,6 +216,39 @@ impl Manifest {
 
 		return Ok(());
 	}
+
+	/// Checks the server or the component, and that something exports what the
+	/// manifest says.
+	fn validate_code(&self) -> Result<(), ManifestError> {
+		if let Some(server) = &self.server {
+			validate_file("server", server)?;
+		}
+
+		if let Some(component) = &self.component {
+			validate_file("component", component)?;
+		}
+
+		if self.server.is_some() && self.component.is_some() {
+			return Err(ManifestError::invalid("server", "a plugin has a server or a component, never both"));
+		}
+
+		if self.server.is_none() && self.component.is_none() && !self.exports.is_empty() {
+			return Err(ManifestError::invalid("exports", "a plugin without a server or a component exports nothing"));
+		}
+
+		return Ok(());
+	}
+}
+
+/// Checks the path of a file of the plugin, which is the value of `key`.
+fn validate_file(key: &str, file: &Path) -> Result<(), ManifestError> {
+	let inside = file.components().all(|part| return matches!(part, Component::Normal(_)));
+
+	if file.as_os_str().is_empty() || !inside {
+		return Err(ManifestError::invalid(key, "the path must be relative and stay inside the plugin's folder"));
+	}
+
+	return Ok(());
 }
 
 fn validate_identifier(identifier: &str) -> Result<(), ManifestError> {
@@ -228,19 +261,6 @@ fn validate_identifier(identifier: &str) -> Result<(), ManifestError> {
 		return Err(ManifestError::invalid(
 			"identifier",
 			"use lower case letters, digits and hyphens, and at least one character",
-		));
-	}
-
-	return Ok(());
-}
-
-fn validate_component(component: &Path) -> Result<(), ManifestError> {
-	let inside = component.components().all(|part| return matches!(part, Component::Normal(_)));
-
-	if component.as_os_str().is_empty() || !inside {
-		return Err(ManifestError::invalid(
-			"component",
-			"the path must be relative and stay inside the plugin's folder",
 		));
 	}
 

@@ -131,10 +131,10 @@ in
         if (basename(file) === ".DS_Store" || /^[^/]+\.md$/.test(file) || file.startsWith(".github/")) continue;
 
         // Anything else outside a crate, such as Cargo.lock, wit, test-plugins or devenv.nix, can change every test. So
-        // can a plugin: jade embeds the components, and the tests of other crates read its icons and recordings, which
-        // Cargo's graph does not show.
+        // can a plugin and the runner: jade embeds the components, and the tests of other crates run them and read their
+        // icons and recordings, which Cargo's graph does not show.
         const name = folders.get(file.match(/^crates\/[^/]+/)?.[0] ?? "");
-        if (name === undefined || name.startsWith("jade-plugin-")) return "all";
+        if (name === undefined || name === "jade-runner" || name.startsWith("jade-plugin-")) return "all";
 
         changed.add(name);
       }
@@ -167,8 +167,9 @@ in
   tasks."host:schema".exec = "cargo gc run --quiet --package jade-protocol --example schema";
   tasks."host:schema".cwd = toString ./.;
 
-  # Builds the components of the default plugins, which crates/jade/default-plugins.toml lists. The build of jade
-  # embeds them (D-0084), and stops with a message that names this task when one is missing.
+  # Builds the components of the default plugins, which crates/jade/default-plugins.toml lists, and the runner of the
+  # plugins in JavaScript. The build of jade embeds them (D-0084, D-0112), and stops with a message that names this task
+  # when one is missing.
   # --input profile=release builds them for a release build of jade.
   # The build strips the debug information and remaps the paths of this machine, because the components end up in the binary.
   tasks."host:plugins".package = pkgs.bun;

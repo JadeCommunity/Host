@@ -13,3 +13,13 @@ wasmtime::component::bindgen!({
 	imports: { default: async },
 	exports: { default: async },
 });
+
+/// What the runner of the plugins in JavaScript has besides those interfaces.
+pub mod runner {
+	wasmtime::component::bindgen!({
+		path: ["../../wit", "../jade-runner/wit"],
+		world: "jade:runner/runner-entry",
+		imports: { default: async },
+		exports: { default: async },
+	});
+}

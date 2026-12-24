@@ -59,6 +59,22 @@ pub enum LoadError {
 	#[error("cannot compile the component {}: {detail}", path.display())]
 	CompileComponent { path: PathBuf, detail: String },
 
+	/// The `server.js` could not be read, or is not text in UTF-8.
+	#[error("cannot read the server {}: {source}", path.display())]
+	ReadServer {
+		path: PathBuf,
+		#[source]
+		source: io::Error,
+	},
+
+	/// The host was started without the runner of plugins in JavaScript.
+	#[error("this host does not run plugins with a server in JavaScript")]
+	NoRunner,
+
+	/// The runner of plugins in JavaScript does not compile or link.
+	#[error("the runner of plugins in JavaScript does not start: {detail}")]
+	Runner { detail: String },
+
 	/// The component imports a host interface that its manifest does not declare.
 	#[error("the component imports the interface {interface}, which its manifest does not declare")]
 	UndeclaredInterface { interface: String },
@@ -84,9 +100,9 @@ pub enum CallError {
 	#[error("no loaded plugin has the identifier {identifier}")]
 	UnknownPlugin { identifier: String },
 
-	/// The plugin has a manifest and no component.
-	#[error("the plugin {identifier} has no component")]
-	NoComponent { identifier: String },
+	/// The plugin has a manifest, and neither a server nor a component.
+	#[error("the plugin {identifier} has no code")]
+	NoCode { identifier: String },
 
 	/// The plugin's manifest does not declare a driver (`exports`).
 	#[error("the plugin {identifier} has no driver")]
@@ -127,6 +143,18 @@ pub enum CallError {
 	/// The call trapped or returned an error. The host drops the instance.
 	#[error("the call failed: {detail}")]
 	Trapped { detail: String },
+
+	/// The `server.js` of the plugin did not load: it does not parse, it threw,
+	/// or it does not export what the host calls. `stack` says where. The next
+	/// call loads it again.
+	#[error("its server.js does not load: {message}")]
+	Load { message: String, stack: String },
+
+	/// The JavaScript of the plugin threw, never answered, or returned a value
+	/// that does not fit the host API. `stack` says where, when it is known. The
+	/// call itself ended, so the host keeps the instance.
+	#[error("{message}")]
+	Thrown { message: String, stack: String },
 }
 
 impl CallError {
@@ -138,8 +166,23 @@ impl CallError {
 	pub const fn discards_instance(&self) -> bool {
 		return matches!(
 			self,
-			Self::TimeLimit { .. } | Self::MemoryLimit { .. } | Self::Instantiate { .. } | Self::Trapped { .. }
+			Self::TimeLimit { .. }
+				| Self::MemoryLimit { .. }
+				| Self::Instantiate { .. }
+				| Self::Trapped { .. }
+				| Self::Load { .. }
 		);
+	}
+
+	/// Where in its JavaScript the plugin failed, with a line for each function
+	/// and the causes of the error. The message is for a person, and this is for
+	/// the author of the plugin.
+	#[must_use]
+	pub const fn stack(&self) -> Option<&str> {
+		return match self {
+			Self::Load { stack, .. } | Self::Thrown { stack, .. } => Some(stack.as_str()),
+			_ => None,
+		};
 	}
 }
 

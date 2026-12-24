@@ -9,6 +9,7 @@ use crate::agent_status::add_agent_methods;
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
+use crate::plugin::PluginOptions;
 use crate::project::Projects;
 use crate::project::add_project_methods;
 use crate::session_store::DATABASE_FILE_NAME;
@@ -22,6 +23,7 @@ use crate::state::StateDirectory;
 use crate::test_support::build_test_component;
 use crate::test_support::build_test_program;
 use crate::test_support::environment_with_folder;
+use crate::test_support::runner_component;
 use crate::test_support::within;
 use jade_protocol::Capabilities;
 use jade_protocol::ClientInformation;
@@ -121,12 +123,19 @@ impl Fixture {
 	}
 
 	pub fn with_options(script: &Value, options: SessionOptions) -> Self {
-		return build_fixture(script, options, DEFAULT_LISTING_LIMIT, PluginLimits::default(), None);
+		return build_fixture(script, options, DEFAULT_LISTING_LIMIT, PluginLimits::default(), None, &Code::Component);
 	}
 
 	/// A fixture whose listings of the models stop after `limit`.
 	pub fn with_listing_limit(script: &Value, limit: Duration) -> Self {
-		return build_fixture(script, SessionOptions::default(), limit, PluginLimits::default(), None);
+		return build_fixture(
+			script,
+			SessionOptions::default(),
+			limit,
+			PluginLimits::default(),
+			None,
+			&Code::Component,
+		);
 	}
 
 	/// A fixture whose plugin also declares the agent `agent`, such as
@@ -135,7 +144,18 @@ impl Fixture {
 	pub fn with_extra_agent(script: &Value, agent: &str, call_duration: Duration) -> Self {
 		let limits = PluginLimits { call_duration, ..PluginLimits::default() };
 
-		return build_fixture(script, SessionOptions::default(), DEFAULT_LISTING_LIMIT, limits, Some(agent));
+		let options = SessionOptions::default();
+
+		return build_fixture(script, options, DEFAULT_LISTING_LIMIT, limits, Some(agent), &Code::Component);
+	}
+
+	/// A fixture whose plugin runs `server`, a `server.js`, in place of the
+	/// component of `test-plugins/scripted`.
+	pub fn with_server(script: &Value, server: &str) -> Self {
+		let limits = PluginLimits::default();
+		let code = Code::Server(server);
+
+		return build_fixture(script, SessionOptions::default(), DEFAULT_LISTING_LIMIT, limits, None, &code);
 	}
 
 	/// Gives the scripted agent `script` from its next start on.
@@ -226,15 +246,26 @@ impl Drop for Fixture {
 	}
 }
 
+/// What the scripted plugin of a fixture runs.
+enum Code<'a> {
+	/// The component of `test-plugins/scripted`.
+	Component,
+
+	/// A `server.js`.
+	Server(&'a str),
+}
+
 /// A fixture whose scripted agent follows `script`, with the time limits of
 /// `options`, listings that stop after `listing_limit`, the plugin's
-/// `limits`, and `extra_agent` declared after the usual agents.
+/// `limits`, `extra_agent` declared after the usual agents, and `code` in the
+/// plugin.
 fn build_fixture(
 	script: &Value,
 	options: SessionOptions,
 	listing_limit: Duration,
 	limits: PluginLimits,
 	extra_agent: Option<&str>,
+	code: &Code,
 ) -> Fixture {
 	// The socket path stays under the 104 bytes of macOS.
 	let directory = tempfile::Builder::new()
@@ -249,8 +280,20 @@ fn build_fixture(
 
 	let plugin = root.join("plugins/scripted");
 	fs::create_dir_all(&plugin).expect("the plugin folder");
-	fs::copy(scripted_component(), plugin.join("plugin.wasm")).expect("the component");
-	fs::write(plugin.join("plugin.toml"), manifest(scripted_agent(), &script_path, extra_agent)).expect("the manifest");
+
+	let mut manifest = manifest(scripted_agent(), &script_path, extra_agent);
+
+	match code {
+		Code::Component => {
+			fs::copy(scripted_component(), plugin.join("plugin.wasm")).expect("the component");
+		}
+		Code::Server(source) => {
+			manifest = manifest.replace("component = \"plugin.wasm\"", "server = \"server.js\"");
+			fs::write(plugin.join("server.js"), source).expect("the server");
+		}
+	}
+
+	fs::write(plugin.join("plugin.toml"), manifest).expect("the manifest");
 
 	for project in PROJECTS {
 		fs::create_dir_all(root.join(project)).expect("the project folder");
@@ -277,7 +320,10 @@ fn serve(
 ) -> (Sessions, AgentStatuses, PathBuf, JoinHandle<()>) {
 	let environment = environment_with_folder(&root.join(BIN));
 
-	let plugins = PluginHost::load(&root.join("plugins"), limits, environment.clone()).expect("the plugin host loads");
+	let plugin_options = PluginOptions::new(limits, environment.clone()).with_runner(runner_component());
+
+	let plugins = PluginHost::load_with_defaults(&[], Some(&root.join("plugins")), plugin_options)
+		.expect("the plugin host loads");
 
 	assert!(plugins.failures().is_empty(), "{:?}", plugins.failures());
 

@@ -2,10 +2,12 @@ use crate::configuration::EnvironmentChanges;
 use crate::environment::CaptureOptions;
 use crate::environment::HostEnvironment;
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
@@ -38,6 +40,19 @@ pub fn build_test_program(name: &str, binary: &str) -> PathBuf {
 	let target = build(name, &[]);
 
 	return target.join(format!("debug/{binary}"));
+}
+
+/// The runner of the plugins in JavaScript, which `host:plugins` built.
+pub fn runner_component() -> &'static [u8] {
+	static COMPONENT: OnceLock<Vec<u8>> = OnceLock::new();
+
+	return COMPONENT.get_or_init(|| {
+		let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/wasm32-wasip2/debug/jade_runner.wasm");
+
+		return fs::read(&path).unwrap_or_else(|error| {
+			panic!("{}: {error}. Build it with `devenv tasks run host:plugins`", path.display())
+		});
+	});
 }
 
 /// Builds the package in `test-plugins/<name>` into `target/test-plugins`,

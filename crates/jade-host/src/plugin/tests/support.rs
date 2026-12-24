@@ -1,8 +1,12 @@
+use crate::plugin::PLUGIN_LOG_FILE_NAME;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
+use crate::plugin::PluginLog;
+use crate::plugin::PluginOptions;
 use crate::test_support::build_test_component;
 
 pub use crate::test_support::environment;
+pub use crate::test_support::runner_component;
 pub use crate::test_support::within;
 use std::fs;
 use std::path::Path;
@@ -22,6 +26,39 @@ pub fn driver_component() -> &'static Path {
 	static COMPONENT: OnceLock<PathBuf> = OnceLock::new();
 
 	return COMPONENT.get_or_init(|| return build_test_component("driver"));
+}
+
+/// A manifest for a plugin with a `server.js`, whose agent runs `sh`. `extra`
+/// holds more keys of the manifest.
+pub fn server_manifest(identifier: &str, extra: &str) -> String {
+	return format!(
+		r#"
+identifier = "{identifier}"
+name = "Server"
+version = "0.1.0"
+host_api_version = "0.6.0"
+server = "server.js"
+{extra}
+
+[[agents]]
+identifier = "test"
+name = "Test"
+program = "sh"
+"#
+	);
+}
+
+/// The source of a plugin whose `agents.detect` is `function`. What it returns
+/// becomes the version of the agent.
+pub fn detecting(function: &str) -> String {
+	return format!(
+		"import {{ find, run }} from 'jade:host/programs';
+		const limits = {{ timeoutMilliseconds: 5000, outputBytes: 1024 }};
+		const version = {function};
+		export const agents = {{ detect: async (agent) => (
+			{{ version: String(await version(agent)), signIn: {{ tag: 'unknown' }}, support: {{ tag: 'supported' }} }}
+		) }};"
+	);
 }
 
 /// A manifest for the behavior component.
@@ -76,6 +113,13 @@ impl Plugins {
 		fs::copy(component, path.join("plugin.wasm")).expect("the component");
 	}
 
+	/// Adds a plugin folder with a manifest and `source` as its `server.js`.
+	pub fn add_server(&self, folder: &str, manifest: &str, source: &str) {
+		let path = self.add(folder, manifest);
+
+		fs::write(path.join("server.js"), source).expect("the server");
+	}
+
 	pub fn path(&self) -> &Path {
 		return self.directory.path();
 	}
@@ -86,5 +130,22 @@ impl Plugins {
 
 	pub fn load_with(&self, limits: PluginLimits) -> PluginHost {
 		return PluginHost::load(self.directory.path(), limits, environment()).expect("the plugin host loads");
+	}
+
+	/// Loads the plugins in a host that has the runner and a log.
+	pub fn load_servers(&self, limits: PluginLimits) -> PluginHost {
+		let log = PluginLog::open(&self.directory.path().join(PLUGIN_LOG_FILE_NAME)).expect("the log opens");
+
+		let options = PluginOptions::new(limits, environment())
+			.with_runner(runner_component())
+			.with_log(log);
+
+		return PluginHost::load_with_defaults(&[], Some(self.directory.path()), options)
+			.expect("the plugin host loads");
+	}
+
+	/// What the log of the plugins holds.
+	pub fn log(&self) -> String {
+		return fs::read_to_string(self.directory.path().join(PLUGIN_LOG_FILE_NAME)).expect("the log");
 	}
 }
