@@ -10,10 +10,12 @@ let
     cargo fmt --check --manifest-path test-plugins/scripted-agent/Cargo.toml
   '';
   # Without features, so that a normal build has no warning. With all of them, so that the code behind a feature is linted.
+  # jade-runner has its code only when it is built as a component.
   # Each folder of test-plugins is its own workspace, so the first two commands skip them.
   lintChecks = ''
     cargo gc clippy --workspace --all-targets -- -D warnings
     cargo gc clippy --workspace --all-targets --all-features -- -D warnings
+    cargo gc clippy --package jade-runner --target wasm32-wasip2 -- -D warnings
     cargo gc clippy --manifest-path test-plugins/behavior/Cargo.toml --target wasm32-wasip2 -- -D warnings
     cargo gc clippy --manifest-path test-plugins/driver/Cargo.toml --target wasm32-wasip2 -- -D warnings
     cargo gc clippy --manifest-path test-plugins/scripted/Cargo.toml --target wasm32-wasip2 -- -D warnings
@@ -21,10 +23,10 @@ let
   '';
   # All features, so that the tests of the code behind a feature run. They include the tests that run without it.
   # nextest runs each test in its own process and the test binaries side by side (.config/nextest.toml). It does not run
-  # doc-tests, so Cargo runs them after it. The library of jade-plugin-claude-code is only a cdylib, which cannot have
-  # doc-tests, and Cargo warns about it in a --workspace run even with `doctest = false` (T-0089).
+  # doc-tests, so Cargo runs them after it. The libraries of jade-plugin-claude-code and of jade-runner are only a cdylib,
+  # which cannot have doc-tests, and Cargo warns about it in a --workspace run even with `doctest = false` (T-0089).
   nextestRun = [ "cargo" "gc" "nextest" "run" "--workspace" "--all-features" ];
-  docTests = [ "cargo" "gc" "test" "--workspace" "--exclude" "jade-plugin-claude-code" "--all-features" "--doc" ];
+  docTests = [ "cargo" "gc" "test" "--workspace" "--exclude" "jade-plugin-claude-code" "--exclude" "jade-runner" "--all-features" "--doc" ];
   # A C compiler for wasm32-wasip2, in the layout of the WASI SDK, which is where rquickjs-sys looks for one. It only
   # compiles QuickJS: Rust links it, with the libc of its own target, so the sysroot needs the headers alone. nixpkgs
   # has them for wasip1. QuickJS uses the part of libc that both have, and clang looks in the folder of its target.
@@ -175,7 +177,7 @@ in
     const defaults = Bun.TOML.parse(await Bun.file("crates/jade/default-plugins.toml").text()) as { plugin: { package: string }[] };
 
     const { profile } = JSON.parse(process.env.DEVENV_TASK_INPUT ?? "{}");
-    const packages = defaults.plugin.flatMap((entry) => ["--package", entry.package]);
+    const packages = [...defaults.plugin.map((entry) => entry.package), "jade-runner"].flatMap((name) => ["--package", name]);
     const options = profile === "release" ? ["--release"] : [];
 
     const sysroot = Bun.spawnSync(["rustc", "--print", "sysroot"]).stdout.toString().trim();

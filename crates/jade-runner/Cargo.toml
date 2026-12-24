@@ -1,0 +1,32 @@
+[package]
+name = "jade-runner"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# The crate is a component and nothing else. Built for another target it is empty, so a build of the whole workspace does
+# not compile QuickJS a second time for the machine. Its tests run the component in wasmtime.
+[target.'cfg(target_family = "wasm")'.dependencies]
+rquickjs = { workspace = true, features = ["std"] }
+wit-bindgen.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+wasmtime = { workspace = true, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+wasmtime-wasi = { workspace = true, features = ["p2"] }
+
+# Same lints as the workspace, except that unsafe code is denied instead of
+# forbidden. A Rust component needs the unsafe glue that wit-bindgen generates,
+# and `forbid` cannot be allowed on a module. Cargo cannot override a single
+# workspace lint, so the table is repeated here.
+[lints.clippy]
+needless_return = "allow"
+
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[lints.rust]
+unsafe_code = "deny"

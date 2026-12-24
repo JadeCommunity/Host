@@ -1,0 +1,67 @@
+/// What the runner adds to the host API, to execute a plugin in JavaScript
+/// (D-0112).
+///
+/// The runner exports the interfaces that a plugin exports, and passes each
+/// call on to the `server.js` that the host loaded into it. The host and the
+/// runner come from one build, so this package has no compatibility to keep,
+/// and no plugin sees it.
+package jade:runner@0.1.0;
+
+/// What the runner tells the host about the code of a plugin.
+interface reports {
+    /// Why the code of a plugin failed.
+    record failure {
+        /// The name of the error and its message, on one line when the message
+        /// is.
+        message: string,
+        /// Where the error was created, with a line for each call: its function
+        /// and its place in `server.js`. The causes of the error follow. Empty
+        /// for a value that is not an error, and for an error of the runner.
+        stack: string,
+    }
+
+    /// How important a line of a plugin's log is.
+    enum level {
+        /// `console.debug` and `console.trace`.
+        debug,
+        /// `console.log`, `console.info` and the titles of groups.
+        information,
+        /// `console.warn`.
+        warning,
+        /// `console.error`, and an error that nothing in the plugin caught.
+        error,
+    }
+
+    /// Says that the function of the plugin that the host called failed. The
+    /// functions of the host API return no error, so the call then returns a
+    /// value without a meaning, which the host drops. The instance can take the
+    /// next call.
+    fail: func(failure: failure);
+
+    /// Writes to the log of the plugin.
+    log: func(level: level, text: string);
+}
+
+/// The code of the plugin that an instance of the runner executes.
+interface script {
+    use reports.{failure};
+
+    /// Runs `source`, the `server.js` of a plugin, and keeps what it exports.
+    /// `driver` says whether the plugin must export the driver.
+    ///
+    /// The host calls it once, before any other function. After a failure the
+    /// instance is of no use.
+    load: func(source: string, driver: bool) -> result<_, failure>;
+}
+
+/// What the runner has besides the interfaces of a plugin.
+world runner-entry {
+    import reports;
+    export script;
+}
+
+/// The runner.
+world runner {
+    include jade:host/driver-entry@0.6.0;
+    include runner-entry;
+}
