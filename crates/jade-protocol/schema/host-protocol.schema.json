@@ -127,6 +127,17 @@
 					},
 					"type": "array"
 				},
+				"images": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ImageSupport"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The images that a prompt can carry on this model. Left out when the model\ntakes none, or when the agent does not say (T-0022)."
+				},
 				"name": {
 					"description": "The name of the model, for the person.",
 					"type": "string"
@@ -488,6 +499,17 @@
 						"null"
 					]
 				},
+				"images": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ImageSupport"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The images that a prompt can carry while this value holds, as in\n`AgentModel` (T-0022). Only a value of an option of category `model` sets\nit."
+				},
 				"name": {
 					"description": "The name of the value, for the person.",
 					"type": "string"
@@ -742,13 +764,33 @@
 					"description": "The reasoning that an agent shows while it works."
 				},
 				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ImageContent"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "image"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "An image that the person added to a prompt. Only the host makes one, because it keeps the bytes."
+				},
+				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
 					"properties": {
 						"type": {
 							"not": {
 								"enum": [
 									"text",
-									"thinking"
+									"thinking",
+									"image"
 								]
 							},
 							"type": "string"
@@ -1079,6 +1121,208 @@
 					"type": "object"
 				}
 			]
+		},
+		"ImageContent": {
+			"description": "An image of a message. Its bytes stay on the host, and `session/read_image`\ngives them, so that a transcript with images stays short (T-0022).",
+			"properties": {
+				"height": {
+					"description": "The height in pixels, as a viewer shows the image.",
+					"format": "uint32",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"image": {
+					"$ref": "#/$defs/ImageIdentifier",
+					"description": "What names the image in `session/read_image`. Its bytes never change."
+				},
+				"length": {
+					"description": "How many bytes the image has.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"mediaType": {
+					"$ref": "#/$defs/ImageMediaType"
+				},
+				"width": {
+					"description": "The width in pixels, as a viewer shows the image: a photo that says it is\nturned has its sides swapped already.",
+					"format": "uint32",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"image",
+				"mediaType",
+				"length",
+				"width",
+				"height"
+			],
+			"type": "object"
+		},
+		"ImageIdentifier": {
+			"description": "The identifier of an image of a message, unique inside its session. The\nhost makes it (T-0022).",
+			"type": "string"
+		},
+		"ImageInvalid": {
+			"description": "The bytes of an image are not an image of its media type. The file is\ndamaged or of another type, or the data is not base64 (T-0022).",
+			"properties": {
+				"mediaType": {
+					"$ref": "#/$defs/ImageMediaType",
+					"description": "The type that the client gave."
+				},
+				"position": {
+					"description": "The place of the image among the blocks of the prompt, from 0.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"position",
+				"mediaType"
+			],
+			"type": "object"
+		},
+		"ImageMediaType": {
+			"anyOf": [
+				{
+					"const": "image/png",
+					"description": "A PNG."
+				},
+				{
+					"const": "image/jpeg",
+					"description": "A JPEG."
+				},
+				{
+					"const": "image/gif",
+					"description": "A GIF."
+				},
+				{
+					"const": "image/webp",
+					"description": "A WebP."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"image/png",
+							"image/jpeg",
+							"image/gif",
+							"image/webp"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "The format of an image, as its media type. The host checks the bytes of an image against it, so it takes only the ones that it knows."
+		},
+		"ImageNotFound": {
+			"description": "The session has no image with the identifier.",
+			"properties": {
+				"image": {
+					"$ref": "#/$defs/ImageIdentifier"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"image"
+			],
+			"type": "object"
+		},
+		"ImageSupport": {
+			"description": "The images that a model takes in a prompt, as the plugin of its agent says\n(D-0080, T-0022).",
+			"properties": {
+				"mediaTypes": {
+					"description": "The media types that the model takes.",
+					"items": {
+						"$ref": "#/$defs/ImageMediaType"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"mediaTypes"
+			],
+			"type": "object"
+		},
+		"ImageTooLarge": {
+			"description": "An image has more bytes than the host takes (T-0022).",
+			"properties": {
+				"length": {
+					"description": "How many bytes the image has, without base64.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"maximum": {
+					"description": "How many it can have.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"position": {
+					"description": "The place of the image among the blocks of the prompt, from 0.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"position",
+				"length",
+				"maximum"
+			],
+			"type": "object"
+		},
+		"ImageTypeNotTaken": {
+			"description": "The model of the session takes images, and none of this media type (T-0022).",
+			"properties": {
+				"mediaType": {
+					"$ref": "#/$defs/ImageMediaType"
+				},
+				"mediaTypes": {
+					"description": "The media types that the model takes.",
+					"items": {
+						"$ref": "#/$defs/ImageMediaType"
+					},
+					"type": "array"
+				},
+				"position": {
+					"description": "The place of the image among the blocks of the prompt, from 0.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"position",
+				"mediaType",
+				"mediaTypes"
+			],
+			"type": "object"
+		},
+		"ImagesNotTaken": {
+			"description": "The model of the session takes no images, or its agent does not say that it\ndoes, as before it said on which model the session runs (T-0022).",
+			"properties": {
+				"agent": {
+					"$ref": "#/$defs/AgentIdentifier"
+				},
+				"model": {
+					"description": "The `value` of the model that the session runs on, when the host knows it.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"agent"
+			],
+			"type": "object"
 		},
 		"IndexSnapshot": {
 			"description": "The update of kind `index/snapshot`: every session of the index, which\nreplaces the list the client had.",
@@ -2209,7 +2453,7 @@
 			"type": "object"
 		},
 		"PromptContent": {
-			"description": "A block of the content of a prompt. In M-0001 a prompt is text (D-0086). Images and file mentions come later as new variants.",
+			"description": "A block of the content of a prompt. File mentions come later as a new variant (T-0168).",
 			"oneOf": [
 				{
 					"allOf": [
@@ -2231,12 +2475,32 @@
 					"description": "Text that the person wrote."
 				},
 				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/PromptImage"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "image"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "An image, when the model of the session takes it."
+				},
+				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
 					"properties": {
 						"type": {
 							"not": {
 								"enum": [
-									"text"
+									"text",
+									"image"
 								]
 							},
 							"type": "string"
@@ -2248,6 +2512,45 @@
 					"type": "object"
 				}
 			]
+		},
+		"PromptImage": {
+			"description": "An image that the person adds to a prompt.",
+			"properties": {
+				"data": {
+					"description": "The bytes of the image, in base64 with padding (RFC 4648, section 4).",
+					"type": "string"
+				},
+				"mediaType": {
+					"$ref": "#/$defs/ImageMediaType"
+				}
+			},
+			"required": [
+				"mediaType",
+				"data"
+			],
+			"type": "object"
+		},
+		"PromptTooLarge": {
+			"description": "The blocks of a prompt are too long together, although each image can be\nshort enough (T-0022).",
+			"properties": {
+				"length": {
+					"description": "How many bytes the JSON of the prompt has, with its images in base64.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"maximum": {
+					"description": "How many it can have.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"length",
+				"maximum"
+			],
+			"type": "object"
 		},
 		"ProtocolVersion": {
 			"description": "A version of the protocol. A new version changes what the two sides can\nsay to each other, and a client and a host agree on one when they connect\n(D-0035).",
@@ -3484,6 +3787,71 @@
 						"reason"
 					],
 					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImagesNotTaken",
+					"properties": {
+						"reason": {
+							"const": "imagesNotTaken",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageTypeNotTaken",
+					"properties": {
+						"reason": {
+							"const": "imageTypeNotTaken",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageTooLarge",
+					"properties": {
+						"reason": {
+							"const": "imageTooLarge",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageInvalid",
+					"properties": {
+						"reason": {
+							"const": "imageInvalid",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/PromptTooLarge",
+					"properties": {
+						"reason": {
+							"const": "promptTooLarge",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
 				}
 			]
 		},
@@ -3491,7 +3859,7 @@
 			"description": "The parameters of `session/prompt`.",
 			"properties": {
 				"prompt": {
-					"description": "The blocks of the prompt, in order. Text in M-0001 (D-0086).",
+					"description": "The blocks of the prompt, in the order of the person. An image needs no\ntext beside it.\n\nThe host refuses the whole prompt when it cannot take one of its images,\nand then neither the transcript nor the agent gets any of it (T-0022).",
 					"items": {
 						"$ref": "#/$defs/PromptContent"
 					},
@@ -3517,6 +3885,54 @@
 			},
 			"required": [
 				"message"
+			],
+			"type": "object"
+		},
+		"SessionReadImageError": {
+			"description": "The errors of `session/read_image`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageNotFound",
+					"properties": {
+						"reason": {
+							"const": "imageNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"SessionReadImageParameters": {
+			"description": "The parameters of `session/read_image`.",
+			"properties": {
+				"image": {
+					"$ref": "#/$defs/ImageIdentifier",
+					"description": "The image, as a block of a message names it."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"image"
 			],
 			"type": "object"
 		},
@@ -5941,6 +6357,18 @@
 			},
 			"result": {
 				"$ref": "#/$defs/SessionPromptResult"
+			}
+		},
+		"session/read_image": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/SessionReadImageError"
+			},
+			"params": {
+				"$ref": "#/$defs/SessionReadImageParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/PromptImage"
 			}
 		},
 		"session/set_config_option": {

@@ -4,6 +4,8 @@
 use super::TestResult;
 use super::samples;
 use crate::Agent;
+use crate::AgentModel;
+use crate::ConfigurationOptionChoice;
 use crate::ContentBlock;
 use crate::HostStatusResult;
 use crate::Message;
@@ -206,10 +208,25 @@ fn an_agent_of_a_host_that_lists_no_models_decodes_with_none() -> TestResult {
 }
 
 #[test]
-fn a_content_block_of_an_unknown_type_decodes_to_unknown() -> TestResult {
-	let block: ContentBlock = serde_json::from_value(json!({ "type": "image", "mimeType": "image/png" }))?;
+fn a_model_of_a_host_without_images_decodes_and_encodes_without_them() -> TestResult {
+	let listed = json!({ "value": "opus", "name": "Opus" });
 
-	assert_eq!(block.tag(), "image");
+	let model: AgentModel = serde_json::from_value(listed.clone())?;
+	let choice: ConfigurationOptionChoice = serde_json::from_value(listed.clone())?;
+
+	assert_eq!(model.images, None);
+	assert_eq!(serde_json::to_value(&model)?, listed);
+	assert_eq!(choice.images, None);
+	assert_eq!(serde_json::to_value(&choice)?, listed);
+
+	return Ok(());
+}
+
+#[test]
+fn a_content_block_of_an_unknown_type_decodes_to_unknown() -> TestResult {
+	let block: ContentBlock = serde_json::from_value(json!({ "type": "audio", "mimeType": "audio/ogg" }))?;
+
+	assert_eq!(block.tag(), "audio");
 	assert!(matches!(block, ContentBlock::Unknown(_)));
 
 	return Ok(());

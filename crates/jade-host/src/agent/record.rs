@@ -1,8 +1,8 @@
 use super::identifier::now;
 use super::identifier::random_identifier;
+use super::prompt::CheckedPrompt;
 use super::title::is_blank;
-use super::title::is_untitled;
-use super::title::title_of_prompt;
+use super::title::title_for;
 use crate::session_store::Ask;
 use crate::session_store::Requests;
 use crate::session_store::SessionCache;
@@ -11,17 +11,19 @@ use crate::session_store::SessionStore;
 use crate::session_store::StoredSession;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
+use jade_protocol::AgentModel;
 use jade_protocol::BooleanValue;
+use jade_protocol::ConfigurationOption;
+use jade_protocol::ConfigurationOptionCategory;
 use jade_protocol::ConfigurationOptionControl;
 use jade_protocol::ConfigurationOptionIdentifier;
 use jade_protocol::ConfigurationOptionValue;
-use jade_protocol::ContentBlock;
+use jade_protocol::ImageSupport;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::MessageUpdate;
 use jade_protocol::ModelChoice;
 use jade_protocol::Plan;
-use jade_protocol::PromptContent;
 use jade_protocol::SelectValue;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
@@ -34,8 +36,11 @@ use jade_protocol::TurnState;
 use jade_protocol::TurnTimes;
 use jade_protocol::TurnUpdate;
 use jade_protocol::Update;
+use jade_protocol::current_model;
+use jade_protocol::images_taken;
 use jade_protocol::method::reason::ConfigurationOptionNotFound;
 use jade_protocol::method::reason::ConfigurationOptionValueInvalid;
+use jade_protocol::method::reason::ImagesNotTaken;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -77,6 +82,27 @@ pub(super) struct SessionPick {
 
 struct RecordState {
 	cache: SessionCache,
+
+	/// The model that the driver was asked to change to, until the options that
+	/// it gives say whether the agent did. A prompt that comes meanwhile runs on
+	/// this one.
+	asked_model: Option<String>,
+}
+
+impl RecordState {
+	/// The options that the driver gave last.
+	fn options(&mut self) -> &[ConfigurationOption] {
+		return &self.cache.content().extras().configuration_options;
+	}
+
+	/// The driver gave `options`. They settle a change of the model when they
+	/// show it, and when they repeat the ones before, which is how a driver says
+	/// that the agent refused the change.
+	fn settle_model(&mut self, options: &[ConfigurationOption]) {
+		if current_model(options) == self.asked_model.as_deref() || options == self.options() {
+			self.asked_model = None;
+		}
+	}
 }
 
 /// Where the records of a host keep their sessions (T-0011).
@@ -190,6 +216,10 @@ impl SessionRecord {
 
 				state.cache.publish(&Update::SessionDetails(update));
 			}
+			Update::SessionConfigurationOptions(options) => {
+				state.settle_model(&options.configuration_options);
+				state.cache.publish(update);
+			}
 			_ => state.cache.publish(update),
 		}
 
@@ -199,31 +229,20 @@ impl SessionRecord {
 	/// Adds the person's prompt to the transcript, as a message of the host
 	/// (D-0080), and returns its identifier. A session without a title gets one
 	/// from the prompt, until its agent gives another (T-0153).
-	pub(super) fn add_prompt(&self, prompt: &[PromptContent]) -> MessageIdentifier {
+	pub(super) fn add_prompt(&self, prompt: &CheckedPrompt) -> MessageIdentifier {
 		let message = MessageIdentifier::new(random_identifier());
 
-		let content: Vec<ContentBlock> = prompt
-			.iter()
-			.map(|block| {
-				return match block {
-					PromptContent::Text(text) => ContentBlock::Text(text.clone()),
-					PromptContent::Unknown(unknown) => ContentBlock::Unknown(unknown.clone()),
-				};
-			})
-			.collect();
-
 		let mut state = self.lock();
+		let title = title_for(state.cache.details(), &prompt.content);
 
-		let title = is_untitled(state.cache.details())
-			.then(|| return title_of_prompt(&content))
-			.flatten();
-
-		state.cache.publish(&Update::SessionMessage(MessageUpdate {
+		let update = Update::SessionMessage(MessageUpdate {
 			session: self.identifier.clone(),
 			message: message.clone(),
 			role: MessageRole::User,
-			content: Some(content),
-		}));
+			content: Some(prompt.content.clone()),
+		});
+
+		state.cache.publish_with_images(&update, &prompt.images);
 
 		if title.is_some() {
 			state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
@@ -409,6 +428,57 @@ impl SessionRecord {
 		return Ok(());
 	}
 
+	/// The images that a prompt can carry now. `models` are the ones in the list
+	/// of the agent.
+	///
+	/// The session runs on the model that the driver was asked to change to, else
+	/// on the current one of its options, else on the one that the person picked
+	/// for it.
+	///
+	/// # Errors
+	///
+	/// Fails when that model takes none, and when nothing says which model it is.
+	pub(super) fn images_taken(&self, models: &[AgentModel]) -> Result<ImageSupport, ImagesNotTaken> {
+		let mut state = self.lock();
+		let asked = state.asked_model.clone();
+		let options = state.options();
+
+		let model = asked
+			.as_deref()
+			.or_else(|| return current_model(options))
+			.or_else(|| return self.pick.model.as_ref().map(|choice| return choice.model.as_str()));
+
+		let support = model.and_then(|model| return images_taken(model, options, models)).cloned();
+
+		let model = model.map(str::to_owned);
+		let agent = state.cache.details().agent.clone();
+		drop(state);
+
+		return support.ok_or(ImagesNotTaken { agent, model });
+	}
+
+	/// The driver is asked to set `option` to `value`.
+	pub(super) fn ask_configuration(&self, option: &ConfigurationOptionIdentifier, value: &ConfigurationOptionValue) {
+		let ConfigurationOptionValue::Select(value) = value else {
+			return;
+		};
+
+		let mut state = self.lock();
+
+		let is_model = state.options().iter().any(|known| {
+			return known.identifier == *option && known.category == ConfigurationOptionCategory::Model;
+		});
+
+		if is_model {
+			state.asked_model = Some(value.value.clone());
+		}
+	}
+
+	/// The agent ended, and with it a change of the model that it did not make.
+	pub(super) fn forget_asked_model(&self) {
+		self.lock().asked_model = None;
+	}
+
 	/// The current value of each configuration option that the driver gave
 	/// last, in the driver's order. An option of a control that the host does
 	/// not know is left out.
@@ -457,7 +527,7 @@ impl SessionRecord {
 			folder,
 			topic,
 			pick,
-			state: Mutex::new(RecordState { cache }),
+			state: Mutex::new(RecordState { cache, asked_model: None }),
 			starting: tokio::sync::Mutex::new(()),
 		};
 	}

@@ -25,6 +25,7 @@ fn models() -> Vec<AgentModel> {
 			name: value.to_owned(),
 			description: None,
 			unrestricted: false,
+			images: None,
 		};
 	};
 
@@ -35,6 +36,7 @@ fn models() -> Vec<AgentModel> {
 			description: None,
 			efforts: vec![effort("low"), effort("high")],
 			default_effort: None,
+			images: None,
 		},
 		AgentModel {
 			value: "small".to_owned(),
@@ -42,6 +44,7 @@ fn models() -> Vec<AgentModel> {
 			description: None,
 			efforts: Vec::new(),
 			default_effort: None,
+			images: None,
 		},
 	];
 }

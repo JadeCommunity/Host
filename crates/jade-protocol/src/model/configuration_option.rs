@@ -1,4 +1,5 @@
 use crate::ConfigurationOptionIdentifier;
+use crate::ImageSupport;
 use crate::SessionIdentifier;
 use crate::open::open_enum;
 use crate::open::open_union;
@@ -44,6 +45,12 @@ pub struct ConfigurationOptionChoice {
 	/// for some things or refuses them does not. Left out when it is false.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub unrestricted: bool,
+
+	/// The images that a prompt can carry while this value holds, as in
+	/// `AgentModel` (T-0022). Only a value of an option of category `model` sets
+	/// it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub images: Option<ImageSupport>,
 }
 
 /// An option that takes one of a list of values.

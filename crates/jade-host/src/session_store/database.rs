@@ -1,4 +1,6 @@
 use super::error::StoreError;
+use super::images::IMAGES_SCHEMA;
+use super::images::StoredImage;
 use super::model::Extras;
 use super::requests::Ask;
 use crate::socket::DEFAULT_RETENTION;
@@ -32,13 +34,14 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
 /// runs the ones it lacks, and a new database runs all of them.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
 	REQUESTS_SCHEMA,
 	SETTINGS_SCHEMA,
 	OPTIONAL_PROJECT_MIGRATION,
+	IMAGES_SCHEMA,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -196,6 +199,9 @@ pub struct StoreChange<'a> {
 	/// Asks that changed, each at its position among the asks of the
 	/// session. They replace the asks with their keys.
 	pub requests: Vec<(usize, &'a Ask)>,
+
+	/// The images that the update adds to the transcript.
+	pub images: &'a [StoredImage],
 }
 
 /// The parts of a cache that changed since it was saved, and the sequence
@@ -491,6 +497,17 @@ impl SessionStore {
 					details.updated_at.0,
 					details.lines_added,
 					details.lines_removed,
+				])?;
+		}
+
+		for image in change.images {
+			transaction
+				.prepare_cached("INSERT INTO images (session, identifier, media_type, bytes) VALUES (?1, ?2, ?3, ?4)")?
+				.execute(params![
+					session.as_str(),
+					image.identifier.as_str(),
+					image.media_type.as_str(),
+					image.bytes
 				])?;
 		}
 

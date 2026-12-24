@@ -17,6 +17,8 @@ use crate::FailedPlugin;
 use crate::HostSessions;
 use crate::HostStatusResult;
 use crate::Icon;
+use crate::ImageIdentifier;
+use crate::ImageMediaType;
 use crate::InitializeParameters;
 use crate::LoadedPlugin;
 use crate::MessageIdentifier;
@@ -49,6 +51,7 @@ use crate::SessionListResult;
 use crate::SessionParameters;
 use crate::SessionPromptParameters;
 use crate::SessionPromptResult;
+use crate::SessionReadImageParameters;
 use crate::SessionSetConfigurationOptionParameters;
 use crate::SessionState;
 use crate::SettingControl;
@@ -189,6 +192,7 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 	assert_string_enum_round_trip::<AgentState>(AgentState::KNOWN)?;
 	assert_string_enum_round_trip::<ConfigurationOptionCategory>(ConfigurationOptionCategory::KNOWN)?;
+	assert_string_enum_round_trip::<ImageMediaType>(ImageMediaType::KNOWN)?;
 	assert_string_enum_round_trip::<MessageRole>(MessageRole::KNOWN)?;
 	assert_string_enum_round_trip::<PermissionOptionKind>(PermissionOptionKind::KNOWN)?;
 	assert_string_enum_round_trip::<PermissionRequestStatus>(PermissionRequestStatus::KNOWN)?;
@@ -268,6 +272,8 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 	assert_round_trip(&SessionParameters { session: session() })?;
 	assert_round_trip(&SessionPromptParameters { session: session(), prompt: samples::prompt() })?;
 	assert_round_trip(&SessionPromptResult { message: MessageIdentifier::new("message-0") })?;
+	assert_round_trip(&SessionReadImageParameters { session: session(), image: ImageIdentifier::new("image-0") })?;
+	assert_round_trip(&samples::prompt_image())?;
 	assert_round_trip(&SessionDeleteResult { outcome: SessionDeleteOutcome::Settled })?;
 
 	for value in samples::configuration_option_values() {
