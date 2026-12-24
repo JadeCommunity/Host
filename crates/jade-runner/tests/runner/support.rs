@@ -7,6 +7,7 @@ use bindings::exports::jade::host::driver::Action;
 use bindings::exports::jade::host::driver::Command;
 use bindings::exports::jade::host::driver::Launch;
 use bindings::exports::jade::host::driver::Listing;
+use bindings::exports::jade::host::driver::ListingAnswer;
 use bindings::exports::jade::host::driver::SessionStart;
 use bindings::jade::host::programs;
 use bindings::jade::host::settings;
@@ -214,14 +215,14 @@ impl Plugin {
 		return self.settle(listing);
 	}
 
-	pub async fn on_listing_output(&mut self, line: &str) -> Result<Option<String>, Failure> {
+	pub async fn on_listing_output(&mut self, line: &str) -> Result<Option<ListingAnswer>, Failure> {
 		let call = self
 			.runner
 			.jade_host_driver()
 			.call_on_listing_output(&mut self.store, "agent", line);
-		let offer = within(call).await;
+		let answer = within(call).await;
 
-		return self.settle(offer);
+		return self.settle(answer);
 	}
 
 	async fn start(source: &str, driver: bool) -> Result<Self, Failure> {

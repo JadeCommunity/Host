@@ -13,6 +13,7 @@ use jade_host::environment::HostEnvironment;
 use jade_host::plugin::Availability;
 use jade_host::plugin::DriverAction;
 use jade_host::plugin::DriverCommand;
+use jade_host::plugin::ListingAnswer;
 use jade_host::plugin::Plugin;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
@@ -203,10 +204,13 @@ async fn claude_code_lists_its_models_and_its_permission_modes() {
 	let nothing = within(plugin.on_listing_output(AGENT, &settings))
 		.await
 		.expect("the line translates");
-	let offer = within(plugin.on_listing_output(AGENT, &models()))
+	let answer = within(plugin.on_listing_output(AGENT, &models()))
 		.await
-		.expect("the line translates")
-		.expect("the offer comes with the models");
+		.expect("the line translates");
+
+	let Some(ListingAnswer::Offer(offer)) = answer else {
+		panic!("the offer comes with the models: {answer:?}");
+	};
 
 	assert_eq!(nothing, None);
 	assert_eq!(offer.models[0].value, "default");

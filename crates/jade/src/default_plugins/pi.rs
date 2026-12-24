@@ -14,6 +14,7 @@ use jade_host::environment::HostEnvironment;
 use jade_host::plugin::Availability;
 use jade_host::plugin::DriverAction;
 use jade_host::plugin::DriverCommand;
+use jade_host::plugin::ListingAnswer;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
 use jade_host::plugin::PluginOptions;
@@ -197,20 +198,20 @@ async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 	let model = json!({ "id": "large", "provider": "example", "reasoning": true, "input": ["text", "image"] });
 	let state = json!({ "type": "response", "command": "get_state", "success": true, "data": { "model": model, "thinkingLevel": "low" } });
 	let models = json!({ "type": "response", "command": "get_available_models", "success": true, "data": { "models": [model] } });
-	let mut offers = Vec::new();
+	let mut answers = Vec::new();
 
 	// The driver reads the thinking level before the models, so both lines go to the same instance.
 	for line in [state, models] {
-		let offer = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &line.to_string()))
+		let answer = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &line.to_string()))
 			.await
 			.expect("the call ends in time")
 			.expect("the line translates");
 
-		offers.push(offer);
+		answers.push(answer);
 	}
 
-	let [None, Some(offer)] = offers.as_slice() else {
-		panic!("the offer comes with the models: {offers:?}");
+	let [None, Some(ListingAnswer::Offer(offer))] = answers.as_slice() else {
+		panic!("the offer comes with the models: {answers:?}");
 	};
 
 	assert_eq!(offer.models[0].value, "example/large");

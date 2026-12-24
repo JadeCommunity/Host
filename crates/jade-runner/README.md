@@ -32,7 +32,7 @@ export const driver: {
 	onCommand(session: string, command: Command): Answer<Action[]>;
 	onExit(session: string, code: number | undefined): Answer<Action[]>;
 	listModels(agent: string, settings: Setting[]): Answer<Listing>;
-	onListingOutput(agent: string, line: string): Answer<string | undefined>;
+	onListingOutput(agent: string, line: string): Answer<ListingAnswer | undefined>;
 };
 
 type Answer<Value> = Value | PromiseLike<Value>;
@@ -67,6 +67,8 @@ type Launch = { arguments: string[]; environment: Variable[]; actions: Action[] 
 
 type Listing = { arguments: string[]; environment: Variable[]; input: Uint8Array };
 
+type ListingAnswer = { tag: "write"; val: Uint8Array } | { tag: "offer"; val: string };
+
 type Variable = { name: string; value: string };
 
 type Command =
@@ -87,6 +89,8 @@ type Action =
 ```
 
 `wit/host.wit` says what each function and each value means, and which strings hold the JSON of a type of `jade-protocol`.
+
+A plugin for the host API 0.6 gives the offer from `onListingOutput` as the string alone, and the runner takes it.
 
 # What it can call
 

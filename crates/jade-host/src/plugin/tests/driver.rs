@@ -6,6 +6,7 @@ use crate::configuration::Configuration;
 use crate::plugin::CallError;
 use crate::plugin::DriverAction;
 use crate::plugin::DriverCommand;
+use crate::plugin::ListingAnswer;
 use crate::plugin::LoadError;
 use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
@@ -40,7 +41,7 @@ const DRIVER: &str = r#"
 identifier = "driver"
 name = "Driver"
 version = "0.1.0"
-host_api_version = "0.6.0"
+host_api_version = "0.7.0"
 interfaces = ["programs"]
 programs = ["sh"]
 exports = ["driver"]
@@ -384,12 +385,20 @@ async fn agent_models_and_modes_come_from_the_line_that_holds_them() {
 		.await
 		.expect("the call works");
 
+	let more = within(plugin.on_listing_output("test", "echo ask"))
+		.await
+		.expect("the call works");
+
 	let listed = within(plugin.on_listing_output("test", &format!("offer {offer}")))
 		.await
-		.expect("the call works")
-		.expect("the line holds the offer");
+		.expect("the call works");
+
+	let Some(ListingAnswer::Offer(listed)) = listed else {
+		panic!("the line holds the offer: {listed:?}");
+	};
 
 	assert_eq!(before, None);
+	assert_eq!(more, Some(ListingAnswer::Write(b"ask".to_vec())));
 	assert_eq!(serde_json::to_value(&listed).expect("the offer encodes"), offer);
 }
 

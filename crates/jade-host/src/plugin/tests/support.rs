@@ -36,7 +36,7 @@ pub fn server_manifest(identifier: &str, extra: &str) -> String {
 identifier = "{identifier}"
 name = "Server"
 version = "0.1.0"
-host_api_version = "0.6.0"
+host_api_version = "0.7.0"
 server = "server.js"
 {extra}
 

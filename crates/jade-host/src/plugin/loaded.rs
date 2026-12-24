@@ -4,11 +4,11 @@ use super::bindings::jade::host::settings;
 use super::bindings::runner::jade::runner::reports::Level;
 use super::driver::DriverAction;
 use super::driver::DriverCommand;
+use super::driver::ListingAnswer;
 use super::driver::ModelListing;
 use super::driver::SessionLaunch;
 use super::driver::SessionStart;
 use super::driver::decode_actions;
-use super::driver::decode_offer;
 use super::error::CallError;
 use super::error::LoadError;
 use super::host::Loader;
@@ -28,7 +28,6 @@ use super::settings::PluginSettings;
 use super::source::PluginFiles;
 use super::source::PluginOrigin;
 use crate::environment::HostEnvironment;
-use jade_protocol::AgentOffer;
 use jade_protocol::SessionIdentifier;
 use std::collections::BTreeMap;
 use std::path::Component;
@@ -410,26 +409,26 @@ impl Plugin {
 	}
 
 	/// Gives the driver a line that `agent` wrote during a listing, without
-	/// the line feed, and gets what the agent offers once the driver has read
-	/// it. The call runs in the instance for detection, as [`list_models`](Self::list_models) does.
+	/// the line feed, and gets more to write to the agent, or what the agent
+	/// offers once the driver has read it (T-0177). The call runs in the instance for detection, as [`list_models`](Self::list_models) does.
 	///
 	/// # Errors
 	///
 	/// Returns an error as [`start_session`](Self::start_session) does, and when
 	/// the offer does not decode.
-	pub async fn on_listing_output(&self, agent: &str, line: &str) -> Result<Option<AgentOffer>, CallError> {
+	pub async fn on_listing_output(&self, agent: &str, line: &str) -> Result<Option<ListingAnswer>, CallError> {
 		let mut slot = self.detection.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let offer = running.on_listing_output(&driver, agent, line, &self.limits).await;
-		let offer = self.give_back(&mut slot, running, offer, "driver.on-listing-output")?;
+		let answer = running.on_listing_output(&driver, agent, line, &self.limits).await;
+		let answer = self.give_back(&mut slot, running, answer, "driver.on-listing-output")?;
 		drop(slot);
 
-		let offer = offer
-			.map(|json| return decode_offer(&json, &self.manifest.identifier))
+		let answer = answer
+			.map(|answer| return ListingAnswer::decode(answer, &self.manifest.identifier))
 			.transpose();
 
-		return self.logged("driver.on-listing-output", offer);
+		return self.logged("driver.on-listing-output", answer);
 	}
 
 	/// What starts `agent` for one run of the driver, with `arguments` and

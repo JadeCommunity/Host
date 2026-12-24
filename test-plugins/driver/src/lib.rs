@@ -29,7 +29,8 @@
 //! A listing runs with the arguments `--list` and the agent, the
 //! variable `TEST_AGENT` and the input `models`. The agent `bad-variable`
 //! gets a variable whose name holds `=`. A line `offer <json>` gives the
-//! JSON as the offer, as it is, and any other line gives none.
+//! JSON as the offer, as it is, a line `echo <text>` writes the text to the
+//! agent, and any other line gives nothing.
 
 use bindings::exports::jade::host::agents;
 use bindings::exports::jade::host::driver::Action;
@@ -37,6 +38,7 @@ use bindings::exports::jade::host::driver::Command;
 use bindings::exports::jade::host::driver::Guest;
 use bindings::exports::jade::host::driver::Launch;
 use bindings::exports::jade::host::driver::Listing;
+use bindings::exports::jade::host::driver::ListingAnswer;
 use bindings::exports::jade::host::driver::SessionStart;
 use bindings::exports::jade::host::driver::Variable;
 use bindings::jade::host::programs;
@@ -178,8 +180,12 @@ impl Guest for Plugin {
 		return Listing { arguments: vec!["--list".to_owned(), agent], environment, input: b"models\n".to_vec() };
 	}
 
-	fn on_listing_output(_agent: String, line: String) -> Option<String> {
-		return line.strip_prefix("offer ").map(str::to_owned);
+	fn on_listing_output(_agent: String, line: String) -> Option<ListingAnswer> {
+		return match line.split_once(' ')? {
+			("offer", offer) => Some(ListingAnswer::Offer(offer.to_owned())),
+			("echo", text) => Some(ListingAnswer::Write(text.as_bytes().to_vec())),
+			_ => None,
+		};
 	}
 }
 

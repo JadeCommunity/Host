@@ -4,6 +4,7 @@ use crate::support::bindings::exports::jade::host::agents::Support;
 use crate::support::bindings::exports::jade::host::driver::Action;
 use crate::support::bindings::exports::jade::host::driver::Command;
 use crate::support::bindings::exports::jade::host::driver::ConfigurationChange;
+use crate::support::bindings::exports::jade::host::driver::ListingAnswer;
 use crate::support::bindings::exports::jade::host::driver::ModelChoice;
 use crate::support::bindings::exports::jade::host::driver::PermissionAnswer;
 use crate::support::bindings::exports::jade::host::driver::QuestionAnswer;
@@ -191,7 +192,12 @@ async fn exit_and_listing_cross() {
 	let mut plugin = Plugin::driving(
 		"onExit: (session, code) => [{ tag: 'emit', val: String(code) }],
 		listModels: (agent) => ({ arguments: [agent], environment: [], input: new TextEncoder().encode('list') }),
-		onListingOutput: (agent, line) => line === 'last' ? 'offer' : undefined,",
+		onListingOutput: (agent, line) => ({
+			more: { tag: 'write', val: new TextEncoder().encode('ask') },
+			last: { tag: 'offer', val: 'offer' },
+			before: 'offer of 0.6',
+			wrong: { tag: 'stop' },
+		})[line],",
 	)
 	.await;
 
@@ -202,8 +208,18 @@ async fn exit_and_listing_cross() {
 	assert!(matches!(code.as_slice(), [Action::Emit(text)] if text == "-1"), "{code:?}");
 	assert!(matches!(signal.as_slice(), [Action::Emit(text)] if text == "undefined"), "{signal:?}");
 	assert_eq!((listing.arguments, listing.input), (vec!["pi".to_owned()], b"list".to_vec()));
-	assert_eq!(plugin.on_listing_output("first").await.expect("an answer"), None);
-	assert_eq!(plugin.on_listing_output("last").await.expect("an answer").as_deref(), Some("offer"));
+
+	let nothing = plugin.on_listing_output("first").await.expect("an answer");
+	let more = plugin.on_listing_output("more").await.expect("an answer");
+	let last = plugin.on_listing_output("last").await.expect("an answer");
+	let before = plugin.on_listing_output("before").await.expect("an answer");
+	let wrong = plugin.on_listing_output("wrong").await.expect_err("no such answer");
+
+	assert!(nothing.is_none(), "{nothing:?}");
+	assert!(matches!(&more, Some(ListingAnswer::Write(bytes)) if bytes == b"ask"), "{more:?}");
+	assert!(matches!(&last, Some(ListingAnswer::Offer(offer)) if offer == "offer"), "{last:?}");
+	assert!(matches!(&before, Some(ListingAnswer::Offer(offer)) if offer == "offer of 0.6"), "{before:?}");
+	assert!(wrong.message.contains("\"write\" or \"offer\""), "{}", wrong.message);
 }
 
 #[tokio::test]

@@ -397,7 +397,7 @@ arguments = ["--script", "{script}"]
 identifier = "scripted"
 name = "Scripted"
 version = "0.1.0"
-host_api_version = "0.6.0"
+host_api_version = "0.7.0"
 exports = ["driver"]
 component = "plugin.wasm"
 

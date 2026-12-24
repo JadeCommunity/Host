@@ -52,7 +52,8 @@
 //!
 //! A listing writes `{"type":"models"}` to the agent, and the agent's line
 //! `{"type":"models",…}` gives what it offers, with the members of an
-//! `AgentOffer`. For the agent `slow-listing`, `list-models` waits for an
+//! `AgentOffer`. For the line `{"type":"more","ask":…}`, the plugin writes one of
+//! that type to the agent. For the agent `slow-listing`, `list-models` waits for an
 //! hour.
 
 use bindings::exports::jade::host::agents;
@@ -61,6 +62,7 @@ use bindings::exports::jade::host::driver::Command;
 use bindings::exports::jade::host::driver::Guest;
 use bindings::exports::jade::host::driver::Launch;
 use bindings::exports::jade::host::driver::Listing;
+use bindings::exports::jade::host::driver::ListingAnswer;
 use bindings::exports::jade::host::driver::SessionStart;
 use bindings::jade::host::settings::Setting;
 use jade_protocol::AgentOffer;
@@ -139,6 +141,7 @@ enum Output {
 	Stop,
 	Trap,
 	Models(AgentOffer),
+	More { ask: String },
 }
 
 /// What the choice of a `question` line lets the person do.
@@ -304,12 +307,12 @@ impl Guest for Plugin {
 		return Listing { arguments: Vec::new(), environment: Vec::new(), input };
 	}
 
-	fn on_listing_output(_agent: String, line: String) -> Option<String> {
-		let Ok(Output::Models(offer)) = serde_json::from_str::<Output>(&line) else {
-			return None;
+	fn on_listing_output(_agent: String, line: String) -> Option<ListingAnswer> {
+		return match serde_json::from_str(&line).ok()? {
+			Output::Models(offer) => Some(ListingAnswer::Offer(to_json(&offer))),
+			Output::More { ask } => Some(ListingAnswer::Write(format!("{}\n", json!({ "type": ask })).into_bytes())),
+			_ => None,
 		};
-
-		return Some(to_json(&offer));
 	}
 }
 
@@ -365,8 +368,8 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 		Output::SignIn { hint } => vec![Action::SignInRequired(hint)],
 		Output::Stop => vec![Action::Stop],
 		Output::Trap => panic!("the agent asked for a trap"),
-		// A session ignores the models, which only a listing reads.
-		Output::Models(_) => Vec::new(),
+		// A session ignores what only a listing reads.
+		Output::Models(_) | Output::More { .. } => Vec::new(),
 	};
 }
 

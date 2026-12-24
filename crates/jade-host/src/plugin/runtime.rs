@@ -366,7 +366,7 @@ impl Running {
 		agent: &str,
 		line: &str,
 		limits: &PluginLimits,
-	) -> Result<Option<String>, CallError> {
+	) -> Result<Option<driver::ListingAnswer>, CallError> {
 		self.prepare_driver_call();
 
 		let outcome = timeout(limits.call_duration, driver.call_on_listing_output(&mut self.store, agent, line)).await;

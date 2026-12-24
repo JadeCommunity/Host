@@ -1,6 +1,7 @@
 use super::process::AgentProcess;
 use crate::environment::HostEnvironment;
 use crate::plugin::CallError;
+use crate::plugin::ListingAnswer;
 use crate::plugin::Plugin;
 use jade_protocol::AgentOffer;
 use std::io;
@@ -64,10 +65,10 @@ pub enum ListingError {
 /// and the modes that it offers (T-0078, T-0152).
 ///
 /// The agent starts as for a session, with the host's environment, in the
-/// folder of `options`. The host writes the input of the listing, closes the
-/// input, and gives the driver each line of output until it returns the
-/// offer. The agent then has a short grace to end on its own before the host
-/// kills it.
+/// folder of `options`. The host writes the input of the listing, and gives the
+/// driver each line of output, to which the driver can answer with more input,
+/// until it returns the offer (T-0177). Then the host closes the input, and the
+/// agent has a short grace to end on its own before the host kills it.
 pub async fn list_models(
 	plugin: &Plugin,
 	agent: &str,
@@ -83,7 +84,6 @@ pub async fn list_models(
 	let mut process = AgentProcess::spawn(&launch, &options.folder, environment).map_err(ListingError::Start)?;
 
 	process.write(listing.input);
-	process.close_input();
 
 	let reading = async {
 		while let Some(line) = process.output.recv().await {
@@ -91,8 +91,10 @@ pub async fn list_models(
 				return Err(ListingError::LineTooLong);
 			}
 
-			if let Some(offer) = plugin.on_listing_output(agent, &line.text).await? {
-				return Ok(offer);
+			match plugin.on_listing_output(agent, &line.text).await? {
+				Some(ListingAnswer::Write(bytes)) => process.write(bytes),
+				Some(ListingAnswer::Offer(offer)) => return Ok(offer),
+				None => {}
 			}
 		}
 
@@ -102,6 +104,8 @@ pub async fn list_models(
 	let offer = timeout(options.limit, reading)
 		.await
 		.map_err(|_| return ListingError::TimedOut { limit: options.limit })??;
+
+	process.close_input();
 
 	// The output is read to its end, so that an agent that still writes does not wait for the host.
 	let ending = async { while process.output.recv().await.is_some() {} };
