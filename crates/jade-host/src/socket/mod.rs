@@ -16,6 +16,7 @@
 
 pub use self::caller::Caller;
 pub use self::error::SocketError;
+pub use self::payload::Payload;
 pub use self::register::MethodFailure;
 pub use self::register::add_method;
 pub use self::register::add_method_with_caller;
@@ -36,6 +37,7 @@ mod caller;
 mod connection;
 mod error;
 mod idempotency;
+mod payload;
 mod register;
 mod router;
 mod server;

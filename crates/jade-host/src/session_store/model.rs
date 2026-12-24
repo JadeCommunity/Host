@@ -1,6 +1,7 @@
 use super::lines::LineCount;
 use super::requests::Ask;
 use super::requests::Requests;
+use crate::socket::Payload;
 use jade_protocol::ConfigurationOption;
 use jade_protocol::ContentBlock;
 use jade_protocol::Diff;
@@ -162,10 +163,14 @@ impl SessionContent {
 		return &self.requests;
 	}
 
-	/// The snapshot of the session, with `details` as the index has them. It
-	/// lists the asks that wait, and leaves out those that were answered or
-	/// cancelled.
-	pub fn snapshot(&self, details: Session) -> SessionSnapshot {
+	/// The snapshot of the session as an update, with `details` as the index
+	/// has them. It lists the asks that wait, and leaves out those that were
+	/// answered or cancelled.
+	///
+	/// A transcript can take hundreds of megabytes, so the snapshot holds the
+	/// transcript itself while the host writes it as JSON, and no copy of it
+	/// (T-0151).
+	pub fn snapshot(&mut self, details: Session) -> Payload {
 		let mut permission_requests = Vec::new();
 		let mut questions = Vec::new();
 
@@ -176,9 +181,9 @@ impl SessionContent {
 			}
 		}
 
-		return SessionSnapshot {
+		let mut update = Update::SessionSnapshot(Box::new(SessionSnapshot {
 			details,
-			transcript: self.transcript.clone(),
+			transcript: std::mem::take(&mut self.transcript),
 			plan: self.extras.plan.clone(),
 			configuration_options: self.extras.configuration_options.clone(),
 			slash_commands: self.extras.slash_commands.clone(),
@@ -187,7 +192,15 @@ impl SessionContent {
 			turn_times: self.extras.turn_times.clone(),
 			permission_requests,
 			questions,
-		};
+		}));
+
+		let written = Payload::new(&update);
+
+		if let Update::SessionSnapshot(snapshot) = &mut update {
+			self.transcript = std::mem::take(&mut snapshot.transcript);
+		}
+
+		return written.expect("a snapshot of the session model encodes as JSON");
 	}
 
 	/// Ends what the agent left running when the host stopped without ending
@@ -402,10 +415,10 @@ pub fn apply_details(details: &mut Session, update: &SessionDetailsUpdate) {
 }
 
 /// The JSON of an update of the session model.
-pub fn encode(update: &Update) -> serde_json::Value {
+pub fn encode(update: &Update) -> Payload {
 	// The updates of the session model hold strings, numbers, lists and
 	// objects with string keys, which serde_json always encodes.
-	return serde_json::to_value(update).expect("an update of the session model encodes as JSON");
+	return Payload::new(update).expect("an update of the session model encodes as JSON");
 }
 
 /// Appends a streamed block to the content of a message, as

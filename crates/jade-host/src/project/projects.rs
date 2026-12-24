@@ -6,6 +6,7 @@ use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::session_store::StoredProject;
 use crate::socket::DEFAULT_RETENTION;
+use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::Project;
@@ -271,8 +272,8 @@ fn folder_name(folder: &Path) -> String {
 		.into_owned();
 }
 
-fn encode(update: &Update) -> serde_json::Value {
+fn encode(update: &Update) -> Payload {
 	// The updates hold strings, numbers and booleans, which serde_json always
 	// encodes.
-	return serde_json::to_value(update).expect("an update of the projects encodes as JSON");
+	return Payload::new(update).expect("an update of the projects encodes as JSON");
 }

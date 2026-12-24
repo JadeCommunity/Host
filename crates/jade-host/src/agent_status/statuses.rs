@@ -4,6 +4,7 @@ use crate::agent::listing::list_models;
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
 use crate::socket::DEFAULT_RETENTION;
+use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::Agent;
@@ -425,8 +426,8 @@ fn teach(agent: &mut Agent, hint: &str) -> bool {
 	return true;
 }
 
-fn encode(update: &Update) -> serde_json::Value {
+fn encode(update: &Update) -> Payload {
 	// The updates of the agents hold strings, lists and objects with string
 	// keys, which serde_json always encodes.
-	return serde_json::to_value(update).expect("an update of the agents encodes as JSON");
+	return Payload::new(update).expect("an update of the agents encodes as JSON");
 }

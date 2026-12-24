@@ -63,7 +63,7 @@ async fn a_request_that_waited_when_the_host_stopped_is_cancelled_after_the_rest
 	let store = Arc::new(SessionStore::open(&host.database()).expect("the store opens again"));
 	let stored = store.sessions().expect("the sessions read").remove(0);
 	let restored = TestSession::restore(&store, stored);
-	let payload: Update = serde_json::from_value(restored.snapshot().payload).expect("the snapshot decodes");
+	let payload: Update = serde_json::from_str(restored.snapshot().payload.text()).expect("the snapshot decodes");
 	let snapshot = snapshot_of(&payload);
 
 	assert_eq!(snapshot.permission_requests, []);

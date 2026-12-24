@@ -64,7 +64,7 @@ async fn a_cache_that_missed_the_end_of_a_message_takes_it_from_the_log() {
 	let stored = store.sessions().expect("the sessions read").remove(0);
 	let restored = TestSession::restore(&store, stored);
 	let snapshot = restored.snapshot();
-	let payload: Update = serde_json::from_value(snapshot.payload).expect("the snapshot decodes");
+	let payload: Update = serde_json::from_str(snapshot.payload.text()).expect("the snapshot decodes");
 	let restored = snapshot_of(&payload);
 
 	assert_eq!(snapshot.sequence, 3);
@@ -109,7 +109,7 @@ async fn a_session_stored_before_turn_times_loads_without_them() {
 	let store = Arc::new(SessionStore::open(&host.database()).expect("the store opens again"));
 	let stored = store.sessions().expect("the sessions read").remove(0);
 	let restored = TestSession::restore(&store, stored);
-	let payload: Update = serde_json::from_value(restored.snapshot().payload).expect("the snapshot decodes");
+	let payload: Update = serde_json::from_str(restored.snapshot().payload.text()).expect("the snapshot decodes");
 	let snapshot = snapshot_of(&payload);
 
 	assert_eq!(snapshot.details.error, None, "the store reads");
