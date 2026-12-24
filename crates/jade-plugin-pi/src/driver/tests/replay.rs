@@ -3,6 +3,7 @@ use super::recording::emitted;
 use super::recording::replay;
 use super::recording::written;
 use crate::driver::Action;
+use jade_protocol::ConfigurationOptionControl;
 use jade_protocol::ContentBlock;
 use jade_protocol::QuestionInput;
 use jade_protocol::StopReason;
@@ -10,7 +11,7 @@ use jade_protocol::ToolCallStatus;
 use jade_protocol::Update;
 use serde_json::json;
 
-const RECORDINGS: [&str; 8] = [
+const RECORDINGS: [&str; 9] = [
 	"text-and-tool-call",
 	"edit-and-write",
 	"cancel",
@@ -19,6 +20,7 @@ const RECORDINGS: [&str; 8] = [
 	"not-signed-in",
 	"configuration",
 	"extension-dialogs",
+	"resumed-configuration",
 ];
 
 fn end_turns(replay: &Replay) -> Vec<&Option<StopReason>> {
@@ -214,6 +216,35 @@ fn model_and_thinking_level_become_configuration_options() {
 		.collect();
 
 	assert_eq!(identifiers, ["model", "thinkingLevel"]);
+}
+
+/// The person had the model Thinker on low, and the defaults of Pi are another
+/// model on high. The host sets both options again and sends the prompt at
+/// once (T-0154).
+#[test]
+fn resumed_session_goes_on_with_its_thinking_level_and_not_with_the_default_of_pi() {
+	let replay = replay("resumed-configuration");
+
+	let levels: Vec<String> = replay
+		.actions()
+		.filter_map(|action| {
+			let Some(Update::SessionConfigurationOptions(update)) = emitted(action) else {
+				return None;
+			};
+
+			return update.configuration_options.iter().find_map(|option| {
+				return match &option.control {
+					ConfigurationOptionControl::Select(select) if option.identifier.as_str() == "thinkingLevel" => {
+						Some(select.current_value.clone())
+					}
+					_ => None,
+				};
+			});
+		})
+		.collect();
+
+	assert_eq!(levels.last().map(String::as_str), Some("low"), "{levels:?}");
+	assert_eq!(end_turns(&replay), [&Some(StopReason::TurnEnded)]);
 }
 
 #[test]

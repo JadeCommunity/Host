@@ -1,0 +1,123 @@
+{
+	"details": {
+		"identifier": "session-1",
+		"agent": "pi",
+		"agentSession": "00000000-0000-7000-8000-000000000001",
+		"project": "project-1",
+		"state": "active",
+		"waitingForPerson": false,
+		"settlesAfterTurn": false,
+		"createdAt": 1781000000000,
+		"updatedAt": 1781000002000,
+		"linesAdded": 0,
+		"linesRemoved": 0
+	},
+	"transcript": [
+		{
+			"type": "message",
+			"identifier": "prompt-1",
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "Reply with the single word ok."
+				}
+			]
+		},
+		{
+			"type": "message",
+			"identifier": "assistant-1798132218461",
+			"role": "assistant",
+			"content": [
+				{
+					"type": "text",
+					"text": "ok"
+				}
+			]
+		}
+	],
+	"plan": {
+		"entries": []
+	},
+	"configurationOptions": [
+		{
+			"identifier": "model",
+			"name": "Model",
+			"category": "model",
+			"control": {
+				"type": "select",
+				"currentValue": "example/thinker",
+				"choices": [
+					{
+						"value": "example/thinker",
+						"name": "Thinker",
+						"description": "example"
+					},
+					{
+						"value": "example/other",
+						"name": "Other",
+						"description": "example"
+					}
+				]
+			}
+		},
+		{
+			"identifier": "thinkingLevel",
+			"name": "Thinking level",
+			"category": "thinkingLevel",
+			"control": {
+				"type": "select",
+				"currentValue": "low",
+				"choices": [
+					{
+						"value": "off",
+						"name": "Off"
+					},
+					{
+						"value": "minimal",
+						"name": "Minimal"
+					},
+					{
+						"value": "low",
+						"name": "Low"
+					},
+					{
+						"value": "medium",
+						"name": "Medium"
+					},
+					{
+						"value": "high",
+						"name": "High"
+					}
+				]
+			}
+		}
+	],
+	"slashCommands": [
+		{
+			"name": "llama",
+			"description": "Manage llama.cpp router models"
+		},
+		{
+			"name": "mcp",
+			"description": "Manage MCP servers: sign in, reconnect, enable or disable, and change exposure"
+		}
+	],
+	"usage": {
+		"usedTokens": 11,
+		"contextWindow": 200000
+	},
+	"turn": {
+		"state": "idle",
+		"stopReason": "turnEnded"
+	},
+	"turnTimes": [
+		{
+			"prompt": "prompt-1",
+			"startedAt": 1781000001000,
+			"endedAt": 1781000002000
+		}
+	],
+	"permissionRequests": [],
+	"questions": []
+}

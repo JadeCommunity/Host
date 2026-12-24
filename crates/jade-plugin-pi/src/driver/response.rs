@@ -24,8 +24,21 @@ const SIGN_IN_HINT: &str = "Pi has no model provider set up. Sign in on the host
 const NO_PROVIDER_ERROR: &str = "No API key found";
 
 impl Session {
-	/// Translates the response to a command that the driver wrote.
+	/// Translates the response to a command that the driver wrote. The answer
+	/// to a change of model, accepted or not, lets the commands go that waited
+	/// for it.
 	pub(super) fn on_response(&mut self, response: Response) -> Vec<Action> {
+		let answers_model = response.command == "set_model";
+		let mut actions = self.translate_response(response);
+
+		if answers_model {
+			actions.extend(self.on_model_answered());
+		}
+
+		return actions;
+	}
+
+	fn translate_response(&mut self, response: Response) -> Vec<Action> {
 		if !response.success {
 			return self.on_failure(&response);
 		}
