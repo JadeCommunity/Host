@@ -2,11 +2,13 @@ use super::model::encode;
 use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
+use jade_protocol::HostSessions;
 use jade_protocol::IndexSnapshot;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionListResult;
 use jade_protocol::SessionRemoved;
+use jade_protocol::SessionState;
 use jade_protocol::Update;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -52,6 +54,23 @@ impl SessionIndex {
 		let sessions = self.lock();
 
 		return SessionListResult { sessions: sessions.clone(), sequence: self.topic.latest_sequence() };
+	}
+
+	/// The work of the sessions, with `starting` requests that start one. All
+	/// sessions are read at one time, so one that changes meanwhile counts.
+	#[must_use]
+	pub fn work(&self, starting: u64) -> HostSessions {
+		return self
+			.lock()
+			.iter()
+			.fold(HostSessions { starting, ..HostSessions::default() }, |mut work, session| {
+				let works = session.state == SessionState::Working && !session.waiting_for_person;
+
+				work.waiting_for_person += u64::from(session.waiting_for_person);
+				work.working += u64::from(works);
+
+				return work;
+			});
 	}
 
 	/// Adds a session, or replaces the one with the same identifier, and tells

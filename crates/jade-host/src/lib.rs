@@ -12,6 +12,7 @@ pub mod settings;
 pub mod socket;
 pub mod state;
 pub mod status;
+pub mod stop;
 
 #[cfg(test)]
 mod test_support;

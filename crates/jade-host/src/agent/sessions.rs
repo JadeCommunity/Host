@@ -10,6 +10,7 @@ use super::run::Answer;
 use super::run::Request;
 use super::run::Run;
 use super::run::RunHandle;
+use super::starts::Starts;
 use super::title::is_untitled;
 use super::title::title_of_prompt;
 use crate::agent_status::AgentStatuses;
@@ -29,6 +30,7 @@ use jade_protocol::AgentModel;
 use jade_protocol::AgentSessionIdentifier;
 use jade_protocol::AgentState;
 use jade_protocol::Answerer;
+use jade_protocol::HostSessions;
 use jade_protocol::ModelChoice;
 use jade_protocol::PermissionAnswerError;
 use jade_protocol::PermissionAnswerParameters;
@@ -63,6 +65,7 @@ use jade_protocol::method::reason::ProjectFolderMissing;
 use jade_protocol::method::reason::ProjectNotFound;
 use jade_protocol::method::reason::SessionNotFound;
 use jade_protocol::method::reason::SessionNotOpen;
+use jade_protocol::method::reason::SessionsWorking;
 use std::collections::HashMap;
 use std::fs::DirBuilder;
 use std::io;
@@ -109,6 +112,7 @@ pub(super) struct Inner {
 	storage: Storage,
 	records: Mutex<HashMap<SessionIdentifier, Arc<SessionRecord>>>,
 	runs: Mutex<HashMap<SessionIdentifier, RunHandle>>,
+	starts: Starts,
 
 	/// How many times each plugin lost its instance in a call of a session.
 	plugin_failures: Mutex<HashMap<String, u64>>,
@@ -193,6 +197,7 @@ impl Sessions {
 			storage,
 			records: Mutex::new(records),
 			runs: Mutex::new(HashMap::new()),
+			starts: Starts::default(),
 			plugin_failures: Mutex::new(HashMap::new()),
 		};
 
@@ -215,8 +220,9 @@ impl Sessions {
 	/// no loaded plugin drives the agent, when the agent's program is not on the
 	/// host's PATH, when its plugin does not support the installed version, and
 	/// when the agent's list does not offer the model and the effort (T-0078), or
-	/// the mode (T-0152).
+	/// the mode (T-0152), and when the host stops.
 	pub async fn create(&self, parameters: &SessionCreateParameters) -> Result<Session, SessionCreateError> {
+		let _start = self.inner.starts.begin()?;
 		let identifier = SessionIdentifier::new(random_identifier());
 
 		let folder = match &parameters.project {
@@ -315,13 +321,14 @@ impl Sessions {
 	/// # Errors
 	///
 	/// Fails when no session has the identifier, when the folder of its project
-	/// is gone, when its agent cannot start, and when a turn runs, since
-	/// M-0001 has no prompt queue (D-0086).
+	/// is gone, when its agent cannot start, when a turn runs, since M-0001 has
+	/// no prompt queue (D-0086), and when the host stops.
 	pub async fn prompt(
 		&self,
 		session: &SessionIdentifier,
 		prompt: Vec<PromptContent>,
 	) -> Result<SessionPromptResult, SessionPromptError> {
+		let _start = self.inner.starts.begin()?;
 		let run = self.start_if_needed::<SessionPromptError>(session).await?;
 		let (reply, answer) = oneshot::channel();
 
@@ -360,11 +367,13 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the folder of its project
 	/// is gone, when its agent cannot start, when the driver gave no option
-	/// with the identifier, and when the value does not fit the option.
+	/// with the identifier, when the value does not fit the option, and when the
+	/// host stops.
 	pub async fn set_configuration_option(
 		&self,
 		parameters: SessionSetConfigurationOptionParameters,
 	) -> Result<(), SessionSetConfigurationOptionError> {
+		let _start = self.inner.starts.begin()?;
 		let session = &parameters.session;
 		let run = self.start_if_needed::<SessionSetConfigurationOptionError>(session).await?;
 		let (reply, answer) = oneshot::channel();
@@ -552,6 +561,29 @@ impl Sessions {
 	#[must_use]
 	pub fn topic(&self, session: &SessionIdentifier) -> Option<Topic> {
 		return self.inner.record(session).map(|record| return record.topic().clone());
+	}
+
+	/// The work that ends with the host (T-0158).
+	#[must_use]
+	pub fn work(&self) -> HostSessions {
+		return self.inner.storage.index.work(self.inner.starts.running());
+	}
+
+	/// Closes the host to new work, unless a session has some. No turn starts
+	/// between the look at the sessions and the closing: a prompt that comes
+	/// before it makes this fail, and one that comes after it fails itself.
+	///
+	/// The caller then stops the host, because the sessions stay closed. Their
+	/// agents run until [`shutdown`](Self::shutdown).
+	///
+	/// # Errors
+	///
+	/// Fails with the work of the sessions, which go on.
+	pub fn close_when_idle(&self) -> Result<(), SessionsWorking> {
+		return self
+			.inner
+			.starts
+			.close(|starting| return self.inner.storage.index.work(starting));
 	}
 
 	/// Ends every agent, because the host stops (D-0042): a running turn ends

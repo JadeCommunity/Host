@@ -34,6 +34,7 @@ mod record;
 mod run;
 mod sessions;
 mod standard_error;
+mod starts;
 mod title;
 
 #[cfg(test)]
