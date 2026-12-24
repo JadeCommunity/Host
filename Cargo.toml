@@ -1,6 +1,7 @@
 [workspace]
 members = [
 	"crates/jade",
+	"crates/jade-default-plugins",
 	"crates/jade-host",
 	"crates/jade-plugin-claude-code",
 	"crates/jade-plugin-pi",
@@ -28,7 +29,9 @@ schemars = { version = "1.2", default-features = false }
 semver = "1"
 serde = "1"
 serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
 similar = "3"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
