@@ -2,6 +2,7 @@
 
 use super::recording::emitted;
 use super::recording::prompt;
+use super::recording::written;
 use crate::driver::Action;
 use crate::driver::Command;
 use crate::driver::Driver;
@@ -33,6 +34,39 @@ fn running() -> Driver {
 	driver.on_command(SESSION, prompt("Do it."));
 
 	return driver;
+}
+
+fn change(option: &str, value: &str) -> Command {
+	return Command::ChangeConfiguration {
+		option: option.to_owned(),
+		value: json!({ "type": "select", "value": value }).to_string(),
+	};
+}
+
+/// The answer of Pi to a `set_model`, which it accepts for the model that the
+/// answer holds.
+fn model_answer(model: Option<&str>) -> Value {
+	return model.map_or_else(
+		|| return json!({ "type": "response", "command": "set_model", "success": false, "error": "Model not found" }),
+		|model| {
+			let data = json!({ "provider": "example", "id": model, "name": model });
+
+			return json!({ "type": "response", "command": "set_model", "success": true, "data": data });
+		},
+	);
+}
+
+/// The kinds of the commands that the actions write to Pi, in order.
+fn written_kinds(actions: &[Action]) -> Vec<String> {
+	return actions
+		.iter()
+		.filter_map(|action| {
+			return match action {
+				Action::Write(bytes) => written(bytes)["type"].as_str().map(str::to_owned),
+				_ => None,
+			};
+		})
+		.collect();
 }
 
 fn assistant_start(timestamp: i64) -> Value {
@@ -240,6 +274,75 @@ fn cancel_also_cancels_the_dialogs_that_wait() {
 	assert_eq!(writes.len(), 2);
 	assert_eq!(writes[0], json!({ "type": "extension_ui_response", "id": "dialog-1", "cancelled": true }));
 	assert_eq!(writes[1]["type"], "abort");
+}
+
+#[test]
+fn thinking_level_and_prompt_wait_until_pi_changed_the_model() {
+	let mut driver = started();
+
+	assert_eq!(written_kinds(&driver.on_command(SESSION, change("model", "example/small"))), ["set_model"]);
+	assert_eq!(driver.on_command(SESSION, change("thinkingLevel", "low")), []);
+	assert_eq!(driver.on_command(SESSION, prompt("Do it.")), []);
+
+	let actions = output(&mut driver, &model_answer(Some("small")));
+
+	assert_eq!(written_kinds(&actions), ["get_available_thinking_levels", "set_thinking_level", "prompt"]);
+	assert_eq!(written_kinds(&driver.on_command(SESSION, change("thinkingLevel", "high"))), ["set_thinking_level"]);
+}
+
+#[test]
+fn model_that_pi_refuses_does_not_hold_the_commands_after_it() {
+	let mut driver = started();
+
+	driver.on_command(SESSION, change("model", "example/gone"));
+	driver.on_command(SESSION, change("thinkingLevel", "low"));
+	driver.on_command(SESSION, prompt("Do it."));
+
+	let actions = output(&mut driver, &model_answer(None));
+
+	assert_eq!(written_kinds(&actions), ["set_thinking_level", "prompt"]);
+	assert!(!actions.iter().any(|action| return matches!(action, Action::EndTurn(_))));
+}
+
+#[test]
+fn second_change_of_model_holds_the_commands_after_it_again() {
+	let mut driver = started();
+
+	driver.on_command(SESSION, change("model", "example/small"));
+	driver.on_command(SESSION, change("model", "example/large"));
+	driver.on_command(SESSION, change("thinkingLevel", "low"));
+
+	let first = output(&mut driver, &model_answer(Some("small")));
+	let second = output(&mut driver, &model_answer(Some("large")));
+
+	assert_eq!(written_kinds(&first), ["get_available_thinking_levels", "set_model"]);
+	assert_eq!(written_kinds(&second), ["get_available_thinking_levels", "set_thinking_level"]);
+}
+
+#[test]
+fn cancel_drops_a_prompt_that_waits_and_ends_its_turn() {
+	let mut driver = started();
+
+	driver.on_command(SESSION, change("model", "example/small"));
+	driver.on_command(SESSION, change("thinkingLevel", "low"));
+	driver.on_command(SESSION, prompt("Do it."));
+
+	assert_eq!(driver.on_command(SESSION, Command::Cancel), [Action::EndTurn(Some(StopReason::Cancelled))]);
+
+	let actions = output(&mut driver, &model_answer(Some("small")));
+
+	assert_eq!(written_kinds(&actions), ["get_available_thinking_levels", "set_thinking_level"]);
+	assert_eq!(driver.on_exit(SESSION), []);
+}
+
+#[test]
+fn process_that_exits_while_a_prompt_waits_ends_the_turn() {
+	let mut driver = started();
+
+	driver.on_command(SESSION, change("model", "example/small"));
+	driver.on_command(SESSION, prompt("Do it."));
+
+	assert_eq!(driver.on_exit(SESSION), [Action::EndTurn(Some(StopReason::AgentExited))]);
 }
 
 #[test]

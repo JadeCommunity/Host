@@ -8,8 +8,9 @@
 //! of a session across a restart (T-0079), and an eighth starts a session in a
 //! permission mode that it picks (T-0152). Two more send no prompt: one waits
 //! for the host to list the models of Claude Code and Pi, and one starts Pi on
-//! a model and a thinking level that it picks from that list (T-0078). They
-//! need Pi installed too.
+//! a model and a thinking level that it picks from that list (T-0078). The last
+//! one keeps the thinking level of a session of Pi across a restart (T-0154).
+//! These three need Pi installed.
 //!
 //! The tests are ignored: they need Claude Code installed and signed in, and
 //! they spend the tokens of the person who runs them. Each test serves the
@@ -191,6 +192,14 @@ async fn real_agent_pi_starts_with_a_picked_model() {
 		.expect("Pi started within the limit");
 }
 
+#[tokio::test]
+#[ignore = "runs Pi, with the tokens of the person who runs it"]
+async fn real_agent_pi_keeps_the_thinking_level_of_a_session_across_a_restart() {
+	timeout(LIMIT, thinking_level_after_restart())
+		.await
+		.expect("Pi answered within the limit");
+}
+
 /// The host lists the models of both agents after it detects them, each with
 /// the values that a session's options take, and with the effort that the
 /// agent gives it when the person picks none (T-0088).
@@ -233,17 +242,7 @@ async fn models_of_both_agents() {
 /// them, and the new session shows both as its options, with no prompt sent.
 async fn pi_on_a_picked_model() {
 	let host = Host::start().await;
-	let models = host.models("pi").await;
-
-	let offers_low = |model: &&AgentModel| return model.efforts.iter().any(|effort| return effort.value == "low");
-	let picked = models
-		.iter()
-		.filter(offers_low)
-		.find(|model| return model.value.contains("haiku"))
-		.or_else(|| return models.iter().find(offers_low))
-		.expect("Pi offers a model that thinks at low")
-		.value
-		.clone();
+	let picked = model_that_thinks_at_low(&host).await;
 
 	let mut client = Client::connect(&host, "A").await;
 	let model = json!({ "model": picked, "effort": "low" });
@@ -264,6 +263,61 @@ async fn pi_on_a_picked_model() {
 
 	assert_eq!(current, picked);
 	assert_eq!(level, "low");
+}
+
+/// The person starts Pi on the thinking level `low`, and the host restarts
+/// after a first turn. The session shows `low` when the next turn starts to
+/// answer, and still at its end. The test says something only when the
+/// person's default level is another one.
+async fn thinking_level_after_restart() {
+	let host = Host::start().await;
+	let model = json!({ "model": model_that_thinks_at_low(&host).await, "effort": "low" });
+
+	let mut client = Client::connect(&host, "A").await;
+	let session = client.create_with("pi", json!({ "model": model })).await;
+
+	client.prompt(&session, SHORT_PROMPT).await;
+	assert_eq!(client.end_of_turn().await, Some(StopReason::TurnEnded));
+
+	drop(client);
+	let host = host.restart().await;
+
+	let mut client = Client::connect(&host, "A").await;
+	client.watch(&session).await;
+	client.prompt(&session, SHORT_PROMPT).await;
+
+	let mut shown = Vec::new();
+	let mut answered_on = None;
+
+	let stop_reason = loop {
+		match client.next_update().await {
+			Update::SessionTurn(turn) if turn.state == TurnState::Idle => break turn.stop_reason,
+			Update::SessionMessageChunk(_) if answered_on.is_none() => answered_on = shown.last().cloned(),
+			update => shown.extend(current_value_of(&update, "thinkingLevel")),
+		}
+	};
+
+	host.stop().await;
+
+	assert_eq!(stop_reason, Some(StopReason::TurnEnded));
+	assert_eq!(answered_on.as_deref(), Some("low"), "the levels after the restart: {shown:?}");
+	assert_eq!(shown.last().map(String::as_str), Some("low"), "the levels after the restart: {shown:?}");
+}
+
+/// A model of Pi that offers the thinking level `low`, a cheap one when Pi has
+/// it.
+async fn model_that_thinks_at_low(host: &Host) -> String {
+	let models = host.models("pi").await;
+	let offers_low = |model: &&AgentModel| return model.efforts.iter().any(|effort| return effort.value == "low");
+
+	return models
+		.iter()
+		.filter(offers_low)
+		.find(|model| return model.value.contains("haiku"))
+		.or_else(|| return models.iter().find(offers_low))
+		.expect("Pi offers a model that thinks at low")
+		.value
+		.clone();
 }
 
 async fn exchange() {
