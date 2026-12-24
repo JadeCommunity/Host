@@ -18,6 +18,8 @@
 //! - When the host closes a subscription because the client fell behind, or
 //!   no longer keeps the updates the client needs, the client subscribes
 //!   again without a sequence number.
+//! - An update that does not fit in a frame arrives in parts, and the
+//!   subscription gives it whole (T-0151).
 //!
 //! [`Client::state`] and [`Client::watch_state`] report the state of the
 //! connection, for a UI to show. [`Client::watch_run`] reports the run of the

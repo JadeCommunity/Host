@@ -13,9 +13,12 @@ use tokio::io::AsyncWriteExt;
 /// of kind.
 pub const HEADER_LENGTH: usize = 5;
 
-/// The largest payload that a frame carries. Limits per message and per
+/// The largest payload that a frame carries.
+///
+/// Limits per message and per
 /// stream come with streams in M-0002. Until then this one keeps a peer from
-/// making the other allocate without bound.
+/// making the other allocate without bound. A longer update of a subscription
+/// travels in parts ([`crate::SubscriptionUpdatePart`]).
 pub const MAXIMUM_PAYLOAD_LENGTH: usize = 16 * 1024 * 1024;
 
 #[cfg(feature = "framing")]

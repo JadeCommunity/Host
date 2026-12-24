@@ -3,15 +3,19 @@
 
 use jade_client::Client;
 use jade_client::ClientConfiguration;
+use jade_client::ConnectionState;
 use jade_client::LiveSession;
 use jade_client::SessionStatus;
 use jade_host::state::HostLock;
 use jade_host::state::LOCK_FILE_NAME;
 use jade_protocol::AgentIdentifier;
+use jade_protocol::ContentBlock;
+use jade_protocol::MAXIMUM_PAYLOAD_LENGTH;
 use jade_protocol::PromptContent;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
+use jade_protocol::TranscriptEntry;
 use jade_protocol::Turn;
 use jade_protocol::TurnState;
 use jade_protocol::method::ProjectAdd;
@@ -629,4 +633,77 @@ fn command_line_restart_reports_a_host_that_does_not_start() {
 	assert!(message.contains("did not start"), "{message}");
 	assert!(message.contains("unknown_key"), "{message}");
 	assert!(!sandbox.socket().exists(), "the socket file is there");
+}
+
+/// The prompts of the person make a transcript that no frame holds, and a
+/// client still gets all of it (T-0151).
+#[test]
+fn command_line_session_with_a_transcript_longer_than_a_frame_opens() {
+	let sandbox = Sandbox::new();
+	let folder = sandbox.directory.path().join("project");
+	fs::create_dir(&folder).expect("the project folder");
+	install_fake_pi(&sandbox);
+
+	let runtime = Runtime::new().expect("a Tokio runtime");
+	let configuration = ClientConfiguration::in_state_directory(&sandbox.state());
+	let long = "a line of text\n".repeat(MAXIMUM_PAYLOAD_LENGTH / 28);
+
+	let mut host = sandbox.start_host();
+	let session = runtime.block_on(async {
+		let client = Client::start(configuration.clone());
+
+		return timeout(LIMIT, start_a_turn(&client, &folder))
+			.await
+			.expect("the turn starts in time");
+	});
+
+	// The fake agent never ends a turn, so a new host does before each of the next prompts.
+	for _ in 0..3 {
+		assert!(sandbox.run("stop").status.success());
+		wait_for_exit(&mut host);
+		host = sandbox.start_host();
+
+		runtime.block_on(async {
+			let client = Client::start(configuration.clone());
+			let prompt = vec![PromptContent::Text(TextContent::new(&long))];
+			let parameters = SessionPromptParameters { session: session.clone(), prompt };
+
+			timeout(LIMIT, client.request::<SessionPrompt>(&parameters))
+				.await
+				.expect("the host answers in time")
+				.expect("the prompt is sent");
+		});
+	}
+
+	let transcript = runtime.block_on(async {
+		let client = Client::start(configuration.clone());
+		let live = LiveSession::start(&client, session.clone());
+		let mut changes = live.watch();
+
+		let reading = timeout(LIMIT, changes.wait_for(|reading| return reading.status != SessionStatus::Loading))
+			.await
+			.expect("the session opens in time")
+			.expect("the session is followed")
+			.clone();
+
+		assert_eq!(reading.status, SessionStatus::Ready);
+		assert_eq!(client.state(), ConnectionState::Connected);
+
+		return reading.state.expect("the state of the session").transcript;
+	});
+
+	let long_prompts = transcript
+		.iter()
+		.filter(|entry| {
+			return matches!(
+				entry,
+				TranscriptEntry::Message(message) if message.content == [ContentBlock::Text(TextContent::new(&long))]
+			);
+		})
+		.count();
+
+	assert_eq!(long_prompts, 3);
+
+	assert!(sandbox.run("stop").status.success());
+	wait_for_exit(&mut host);
 }

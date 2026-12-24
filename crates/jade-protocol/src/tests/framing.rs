@@ -160,7 +160,7 @@ fn ranges_that_do_not_overlap_have_no_common_version() {
 fn capabilities_that_a_side_leaves_out_are_off() -> TestResult {
 	let capabilities: Capabilities = serde_json::from_value(json!({}))?;
 
-	assert_eq!(capabilities, Capabilities { streams: false });
+	assert_eq!(capabilities, Capabilities::default());
 
 	return Ok(());
 }

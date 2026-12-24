@@ -38,7 +38,7 @@ impl Server {
 			idempotency: IdempotencyStore::new(DEFAULT_CAPACITY),
 			versions: SUPPORTED_VERSIONS,
 			// Streams come with M-0002 (D-0053).
-			capabilities: Capabilities { streams: false },
+			capabilities: Capabilities { streams: false, update_parts: true },
 			run: new_run_identifier(),
 		};
 

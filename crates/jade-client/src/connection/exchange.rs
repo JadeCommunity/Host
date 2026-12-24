@@ -20,11 +20,13 @@ use jade_protocol::RunIdentifier;
 use jade_protocol::SUBSCRIBE_METHOD;
 use jade_protocol::SUBSCRIPTION_CLOSED_METHOD;
 use jade_protocol::SUBSCRIPTION_UPDATE_METHOD;
+use jade_protocol::SUBSCRIPTION_UPDATE_PART_METHOD;
 use jade_protocol::SubscribeParameters;
 use jade_protocol::SubscribeResult;
 use jade_protocol::SubscriptionClosed;
 use jade_protocol::SubscriptionIdentifier;
 use jade_protocol::SubscriptionUpdate;
+use jade_protocol::SubscriptionUpdatePart;
 use jade_protocol::Topic;
 use jade_protocol::UNSUBSCRIBE_METHOD;
 use jade_protocol::UnsubscribeParameters;
@@ -78,6 +80,10 @@ pub struct Exchange {
 	/// The subscriptions of the current connection, by the host's number.
 	routes: HashMap<SubscriptionIdentifier, u64>,
 
+	/// The JSON of the update of each subscription that is arriving in parts, as
+	/// far as it came (T-0151).
+	parts: HashMap<SubscriptionIdentifier, String>,
+
 	/// The run of the host that answered the last `initialize`.
 	last_run: Option<RunIdentifier>,
 }
@@ -90,6 +96,7 @@ impl Exchange {
 			subscriptions: BTreeMap::new(),
 			subscribing: HashMap::new(),
 			routes: HashMap::new(),
+			parts: HashMap::new(),
 			last_run: None,
 		};
 	}
@@ -161,6 +168,7 @@ impl Exchange {
 	pub fn lose(&mut self) {
 		self.subscribing.clear();
 		self.routes.clear();
+		self.parts.clear();
 
 		for tracked in self.subscriptions.values_mut() {
 			tracked.host = None;
@@ -185,6 +193,7 @@ impl Exchange {
 	pub fn fail_all(&mut self, error: NoCommonVersion) {
 		self.subscribing.clear();
 		self.routes.clear();
+		self.parts.clear();
 
 		for pending in std::mem::take(&mut self.pending).into_values() {
 			reply_with(pending.reply, Err(Failure::VersionNotSupported(error)));
@@ -271,11 +280,19 @@ impl Exchange {
 			return;
 		};
 
-		self.routes.remove(&host);
+		self.forget_route(host);
 
 		if let Some(link) = link {
 			self.send_unsubscribe(host, link);
 		}
+	}
+
+	/// Forgets the host's number for a subscription, with the parts of an update
+	/// that did not all arrive. Returns the subscription.
+	fn forget_route(&mut self, host: SubscriptionIdentifier) -> Option<u64> {
+		self.parts.remove(&host);
+
+		return self.routes.remove(&host);
 	}
 
 	/// Ends a subscription with a reason, as when the host refuses it.
@@ -285,7 +302,7 @@ impl Exchange {
 		};
 
 		if let Some(host) = tracked.host {
-			self.routes.remove(&host);
+			self.forget_route(host);
 		}
 
 		end_with(&tracked.updates, reason);
@@ -354,19 +371,56 @@ impl Exchange {
 		};
 
 		match notification.method.as_str() {
-			SUBSCRIPTION_UPDATE_METHOD => self.deliver(parameters, link),
+			SUBSCRIPTION_UPDATE_METHOD => self.receive(parameters, link),
+			SUBSCRIPTION_UPDATE_PART_METHOD => self.receive_part(parameters, link),
 			SUBSCRIPTION_CLOSED_METHOD => self.reopen(parameters, link),
 			_ => {}
 		}
 	}
 
-	/// Hands an update to the caller of its subscription.
-	fn deliver(&mut self, parameters: Value, link: &Link) {
+	/// Takes an update that came in one message.
+	fn receive(&mut self, parameters: Value, link: &Link) {
 		let Ok(update) = serde_json::from_value::<SubscriptionUpdate<Value>>(parameters) else {
 			return;
 		};
 
-		let Some(&local) = self.routes.get(&update.subscription) else {
+		self.deliver(update.subscription, update.sequence, || return serde_json::from_value(update.payload), link);
+	}
+
+	/// Takes a part of an update, and hands the update over with its last part.
+	/// The parts of an update come in order, and only one update of a
+	/// subscription arrives at a time.
+	fn receive_part(&mut self, parameters: Value, link: &Link) {
+		let Ok(part) = serde_json::from_value::<SubscriptionUpdatePart>(parameters) else {
+			return;
+		};
+
+		// The parts of a subscription that the caller dropped can still arrive.
+		if !self.routes.contains_key(&part.subscription) {
+			return;
+		}
+
+		self.parts.entry(part.subscription).or_default().push_str(&part.text);
+
+		if !part.last {
+			return;
+		}
+
+		let text = self.parts.remove(&part.subscription).unwrap_or_default();
+
+		self.deliver(part.subscription, part.sequence, || return serde_json::from_str(&text), link);
+	}
+
+	/// Hands an update to the caller of its subscription. `decode` runs only
+	/// when the caller needs the update.
+	fn deliver(
+		&mut self,
+		subscription: SubscriptionIdentifier,
+		sequence: u64,
+		decode: impl FnOnce() -> Result<Update, serde_json::Error>,
+		link: &Link,
+	) {
+		let Some(&local) = self.routes.get(&subscription) else {
 			return;
 		};
 
@@ -376,32 +430,33 @@ impl Exchange {
 
 		// The host sends each update once, so this guards against a host that
 		// repeats one.
-		if tracked.last_sequence.is_some_and(|last| update.sequence <= last) {
+		if tracked.last_sequence.is_some_and(|last| sequence <= last) {
 			return;
 		}
 
-		tracked.last_sequence = Some(update.sequence);
+		tracked.last_sequence = Some(sequence);
 
-		let Ok(payload) = serde_json::from_value::<Update>(update.payload) else {
+		let Ok(payload) = decode() else {
 			return;
 		};
 
-		let topic_update = TopicUpdate { topic: tracked.topic.clone(), sequence: update.sequence, payload };
+		let topic_update = TopicUpdate { topic: tracked.topic.clone(), sequence, payload };
 
 		if tracked.updates.send(Ok(topic_update)).is_err() {
 			self.unsubscribe(local, Some(link));
 		}
 	}
 
-	/// The host closed a subscription because the client fell behind. The
-	/// client subscribes again without a sequence number, and takes the
-	/// snapshot (D-0083).
+	/// The host closed a subscription because it cannot send the next update, as
+	/// when the client fell behind. The client subscribes again without a
+	/// sequence number, and takes the snapshot (D-0083). When the host cannot
+	/// send that either, it refuses the subscription, which then ends.
 	fn reopen(&mut self, parameters: Value, link: &Link) {
 		let Ok(closed) = serde_json::from_value::<SubscriptionClosed>(parameters) else {
 			return;
 		};
 
-		let Some(local) = self.routes.remove(&closed.subscription) else {
+		let Some(local) = self.forget_route(closed.subscription) else {
 			return;
 		};
 

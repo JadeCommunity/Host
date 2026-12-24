@@ -114,8 +114,8 @@ async fn initialize(
 	configuration: &ClientConfiguration,
 ) -> Result<InitializeResult, Refusal> {
 	let client = configuration.name.clone().map(|name| return ClientInformation { name });
-	let parameters =
-		InitializeParameters { versions: configuration.versions, capabilities: Capabilities::default(), client };
+	let capabilities = Capabilities { update_parts: true, ..Capabilities::default() };
+	let parameters = InitializeParameters { versions: configuration.versions, capabilities, client };
 	let request = Request::new(
 		RequestIdentifier::Number(INITIALIZE_IDENTIFIER),
 		INITIALIZE_METHOD,

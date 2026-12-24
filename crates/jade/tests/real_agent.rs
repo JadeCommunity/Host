@@ -736,7 +736,7 @@ impl Client {
 
 		let initialize = InitializeParameters {
 			versions: SUPPORTED_VERSIONS,
-			capabilities: Capabilities { streams: false },
+			capabilities: Capabilities::default(),
 			client: Some(ClientInformation { name: name.to_owned() }),
 		};
 

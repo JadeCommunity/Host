@@ -1,10 +1,15 @@
 use super::caller::Caller;
+use super::outgoing;
+use super::outgoing::Outgoing;
+use super::outgoing::QueuedFrame;
+use super::outgoing::TooLong;
 use super::router::MethodKind;
 use super::router::run_handler;
 use super::server::Shared;
 use super::topic::EndReason;
 use super::topic::StartFailure;
 use super::topic::Subscription;
+use super::topic::Update;
 use super::transport::FrameReader;
 use super::transport::FrameWriter;
 use jade_protocol::ErrorObject;
@@ -15,17 +20,12 @@ use jade_protocol::InitializeParameters;
 use jade_protocol::InitializeResult;
 use jade_protocol::Message;
 use jade_protocol::NoCommonVersion;
-use jade_protocol::Notification;
 use jade_protocol::Request;
 use jade_protocol::Response;
 use jade_protocol::SUBSCRIBE_METHOD;
-use jade_protocol::SUBSCRIPTION_CLOSED_METHOD;
-use jade_protocol::SUBSCRIPTION_UPDATE_METHOD;
 use jade_protocol::SubscribeParameters;
 use jade_protocol::SubscribeResult;
-use jade_protocol::SubscriptionClosed;
 use jade_protocol::SubscriptionIdentifier;
-use jade_protocol::SubscriptionUpdate;
 use jade_protocol::UNSUBSCRIBE_METHOD;
 use jade_protocol::UnsubscribeParameters;
 use jade_protocol::error_code;
@@ -38,14 +38,6 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tokio::task::JoinSet;
 
-/// How many frames wait to be written to one client. A client that reads
-/// slowly makes the tasks that answer it wait, and holds nothing else back.
-const OUTGOING_CAPACITY: usize = 256;
-
-/// What the host sends when it cannot write a message as JSON.
-const UNWRITABLE_MESSAGE: &str =
-	r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"the host could not write the message"}}"#;
-
 /// Serves one client until it disconnects, or until the host closes the
 /// connection after a failed `initialize`.
 pub(super) async fn run<R, W>(mut reader: R, writer: W, shared: Arc<Shared>)
@@ -53,12 +45,12 @@ where
 	R: FrameReader,
 	W: FrameWriter + 'static,
 {
-	let (sender, receiver) = mpsc::channel(OUTGOING_CAPACITY);
+	let (outgoing, receiver) = outgoing::queue();
 	let writer_task = tokio::spawn(write_frames(writer, receiver));
 
 	let mut connection = Connection {
 		shared,
-		sender,
+		outgoing,
 		initialized: false,
 		caller: Caller::default(),
 		next_subscription: 1,
@@ -76,12 +68,12 @@ where
 			Ok(None) | Err(FrameError::Io(_)) => break,
 			Err(error) if error.is_recoverable() => {
 				let failure = ErrorObject::new(error_code::INVALID_REQUEST, error.to_string());
-				connection.send(&Response::failure(None, failure)).await;
+				connection.outgoing.answer(Response::failure(None, failure)).await;
 			}
 			Err(error) => {
 				// The stream is out of step, so the host cannot read on.
 				let failure = ErrorObject::new(error_code::INVALID_REQUEST, error.to_string());
-				connection.send(&Response::failure(None, failure)).await;
+				connection.outgoing.answer(Response::failure(None, failure)).await;
 				break;
 			}
 		}
@@ -91,18 +83,18 @@ where
 
 	// Stops the tasks of this connection, so that the writer sees the last
 	// sender go, writes what is queued, and closes.
-	let Connection { sender, tasks, .. } = connection;
+	let Connection { outgoing, tasks, .. } = connection;
 	drop(tasks);
-	drop(sender);
+	drop(outgoing);
 	let _ = writer_task.await;
 }
 
-async fn write_frames<W>(mut writer: W, mut receiver: mpsc::Receiver<Frame>)
+async fn write_frames<W>(mut writer: W, mut receiver: mpsc::Receiver<QueuedFrame>)
 where
 	W: FrameWriter,
 {
-	while let Some(frame) = receiver.recv().await {
-		if writer.write_frame(&frame).await.is_err() {
+	while let Some(queued) = receiver.recv().await {
+		if writer.write_frame(&queued.frame).await.is_err() {
 			break;
 		}
 	}
@@ -118,7 +110,7 @@ enum Flow {
 
 struct Connection {
 	shared: Arc<Shared>,
-	sender: mpsc::Sender<Frame>,
+	outgoing: Outgoing,
 	initialized: bool,
 
 	/// Who the client said it is in `initialize`. Every method it calls gets
@@ -142,7 +134,7 @@ impl Connection {
 				let failure =
 					ErrorObject::new(error_code::BINARY_FRAMES_UNSUPPORTED, "this host does not support binary frames");
 
-				self.send(&Response::failure(None, failure)).await;
+				self.outgoing.answer(Response::failure(None, failure)).await;
 
 				return Flow::Continue;
 			}
@@ -153,7 +145,7 @@ impl Connection {
 			// The host sends no requests yet, and a notification gets no answer.
 			Ok(Message::Notification(_) | Message::Response(_)) => Flow::Continue,
 			Err(failure) => {
-				self.send(&Response::failure(None, failure)).await;
+				self.outgoing.answer(Response::failure(None, failure)).await;
 
 				Flow::Continue
 			}
@@ -167,7 +159,7 @@ impl Connection {
 
 		if !self.initialized {
 			let failure = ErrorObject::new(error_code::NOT_INITIALIZED, "the first request must be initialize");
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return Flow::Continue;
 		}
@@ -184,7 +176,7 @@ impl Connection {
 	async fn initialize(&mut self, request: Request) -> Flow {
 		if self.initialized {
 			let failure = ErrorObject::new(error_code::INVALID_REQUEST, "the connection is already initialized");
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return Flow::Continue;
 		}
@@ -192,7 +184,7 @@ impl Connection {
 		let parameters: InitializeParameters = match parse_parameters(request.parameters) {
 			Ok(parameters) => parameters,
 			Err(failure) => {
-				self.send(&Response::failure(Some(request.identifier), failure)).await;
+				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 				return Flow::Continue;
 			}
@@ -207,13 +199,17 @@ impl Connection {
 			)
 			.with_data(serde_json::to_value(data).unwrap_or(Value::Null));
 
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return Flow::Close;
 		};
 
 		self.initialized = true;
 		self.caller = Caller::from(parameters.client);
+
+		if parameters.capabilities.update_parts {
+			self.outgoing.take_parts();
+		}
 
 		let result = InitializeResult { version, capabilities: self.shared.capabilities, run: self.shared.run.clone() };
 
@@ -226,7 +222,7 @@ impl Connection {
 		let parameters: SubscribeParameters = match parse_parameters(request.parameters) {
 			Ok(parameters) => parameters,
 			Err(failure) => {
-				self.send(&Response::failure(Some(request.identifier), failure)).await;
+				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 				return;
 			}
@@ -236,7 +232,7 @@ impl Connection {
 			let failure =
 				ErrorObject::new(error_code::UNKNOWN_TOPIC, format!("there is no topic {}", parameters.topic));
 
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return;
 		};
@@ -245,11 +241,20 @@ impl Connection {
 			Ok(started) => started,
 			Err(reason) => {
 				let failure = start_failure(reason);
-				self.send(&Response::failure(Some(request.identifier), failure)).await;
+				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 				return;
 			}
 		};
+
+		if let Some(failure) = subscription
+			.snapshot()
+			.and_then(|snapshot| return self.outgoing.refuse(snapshot))
+		{
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
+
+			return;
+		}
 
 		let identifier = SubscriptionIdentifier(self.next_subscription);
 		self.next_subscription += 1;
@@ -259,7 +264,9 @@ impl Connection {
 		let result = SubscribeResult { subscription: identifier, latest_sequence };
 		self.send_result(request.identifier, &result).await;
 
-		let handle = self.tasks.spawn(forward_updates(subscription, identifier, self.sender.clone()));
+		let handle = self
+			.tasks
+			.spawn(forward_updates(subscription, identifier, self.outgoing.clone()));
 		self.subscriptions.insert(identifier, handle);
 	}
 
@@ -267,7 +274,7 @@ impl Connection {
 		let parameters: UnsubscribeParameters = match parse_parameters(request.parameters) {
 			Ok(parameters) => parameters,
 			Err(failure) => {
-				self.send(&Response::failure(Some(request.identifier), failure)).await;
+				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 				return;
 			}
@@ -275,13 +282,13 @@ impl Connection {
 
 		let Some(handle) = self.subscriptions.remove(&parameters.subscription) else {
 			let failure = ErrorObject::new(error_code::INVALID_PARAMS, "the connection has no such subscription");
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return;
 		};
 
 		handle.abort();
-		self.send(&Response::success(request.identifier, Value::Null)).await;
+		self.outgoing.answer(Response::success(request.identifier, Value::Null)).await;
 	}
 
 	/// Calls a method of the router, and answers when it finishes. Requests
@@ -292,19 +299,19 @@ impl Connection {
 			let failure =
 				ErrorObject::new(error_code::METHOD_NOT_FOUND, format!("there is no method {}", request.method));
 
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return;
 		};
 
 		let handler = Arc::clone(&method.handler);
-		let sender = self.sender.clone();
+		let outgoing = self.outgoing.clone();
 		let caller = self.caller.clone();
 
 		if method.kind == MethodKind::Query {
 			self.tasks.spawn(async move {
 				let outcome = run_handler(&handler, caller, request.parameters).await;
-				send_through(&sender, &Response::from_outcome(request.identifier, outcome)).await;
+				outgoing.answer(Response::from_outcome(request.identifier, outcome)).await;
 			});
 
 			return;
@@ -316,7 +323,7 @@ impl Connection {
 				format!("{} changes state, so the request needs an idempotencyKey", request.method),
 			);
 
-			self.send(&Response::failure(Some(request.identifier), failure)).await;
+			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
 
 			return;
 		};
@@ -328,15 +335,8 @@ impl Connection {
 				.run(key, &request.method, request.parameters, caller, handler)
 				.await;
 
-			send_through(&sender, &Response::from_outcome(request.identifier, outcome)).await;
+			outgoing.answer(Response::from_outcome(request.identifier, outcome)).await;
 		});
-	}
-
-	async fn send<T>(&self, message: &T)
-	where
-		T: Serialize + Sync,
-	{
-		send_through(&self.sender, message).await;
 	}
 
 	async fn send_result<T>(&self, identifier: jade_protocol::RequestIdentifier, result: &T)
@@ -348,57 +348,41 @@ impl Connection {
 			Err(_) => Response::failure(Some(identifier), unwritable()),
 		};
 
-		self.send(&response).await;
+		self.outgoing.answer(response).await;
 	}
 }
 
 /// Sends the updates of one subscription, in order, until the client leaves,
-/// the topic is gone, or the client falls too far behind.
+/// the topic is gone, or the host closes the subscription. It closes one whose
+/// client falls too far behind, or cannot take an update because of its
+/// length. The client then subscribes again, and what it gets is a snapshot
+/// or an error.
 pub(super) async fn forward_updates(
 	mut subscription: Subscription,
 	identifier: SubscriptionIdentifier,
-	sender: mpsc::Sender<Frame>,
+	outgoing: Outgoing,
 ) {
 	loop {
 		match subscription.next().await {
 			Ok(updates) => {
-				for update in updates {
-					let parameters = SubscriptionUpdate {
-						subscription: identifier,
-						sequence: update.sequence,
-						payload: update.payload,
-					};
+				for Update { sequence, payload } in updates {
+					let sent = outgoing.update(identifier, sequence, &payload).await;
 
-					send_through(&sender, &notification(SUBSCRIPTION_UPDATE_METHOD, &parameters)).await;
+					if sent == Err(TooLong) {
+						outgoing.closed(identifier).await;
+
+						return;
+					}
 				}
 			}
 			Err(EndReason::Behind) => {
-				let parameters = SubscriptionClosed { subscription: identifier };
-				send_through(&sender, &notification(SUBSCRIPTION_CLOSED_METHOD, &parameters)).await;
+				outgoing.closed(identifier).await;
 
 				return;
 			}
 			Err(EndReason::Dropped) => return,
 		}
 	}
-}
-
-fn notification<T>(method: &str, parameters: &T) -> Notification
-where
-	T: Serialize,
-{
-	return Notification::new(method, serde_json::to_value(parameters).ok());
-}
-
-/// Queues a message for the writer. When the writer is gone the connection is
-/// ending, and the message has no reader.
-async fn send_through<T>(sender: &mpsc::Sender<Frame>, message: &T)
-where
-	T: Serialize + Sync,
-{
-	let frame = Frame::from_json(message).unwrap_or_else(|_| Frame::Text(UNWRITABLE_MESSAGE.to_owned()));
-
-	let _ = sender.send(frame).await;
 }
 
 fn parse_parameters<T>(parameters: Option<Value>) -> Result<T, ErrorObject>

@@ -12,6 +12,9 @@ pub const UNSUBSCRIBE_METHOD: &str = "unsubscribe";
 /// The notification that carries one update of a subscription.
 pub const SUBSCRIPTION_UPDATE_METHOD: &str = "subscription/update";
 
+/// The notification that carries a part of an update of a subscription.
+pub const SUBSCRIPTION_UPDATE_PART_METHOD: &str = "subscription/updatePart";
+
 /// The notification that tells the client a subscription ended on the host's
 /// side, so no more updates come.
 pub const SUBSCRIPTION_CLOSED_METHOD: &str = "subscription/closed";
@@ -76,12 +79,41 @@ pub struct SubscriptionUpdate<Payload = Update> {
 	pub payload: Payload,
 }
 
+/// The parameters of the `subscription/updatePart` notification (T-0151).
+///
+/// An update that is too long for one message arrives in parts, to a client
+/// with the capability `updateParts`. The texts of the parts, one after the
+/// other, are the JSON of the `payload` of a [`SubscriptionUpdate`], and the
+/// part with `last` completes it. The parts of an update come in order, and no
+/// other message of the same subscription comes between them. Messages of
+/// other subscriptions can.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionUpdatePart {
+	pub subscription: SubscriptionIdentifier,
+
+	/// The sequence number of the update, the same in each of its parts.
+	pub sequence: u64,
+
+	/// The next piece of the JSON. It can end inside a string of the JSON, but
+	/// never inside a character.
+	pub text: String,
+
+	/// Whether the update is complete with this part.
+	pub last: bool,
+}
+
 /// The parameters of the `subscription/closed` notification.
 ///
-/// The host sends it when the client fell so far behind that the host no
-/// longer keeps the updates it missed, on a topic that has no snapshot yet. A
-/// topic with snapshots sends one instead. The client subscribes again and
-/// gets a snapshot.
+/// The host sends it when it cannot send the next update. Either the client
+/// fell so far behind that the host no longer keeps the updates it missed, on
+/// a topic that has no snapshot yet. Or the update does not fit in a frame, and
+/// the client does not take parts.
+///
+/// The client subscribes again without a sequence number. It gets a snapshot,
+/// or the error [`MESSAGE_TOO_LONG`] when that does not fit either.
+///
+/// [`MESSAGE_TOO_LONG`]: crate::error_code::MESSAGE_TOO_LONG
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionClosed {

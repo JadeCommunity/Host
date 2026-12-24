@@ -41,6 +41,11 @@ pub const UNKNOWN_TOPIC: i64 = -32004;
 /// needs a snapshot instead.
 pub const RESYNCHRONIZATION_REQUIRED: i64 = -32005;
 
+/// The message that answers the client does not fit in a frame. The error's
+/// data gives its length and the longest that fits. Asking again gives the same
+/// error.
+pub const MESSAGE_TOO_LONG: i64 = -32006;
+
 /// No session of the index has the identifier.
 pub const SESSION_NOT_FOUND: i64 = -32010;
 

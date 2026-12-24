@@ -48,6 +48,12 @@ pub struct Capabilities {
 	/// supports them before M-0002.
 	#[serde(default)]
 	pub streams: bool,
+
+	/// Updates that arrive in parts, as `subscription/updatePart` (T-0151). A
+	/// client that lists it puts them together. For one that does not, the host
+	/// refuses a subscription whose snapshot does not fit in a frame.
+	#[serde(default)]
+	pub update_parts: bool,
 }
 
 /// Who a client says it is (D-0097).
