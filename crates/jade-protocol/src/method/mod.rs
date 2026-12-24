@@ -38,6 +38,8 @@ pub use self::project::ProjectRename;
 pub use self::project::ProjectRenameError;
 pub use self::project::ProjectRenameParameters;
 pub use self::session::ModelChoice;
+pub use self::session::SessionBringBack;
+pub use self::session::SessionBringBackError;
 pub use self::session::SessionCancel;
 pub use self::session::SessionCancelError;
 pub use self::session::SessionClose;

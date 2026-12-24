@@ -61,10 +61,6 @@ pub(super) struct SessionRecord {
 
 struct RecordState {
 	cache: SessionCache,
-
-	/// The person settled the session while a turn ran, so it settles when the
-	/// turn ends.
-	settle_after_turn: bool,
 }
 
 /// Where the records of a host keep their sessions (T-0011).
@@ -152,8 +148,8 @@ impl SessionRecord {
 	/// it.
 	///
 	/// From the details, the host takes the agent's session and the title. The
-	/// state of the session, its error and whether it waits for the person are
-	/// the host's own.
+	/// state of the session, its error, whether it waits for the person and
+	/// whether it settles after its turn are the host's own.
 	pub(super) fn apply_driver_update(&self, update: &Update) {
 		let mut state = self.lock();
 
@@ -205,9 +201,6 @@ impl SessionRecord {
 	/// becomes active again.
 	pub(super) fn start_turn(&self, prompt: &MessageIdentifier) {
 		let mut state = self.lock();
-
-		state.settle_after_turn = false;
-
 		let times = TurnTimes { prompt: prompt.clone(), started_at: now(), ended_at: None };
 
 		self.publish_turn(&mut state, TurnState::Running, None, Some(times));
@@ -238,7 +231,7 @@ impl SessionRecord {
 		self.publish_turn(&mut state, TurnState::Idle, reason, times);
 		self.sync_waiting(&mut state);
 
-		let session_state = state_after_turn(std::mem::take(&mut state.settle_after_turn));
+		let session_state = state_after_turn(state.cache.details().settles_after_turn);
 
 		self.change_state(&mut state, session_state);
 		drop(state);
@@ -250,13 +243,27 @@ impl SessionRecord {
 		let mut state = self.lock();
 
 		if state.cache.content().turn().state != TurnState::Idle {
-			state.settle_after_turn = true;
+			self.set_settles_after_turn(&mut state, true);
 
 			return;
 		}
 
 		if state.cache.details().state != SessionState::Settled {
 			self.change_state(&mut state, SessionState::Settled);
+		}
+
+		drop(state);
+	}
+
+	/// Makes a settled session active again (T-0146). A session that settles
+	/// when its turn ends no longer does.
+	pub(super) fn bring_back(&self) {
+		let mut state = self.lock();
+
+		self.set_settles_after_turn(&mut state, false);
+
+		if state.cache.details().state == SessionState::Settled {
+			self.change_state(&mut state, SessionState::Active);
 		}
 
 		drop(state);
@@ -395,7 +402,7 @@ impl SessionRecord {
 			plugin,
 			folder,
 			topic,
-			state: Mutex::new(RecordState { cache, settle_after_turn: false }),
+			state: Mutex::new(RecordState { cache }),
 			starting: tokio::sync::Mutex::new(()),
 		};
 	}
@@ -452,12 +459,32 @@ impl SessionRecord {
 		}));
 	}
 
+	/// Changes the state of the session. A session that was to settle after its
+	/// turn has done so, or a new turn runs, so the mark goes with the same
+	/// update.
 	fn change_state(&self, state: &mut RecordState, session_state: SessionState) {
+		let marked = state.cache.details().settles_after_turn;
+
 		state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
 			state: Some(session_state),
+			settles_after_turn: marked.then_some(false),
 			updated_at: Some(now()),
 			lines_added: None,
 			lines_removed: None,
+			..self.empty_details()
+		}));
+	}
+
+	/// Marks that the session settles when its turn ends, or takes the mark
+	/// away. Publishes nothing when it does not change.
+	fn set_settles_after_turn(&self, state: &mut RecordState, settles: bool) {
+		if state.cache.details().settles_after_turn == settles {
+			return;
+		}
+
+		state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
+			settles_after_turn: Some(settles),
+			updated_at: Some(now()),
 			..self.empty_details()
 		}));
 	}
@@ -469,6 +496,7 @@ impl SessionRecord {
 			title: None,
 			state: None,
 			waiting_for_person: None,
+			settles_after_turn: None,
 			error: None,
 			updated_at: None,
 			lines_added: None,

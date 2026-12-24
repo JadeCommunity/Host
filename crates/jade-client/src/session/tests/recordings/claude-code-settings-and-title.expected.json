@@ -7,6 +7,7 @@
 		"title": "Jade Test Title",
 		"state": "active",
 		"waitingForPerson": false,
+		"settlesAfterTurn": false,
 		"createdAt": 1781000000000,
 		"updatedAt": 1781000002000,
 		"linesAdded": 0,

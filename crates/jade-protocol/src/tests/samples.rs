@@ -149,6 +149,7 @@ pub fn session() -> Session {
 		title: Some("List the files".to_owned()),
 		state: SessionState::Working,
 		waiting_for_person: true,
+		settles_after_turn: true,
 		error: Some(session_error()),
 		created_at: Timestamp(1_797_552_000_000),
 		updated_at: Timestamp(1_797_552_060_000),
@@ -182,6 +183,7 @@ pub fn sessions() -> Vec<Session> {
 				title: None,
 				state,
 				waiting_for_person: false,
+				settles_after_turn: false,
 				error: None,
 				..session()
 			};
@@ -661,9 +663,8 @@ pub fn session_snapshot() -> SessionSnapshot {
 	};
 }
 
-/// Updates of the parts of a session that have no list of samples of their
-/// own.
-fn session_part_updates() -> Vec<Update> {
+/// Updates of the details of a session, with every field and with few.
+fn session_details_updates() -> Vec<Update> {
 	let session = session_identifier;
 
 	return vec![
@@ -673,6 +674,7 @@ fn session_part_updates() -> Vec<Update> {
 			title: Some("Renamed".to_owned()),
 			state: Some(SessionState::Active),
 			waiting_for_person: Some(false),
+			settles_after_turn: Some(true),
 			error: Some(None),
 			updated_at: Some(Timestamp(1_797_552_120_000)),
 			lines_added: Some(90),
@@ -684,6 +686,7 @@ fn session_part_updates() -> Vec<Update> {
 			title: None,
 			state: None,
 			waiting_for_person: None,
+			settles_after_turn: None,
 			error: Some(Some(session_error())),
 			updated_at: None,
 			lines_added: None,
@@ -695,11 +698,21 @@ fn session_part_updates() -> Vec<Update> {
 			title: None,
 			state: None,
 			waiting_for_person: None,
+			settles_after_turn: None,
 			error: None,
 			updated_at: None,
 			lines_added: None,
 			lines_removed: None,
 		}),
+	];
+}
+
+/// Updates of the parts of a session that have no list of samples of their
+/// own.
+fn session_part_updates() -> Vec<Update> {
+	let session = session_identifier;
+
+	return vec![
 		Update::SessionMessage(MessageUpdate {
 			session: session(),
 			message: MessageIdentifier::new("message-0"),
@@ -770,7 +783,8 @@ fn session_part_updates() -> Vec<Update> {
 /// One update of every kind, and one of a kind this version does not know.
 pub fn updates() -> Vec<Update> {
 	let session = session_identifier;
-	let mut updates = session_part_updates();
+	let mut updates = session_details_updates();
+	updates.extend(session_part_updates());
 
 	updates.extend(stop_reasons().into_iter().map(|stop_reason| {
 		return Update::SessionTurn(TurnUpdate {

@@ -110,6 +110,7 @@ fn apply_details(details: &mut Session, update: SessionDetailsUpdate) -> bool {
 
 	changed |= replace_given(&mut details.state, update.state);
 	changed |= replace_given(&mut details.waiting_for_person, update.waiting_for_person);
+	changed |= replace_given(&mut details.settles_after_turn, update.settles_after_turn);
 
 	// `null` clears the error, which is a value of its own.
 	changed |= replace_given(&mut details.error, update.error);

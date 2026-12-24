@@ -326,6 +326,7 @@ impl Host {
 			title: None,
 			state: SessionState::Active,
 			waiting_for_person: false,
+			settles_after_turn: false,
 			error: None,
 			created_at: Timestamp(1_797_552_000_000),
 			updated_at: Timestamp(1_797_552_000_000),

@@ -2788,6 +2788,11 @@
 					],
 					"description": "The project the session belongs to (D-0045). Absent, the session has no\nproject, and its agent runs in a folder that the host made for this\nsession alone (D-0143)."
 				},
+				"settlesAfterTurn": {
+					"default": false,
+					"description": "Whether the session settles when its turn ends, because the person\nsettled it while the turn runs (D-0041). Only a session with a turn has\nit set, and `session/bring_back` takes it away. The host forgets it when\nit stops without ending the turn, and the session is active then.",
+					"type": "boolean"
+				},
 				"state": {
 					"$ref": "#/$defs/SessionState"
 				},
@@ -2816,6 +2821,24 @@
 				"updatedAt"
 			],
 			"type": "object"
+		},
+		"SessionBringBackError": {
+			"description": "The errors of `session/bring_back`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
 		},
 		"SessionCancelError": {
 			"description": "The errors of `session/cancel`.",
@@ -3066,6 +3089,12 @@
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
 				},
+				"settlesAfterTurn": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
 				"state": {
 					"anyOf": [
 						{
@@ -3219,7 +3248,7 @@
 			]
 		},
 		"SessionParameters": {
-			"description": "The parameters of the methods that name only a session: `session/open`,\n`session/close`, `session/cancel`, `session/settle` and\n`session/delete`.",
+			"description": "The parameters of the methods that name only a session: `session/open`,\n`session/close`, `session/cancel`, `session/settle`,\n`session/bring_back` and `session/delete`.",
 			"properties": {
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -5569,6 +5598,18 @@
 			},
 			"params": {
 				"$ref": "#/$defs/QuestionAnswerParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"session/bring_back": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/SessionBringBackError"
+			},
+			"params": {
+				"$ref": "#/$defs/SessionParameters"
 			},
 			"result": {
 				"type": "null"

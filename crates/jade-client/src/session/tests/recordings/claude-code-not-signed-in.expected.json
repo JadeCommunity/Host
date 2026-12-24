@@ -6,6 +6,7 @@
 		"project": "project-1",
 		"state": "active",
 		"waitingForPerson": false,
+		"settlesAfterTurn": false,
 		"error": {
 			"message": "Claude Code is not signed in. Sign in on the host with `claude auth login`, then refresh the agents."
 		},

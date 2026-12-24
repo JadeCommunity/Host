@@ -55,6 +55,7 @@ pub use self::method::ProjectRenameError;
 pub use self::method::ProjectRenameParameters;
 pub use self::method::QuestionAnswerError;
 pub use self::method::QuestionAnswerParameters;
+pub use self::method::SessionBringBackError;
 pub use self::method::SessionCancelError;
 pub use self::method::SessionCloseError;
 pub use self::method::SessionCreateError;

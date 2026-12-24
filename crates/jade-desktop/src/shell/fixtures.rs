@@ -178,6 +178,7 @@ pub fn session(identifier: &str, title: &str) -> Session {
 		title: Some(title.to_owned()),
 		state: SessionState::Active,
 		waiting_for_person: false,
+		settles_after_turn: false,
 		error: None,
 		created_at: minutes_ago(60),
 		updated_at: minutes_ago(12),

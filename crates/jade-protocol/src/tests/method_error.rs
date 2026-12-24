@@ -20,6 +20,7 @@ use crate::ProtocolVersion;
 use crate::QuestionAnswerError;
 use crate::QuestionIdentifier;
 use crate::QuestionStatus;
+use crate::SessionBringBackError;
 use crate::SessionCancelError;
 use crate::SessionCloseError;
 use crate::SessionCreateError;
@@ -144,6 +145,12 @@ fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() 
 
 	assert_errors_round_trip(vec![(
 		SessionSettleError::from(session_not_found()),
+		error_code::SESSION_NOT_FOUND,
+		"sessionNotFound",
+	)])?;
+
+	assert_errors_round_trip(vec![(
+		SessionBringBackError::from(session_not_found()),
 		error_code::SESSION_NOT_FOUND,
 		"sessionNotFound",
 	)])?;

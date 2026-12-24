@@ -52,6 +52,7 @@ pub fn generate() -> String {
 	describe::<method::SessionCancel>(&mut generator, &mut methods);
 	describe::<method::SessionSetConfigurationOption>(&mut generator, &mut methods);
 	describe::<method::SessionSettle>(&mut generator, &mut methods);
+	describe::<method::SessionBringBack>(&mut generator, &mut methods);
 	describe::<method::SessionDelete>(&mut generator, &mut methods);
 	describe::<method::PermissionAnswer>(&mut generator, &mut methods);
 	describe::<method::QuestionAnswer>(&mut generator, &mut methods);

@@ -602,6 +602,8 @@ impl Row {
 			state: SessionState::from(self.state),
 			// Only a running agent asks the person, and none runs yet.
 			waiting_for_person: false,
+			// Only a session with a turn settles when it ends.
+			settles_after_turn: false,
 			error,
 			created_at: Timestamp(self.created_at),
 			updated_at: Timestamp(self.updated_at),

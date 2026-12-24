@@ -6,6 +6,7 @@
 		"project": "project-1",
 		"state": "active",
 		"waitingForPerson": false,
+		"settlesAfterTurn": false,
 		"createdAt": 1781000000000,
 		"updatedAt": 1781000010000,
 		"linesAdded": 0,
