@@ -21,12 +21,15 @@ use jade_host::plugin::SessionStart;
 use jade_host::plugin::SignIn;
 use jade_host::plugin::VersionSupport;
 use jade_protocol::AgentIdentifier;
+use jade_protocol::ImageMediaType;
 use jade_protocol::Plan;
 use jade_protocol::PromptContent;
+use jade_protocol::PromptImage;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
 use jade_protocol::Update;
+use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
@@ -191,7 +194,7 @@ async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 	assert_eq!(launch.arguments, ["--mode", "rpc", "--no-session"]);
 	assert!(listing.input.ends_with(b"\n"), "the last command ends with a line feed");
 
-	let model = json!({ "id": "large", "provider": "example", "reasoning": true });
+	let model = json!({ "id": "large", "provider": "example", "reasoning": true, "input": ["text", "image"] });
 	let state = json!({ "type": "response", "command": "get_state", "success": true, "data": { "model": model, "thinkingLevel": "low" } });
 	let models = json!({ "type": "response", "command": "get_available_models", "success": true, "data": { "models": [model] } });
 	let mut offers = Vec::new();
@@ -212,6 +215,7 @@ async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 
 	assert_eq!(offer.models[0].value, "example/large");
 	assert_eq!(offer.models[0].default_effort.as_deref(), Some("low"));
+	assert!(offer.models[0].images.is_some(), "the model takes images");
 	assert_eq!((offer.modes.len(), offer.default_mode.as_ref()), (0, None), "Pi has no modes");
 }
 
@@ -241,7 +245,8 @@ async fn driver_starts_pi_and_translates_what_it_prints() {
 	assert_eq!(launch.arguments, ["--mode", "rpc"]);
 	assert_eq!(launch.actions.len(), 4);
 
-	let prompt = vec![PromptContent::Text(TextContent::new("Say hello."))];
+	let image = PromptImage { media_type: ImageMediaType::Png, data: "AAAA".to_owned() };
+	let prompt = vec![PromptContent::Text(TextContent::new("Say hello.")), PromptContent::Image(image)];
 	let command = DriverCommand::Prompt(prompt);
 
 	let actions = tokio::time::timeout(LIMIT, plugin.on_command(&session, &command))
@@ -249,7 +254,14 @@ async fn driver_starts_pi_and_translates_what_it_prints() {
 		.expect("the call ends in time")
 		.expect("the driver takes the prompt");
 
-	assert!(matches!(actions.as_slice(), [DriverAction::Write(_)]));
+	let [DriverAction::Write(bytes)] = actions.as_slice() else {
+		panic!("the prompt goes to Pi: {actions:?}");
+	};
+
+	let written: Value = serde_json::from_slice(bytes).expect("the driver writes JSON");
+
+	assert_eq!(written["message"], "Say hello.");
+	assert_eq!(written["images"], json!([{ "type": "image", "data": "AAAA", "mimeType": "image/png" }]));
 
 	let line =
 		r#"{"type":"message_start","message":{"role":"assistant","content":[],"stopReason":"pending","timestamp":5}}"#;

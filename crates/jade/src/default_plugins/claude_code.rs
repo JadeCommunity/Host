@@ -22,9 +22,11 @@ use jade_host::plugin::SignIn;
 use jade_host::plugin::VersionSupport;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
+use jade_protocol::ImageMediaType;
 use jade_protocol::PermissionOptionIdentifier;
 use jade_protocol::Plan;
 use jade_protocol::PromptContent;
+use jade_protocol::PromptImage;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
@@ -209,6 +211,7 @@ async fn claude_code_lists_its_models_and_its_permission_modes() {
 	assert_eq!(nothing, None);
 	assert_eq!(offer.models[0].value, "default");
 	assert_eq!(offer.models[0].default_effort.as_deref(), Some("high"));
+	assert!(offer.models[0].images.is_some(), "the model takes images");
 	assert_eq!(offer.default_mode.as_deref(), Some("plan"));
 }
 
@@ -234,14 +237,38 @@ async fn claude_code_asks_the_person_before_it_runs_a_command() {
 	let launch = within(plugin.start_session(&start)).await.expect("the session starts");
 
 	assert_eq!(launch.arguments[launch.arguments.len() - 4..], ["--resume", "claude-1", "--permission-mode", "plan"]);
+	assert!(
+		launch
+			.arguments
+			.windows(2)
+			.any(|pair| return pair == ["--thinking-display", "summarized"]),
+		"{:?}",
+		launch.arguments
+	);
+
 	assert_eq!(launch.environment.get("CLAUDE_CODE_ENABLE_TODO_TOOLS").map(String::as_str), Some("1"));
 
-	let prompt = DriverCommand::Prompt(vec![PromptContent::Text(TextContent::new("List the files."))]);
+	let image = PromptImage { media_type: ImageMediaType::Png, data: "AAAA".to_owned() };
+	let prompt = DriverCommand::Prompt(vec![
+		PromptContent::Image(image),
+		PromptContent::Text(TextContent::new("List the files.")),
+	]);
+
 	let prompted = within(plugin.on_command(&session, &prompt))
 		.await
 		.expect("the prompt translates");
 
-	assert!(matches!(prompted.as_slice(), [DriverAction::Write(_)]), "{prompted:?}");
+	let [DriverAction::Write(bytes)] = prompted.as_slice() else {
+		panic!("the prompt goes to Claude Code: {prompted:?}");
+	};
+
+	let written: Value = serde_json::from_slice(bytes).expect("the driver writes JSON");
+	let source = json!({ "type": "base64", "media_type": "image/png", "data": "AAAA" });
+
+	assert_eq!(
+		written["message"]["content"],
+		json!([{ "type": "image", "source": source }, { "type": "text", "text": "List the files." }])
+	);
 
 	let input = json!({ "command": "ls" });
 	let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": input });
