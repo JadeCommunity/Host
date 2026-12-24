@@ -5201,6 +5201,17 @@
 					},
 					"type": "array"
 				},
+				"parent": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ToolCallIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The tool call that this one runs in, such as a script that calls tools or\na call that started another agent (T-0181). Left out for a tool that the\nagent of the session called itself."
+				},
 				"status": {
 					"$ref": "#/$defs/ToolCallStatus"
 				},
@@ -5254,6 +5265,10 @@
 					"description": "Fetches something from the network."
 				},
 				{
+					"const": "runTools",
+					"description": "Only runs other tools, as a script that calls them. Each of them is a tool call of its own, whose `parent` is this one (T-0181)."
+				},
+				{
 					"const": "other",
 					"description": "Anything else."
 				},
@@ -5269,6 +5284,7 @@
 							"execute",
 							"think",
 							"fetch",
+							"runTools",
 							"other"
 						]
 					},
@@ -5320,7 +5336,7 @@
 			"description": "How far a tool call got."
 		},
 		"ToolCallUpdate": {
-			"description": "The update of kind `session/toolCall`: adds a tool call, or changes one\n(D-0040). The first update of an identifier adds the tool call.\n\nA field left out stays as it was. On a new tool call it takes its default:\nan empty title, the category `other`, the status `pending`, and no content or\nlocations. A field given replaces the old value.",
+			"description": "The update of kind `session/toolCall`: adds a tool call, or changes one\n(D-0040). The first update of an identifier adds the tool call.\n\nA field left out stays as it was. On a new tool call it takes its default:\nno parent, an empty title, the category `other`, the status `pending`, and no\ncontent or locations. A field given replaces the old value.",
 			"properties": {
 				"category": {
 					"anyOf": [
@@ -5349,6 +5365,17 @@
 						"array",
 						"null"
 					]
+				},
+				"parent": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ToolCallIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The tool call that this one runs in, as in `ToolCall`."
 				},
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"

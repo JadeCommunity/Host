@@ -323,6 +323,7 @@ impl SessionContent {
 
 		let mut tool_call = ToolCall {
 			identifier: update.tool_call.clone(),
+			parent: None,
 			title: String::new(),
 			category: ToolCallCategory::Other,
 			status: ToolCallStatus::Pending,
@@ -441,6 +442,10 @@ fn upsert_turn_times(list: &mut Vec<TurnTimes>, times: &TurnTimes) {
 }
 
 fn change_tool_call(tool_call: &mut ToolCall, update: &ToolCallUpdate) {
+	if let Some(parent) = &update.parent {
+		tool_call.parent = Some(parent.clone());
+	}
+
 	if let Some(title) = &update.title {
 		tool_call.title.clone_from(title);
 	}

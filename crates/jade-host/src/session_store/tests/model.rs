@@ -95,6 +95,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 	content.apply(&Update::SessionToolCall(ToolCallUpdate {
 		session: SessionIdentifier::new("model"),
 		tool_call: ToolCallIdentifier::new("read"),
+		parent: Some(ToolCallIdentifier::new("script")),
 		title: Some("Read a file".to_owned()),
 		category: None,
 		status: None,
@@ -105,6 +106,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 	content.apply(&Update::SessionToolCall(ToolCallUpdate {
 		session: SessionIdentifier::new("model"),
 		tool_call: ToolCallIdentifier::new("read"),
+		parent: None,
 		title: None,
 		category: None,
 		status: Some(ToolCallStatus::Completed),
@@ -118,6 +120,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 		panic!("the transcript holds the tool call: {:?}", snapshot.transcript);
 	};
 
+	assert_eq!(tool_call.parent, Some(ToolCallIdentifier::new("script")));
 	assert_eq!(tool_call.title, "Read a file");
 	assert_eq!(tool_call.category, ToolCallCategory::Other);
 	assert_eq!(tool_call.status, ToolCallStatus::Completed);
