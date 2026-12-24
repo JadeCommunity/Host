@@ -164,7 +164,8 @@ impl Session {
 				input: QuestionInput::Choice(ChoiceInput {
 					options: labels.iter().enumerate().map(question_option).collect(),
 					multiple: question.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
-					takes_text: false,
+					// Claude Code tells the model that the client adds an option for another answer.
+					takes_text: true,
 				}),
 				status: QuestionStatus::Pending,
 				answer: None,

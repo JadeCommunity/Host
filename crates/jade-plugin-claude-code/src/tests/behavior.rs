@@ -577,14 +577,18 @@ fn a_call_with_several_questions_goes_back_to_claude_code_when_each_has_an_answe
 			jade_protocol::QuestionOptionIdentifier::new("0"),
 			jade_protocol::QuestionOptionIdentifier::new("2"),
 		],
-		text: None,
+		text: Some("Fig".to_owned()),
 	});
 
 	let actions = session.on_command(Command::AnswerQuestion { question: "request-1:0".to_owned(), answer: first });
 
 	assert_eq!(actions, [], "Claude Code waits for the second answer");
 
-	let second = QuestionAnswer::Text(jade_protocol::TextAnswer { text: "Coffee".to_owned() });
+	let second = QuestionAnswer::Choice(jade_protocol::ChoiceAnswer {
+		options: Vec::new(),
+		text: Some("Coffee, but only before noon".to_owned()),
+	});
+
 	let actions = session.on_command(Command::AnswerQuestion { question: "request-1:1".to_owned(), answer: second });
 
 	let [Action::Write(frame)] = actions.as_slice() else {
@@ -593,7 +597,7 @@ fn a_call_with_several_questions_goes_back_to_claude_code_when_each_has_an_answe
 
 	assert_eq!(
 		frame.pointer("/response/response/updatedInput/answers"),
-		Some(&json!({ "Which fruit?": "Apple, Plum", "Which drink?": "Coffee" }))
+		Some(&json!({ "Which fruit?": "Apple, Plum, Fig", "Which drink?": "Coffee, but only before noon" }))
 	);
 }
 

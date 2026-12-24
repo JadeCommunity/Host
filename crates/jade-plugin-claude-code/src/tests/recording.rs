@@ -87,6 +87,24 @@ pub fn play(name: &str) -> Vec<Step> {
 	return steps;
 }
 
+/// A session that played the events of a recording before the first one that
+/// holds `member`.
+pub fn play_until(name: &str, member: &str) -> Session {
+	let text = fs::read_to_string(path(name)).expect("the recording exists");
+	let mut session = Session::new("session-1");
+
+	let events = text
+		.lines()
+		.map(|line| return serde_json::from_str::<Value>(line).expect("an event is JSON"))
+		.take_while(|event| return event.pointer(member).is_none());
+
+	for event in events {
+		apply(&mut session, &event);
+	}
+
+	return session;
+}
+
 fn apply(session: &mut Session, event: &Value) -> Vec<Action> {
 	if let Some(start) = event.get("start") {
 		return start_session(session, start).actions;
