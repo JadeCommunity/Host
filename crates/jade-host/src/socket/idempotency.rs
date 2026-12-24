@@ -6,6 +6,8 @@ use jade_protocol::error_code;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::hash::BuildHasher;
+use std::hash::RandomState;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -18,7 +20,11 @@ type Outcome = Result<Value, ErrorObject>;
 
 struct Entry {
 	method: String,
-	parameters: Option<Value>,
+
+	/// The hash of the parameters, which tells a retry from another request. The
+	/// parameters themselves can hold megabytes of images (T-0022).
+	parameters: u64,
+
 	outcome: watch::Receiver<Option<Outcome>>,
 }
 
@@ -37,11 +43,12 @@ struct Entries {
 pub(super) struct IdempotencyStore {
 	entries: Mutex<Entries>,
 	capacity: usize,
+	hasher: RandomState,
 }
 
 impl IdempotencyStore {
 	pub(super) fn new(capacity: usize) -> Self {
-		return Self { entries: Mutex::new(Entries::default()), capacity: capacity.max(1) };
+		return Self { entries: Mutex::new(Entries::default()), capacity: capacity.max(1), hasher: RandomState::new() };
 	}
 
 	#[cfg(test)]
@@ -80,10 +87,11 @@ impl IdempotencyStore {
 		caller: Caller,
 		handler: Handler,
 	) -> Result<watch::Receiver<Option<Outcome>>, ErrorObject> {
+		let hash = self.hasher.hash_one(&parameters);
 		let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
 
 		if let Some(entry) = entries.by_key.get(&key) {
-			if entry.method != method || entry.parameters != parameters {
+			if entry.method != method || entry.parameters != hash {
 				return Err(ErrorObject::new(
 					error_code::IDEMPOTENCY_KEY_REUSED,
 					"the idempotency key belongs to a different request",
@@ -94,7 +102,7 @@ impl IdempotencyStore {
 		}
 
 		let (sender, receiver) = watch::channel(None);
-		let entry = Entry { method: method.to_owned(), parameters: parameters.clone(), outcome: receiver.clone() };
+		let entry = Entry { method: method.to_owned(), parameters: hash, outcome: receiver.clone() };
 
 		entries.by_key.insert(key.clone(), Arc::new(entry));
 		entries.oldest_first.push_back(key);
