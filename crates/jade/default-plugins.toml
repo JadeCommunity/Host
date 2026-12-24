@@ -1,15 +1,16 @@
-# The default plugins that the jade binary carries (D-0084).
+# The default plugins that the jade binary carries (D-0084), from a release of the Plugins repository (D-0110).
 #
-# Adding one is one entry. `package` is the Cargo package and the folder of the
-# plugin in `crates/`. The folder holds `plugin.toml`. The build adds the
-# component that `plugin.toml` names, built by `devenv tasks run host:plugins`.
-# `files` lists the other files that the manifest names, such as an icon, as
-# paths inside the folder.
+# To take another release, change the version and put here the hashes that SHA256SUMS of that release has. The build of
+# jade downloads each archive once, checks its hash and stops when it differs.
+#
+# The release also has jade-themes. It gets an entry here once the host loads themes (T-0121).
+
+version = "0.1.0"
 
 [[plugin]]
-package = "jade-plugin-claude-code"
-files = ["icon.svg"]
+identifier = "claude-code"
+sha256 = "17b90bfa2e5f2331361e1db4fa9df49692c5ac25bfb1765ba1ed0ce124e78171"
 
 [[plugin]]
-package = "jade-plugin-pi"
-files = ["icon.svg"]
+identifier = "pi"
+sha256 = "b72f77960ff49051dddcd1c7f4b8c2e97cb8c01001b57acf4d4c2b87c4bbc751"

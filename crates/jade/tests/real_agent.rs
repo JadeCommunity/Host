@@ -23,6 +23,7 @@
 
 use client::Client;
 use jade::default_plugins::DEFAULT_PLUGINS;
+use jade::default_plugins::RUNNER;
 use jade_host::agent::ListingOptions;
 use jade_host::agent::SessionOptions;
 use jade_host::agent::Sessions;
@@ -704,7 +705,7 @@ impl Host {
 		let plugins = PluginHost::load_with_defaults(
 			DEFAULT_PLUGINS,
 			None,
-			PluginOptions::new(PluginLimits::default(), environment.clone()),
+			PluginOptions::new(PluginLimits::default(), environment.clone()).with_runner(RUNNER),
 		)
 		.expect("the default plugins load");
 

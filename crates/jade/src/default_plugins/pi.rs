@@ -1,7 +1,12 @@
-//! The Pi plugin as the host runs it: the component from the binary, a `pi`
+//! The Pi plugin as the host runs it: the one that the binary carries, a `pi`
 //! program on a PATH that the test controls, and the calls of the host.
+//!
+//! Plugins plays the recordings of Pi through the plugin, in the runner of a
+//! pinned revision of Host. These tests show that it works in this one, under
+//! the limits of the host.
 
 use super::DEFAULT_PLUGINS;
+use super::RUNNER;
 use jade_host::configuration::Configuration;
 use jade_host::configuration::EnvironmentChanges;
 use jade_host::environment::CaptureOptions;
@@ -22,6 +27,7 @@ use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
 use jade_protocol::Update;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -49,7 +55,7 @@ fn host(path: &Path) -> PluginHost {
 	let host = PluginHost::load_with_defaults(
 		DEFAULT_PLUGINS,
 		None,
-		PluginOptions::new(PluginLimits::default(), environment(path)),
+		PluginOptions::new(PluginLimits::default(), environment(path)).with_runner(RUNNER),
 	)
 	.expect("the plugin host loads");
 
@@ -169,17 +175,10 @@ async fn pi_detection_runs_pi_with_the_variables_set_for_pi() {
 }
 
 #[tokio::test]
-async fn pi_lists_its_models_through_the_component_as_the_recording_expects() {
+async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 	let folder = folder_with_pi(Some("1.8.0"));
 	let host = host(folder.path());
 	let plugin = host.plugin("pi").expect("the plugin");
-
-	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../jade-plugin-pi/recordings/models.jsonl");
-	let steps: Vec<serde_json::Value> = fs::read_to_string(path)
-		.expect("the recording")
-		.lines()
-		.map(|line| return serde_json::from_str(line).expect("a step is JSON"))
-		.collect();
 
 	let listing = tokio::time::timeout(LIMIT, plugin.list_models("pi"))
 		.await
@@ -187,37 +186,37 @@ async fn pi_lists_its_models_through_the_component_as_the_recording_expects() {
 		.expect("the driver gives the listing");
 
 	let launch = plugin.listing_launch("pi", &listing).expect("the plugin declares the agent");
-	let input: Vec<serde_json::Value> = listing
-		.input
-		.split(|byte| return *byte == b'\n')
-		.filter(|command| return !command.is_empty())
-		.map(|command| return serde_json::from_slice(command).expect("each command is JSON"))
-		.collect();
 
 	assert_eq!(launch.program, "pi");
-	assert_eq!(serde_json::json!(launch.arguments), steps[0]["expect"]["arguments"]);
-	assert_eq!(serde_json::json!(input), steps[0]["expect"]["input"]);
+	assert_eq!(launch.arguments, ["--mode", "rpc", "--no-session"]);
 	assert!(listing.input.ends_with(b"\n"), "the last command ends with a line feed");
 
-	// The outputs go to the component in order, as in a run, since it reads the thinking level before the models.
-	for (index, step) in steps.iter().enumerate().skip(1) {
-		let offer = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &step["output"].to_string()))
+	let model = json!({ "id": "large", "provider": "example", "reasoning": true });
+	let state = json!({ "type": "response", "command": "get_state", "success": true, "data": { "model": model, "thinkingLevel": "low" } });
+	let models = json!({ "type": "response", "command": "get_available_models", "success": true, "data": { "models": [model] } });
+	let mut offers = Vec::new();
+
+	// The driver reads the thinking level before the models, so both lines go to the same instance.
+	for line in [state, models] {
+		let offer = tokio::time::timeout(LIMIT, plugin.on_listing_output("pi", &line.to_string()))
 			.await
 			.expect("the call ends in time")
 			.expect("the line translates");
 
-		if let Some(offer) = &offer {
-			assert_eq!((offer.modes.len(), offer.default_mode.as_ref()), (0, None), "Pi has no modes");
-		}
-
-		let listed = offer.map(|offer| return offer.models);
-
-		assert_eq!(serde_json::json!(listed), step["expect"], "step {}", index + 1);
+		offers.push(offer);
 	}
+
+	let [None, Some(offer)] = offers.as_slice() else {
+		panic!("the offer comes with the models: {offers:?}");
+	};
+
+	assert_eq!(offer.models[0].value, "example/large");
+	assert_eq!(offer.models[0].default_effort.as_deref(), Some("low"));
+	assert_eq!((offer.modes.len(), offer.default_mode.as_ref()), (0, None), "Pi has no modes");
 }
 
 #[tokio::test]
-async fn driver_of_the_component_starts_pi_and_translates_what_it_prints() {
+async fn driver_starts_pi_and_translates_what_it_prints() {
 	let folder = folder_with_pi(Some("1.8.0"));
 	let host = host(folder.path());
 	let plugin = host.plugin("pi").expect("the plugin");

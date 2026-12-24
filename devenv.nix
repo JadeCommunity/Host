@@ -23,10 +23,10 @@ let
   '';
   # All features, so that the tests of the code behind a feature run. They include the tests that run without it.
   # nextest runs each test in its own process and the test binaries side by side (.config/nextest.toml). It does not run
-  # doc-tests, so Cargo runs them after it. The libraries of jade-plugin-claude-code and of jade-runner are only a cdylib,
-  # which cannot have doc-tests, and Cargo warns about it in a --workspace run even with `doctest = false` (T-0089).
+  # doc-tests, so Cargo runs them after it. The library of jade-runner is only a cdylib, which cannot have doc-tests, and
+  # Cargo warns about it in a --workspace run even with `doctest = false` (T-0089).
   nextestRun = [ "cargo" "gc" "nextest" "run" "--workspace" "--all-features" ];
-  docTests = [ "cargo" "gc" "test" "--workspace" "--exclude" "jade-plugin-claude-code" "--exclude" "jade-runner" "--all-features" "--doc" ];
+  docTests = [ "cargo" "gc" "test" "--workspace" "--exclude" "jade-runner" "--all-features" "--doc" ];
   # A C compiler for wasm32-wasip2, in the layout of the WASI SDK, which is where rquickjs-sys looks for one. It only
   # compiles QuickJS: Rust links it, with the libc of its own target, so the sysroot needs the headers alone. nixpkgs
   # has them for wasip1. QuickJS uses the part of libc that both have, and clang looks in the folder of its target.
@@ -43,7 +43,7 @@ in
     host-tasks = ./skills/host-tasks;
   };
 
-  # The default plugins are WebAssembly components, and they build for this target (D-0032).
+  # The runner of the plugins in JavaScript is a WebAssembly component (D-0112), and so are the plugins of the tests.
   languages.rust.targets = [ "wasm32-wasip2" ];
 
   # Without it, the build script of rquickjs-sys downloads the WASI SDK, about 110 MB, for each target directory (T-0098).
@@ -58,7 +58,7 @@ in
 
   tasks."host:lint".exec = lintChecks;
   tasks."host:lint".cwd = toString ./.;
-  # Clippy runs the build script of jade, which embeds the components (D-0084).
+  # Clippy runs the build script of jade, which embeds the plugins and their runner (D-0084).
   tasks."host:lint".after = [ "host:plugins" ];
 
   tasks."host:test".exec = ''
@@ -126,10 +126,9 @@ in
         if (basename(file) === ".DS_Store" || /^[^/]+\.md$/.test(file) || file.startsWith(".github/")) continue;
 
         // Anything else outside a crate, such as Cargo.lock, wit, test-plugins or devenv.nix, can change every test. So
-        // can a plugin and the runner: jade embeds the components, and the tests of other crates run them and read the
-        // recordings of the plugins, which Cargo's graph does not show.
+        // can the runner: jade embeds it, and the tests of other crates run it, which Cargo's graph does not show.
         const name = folders.get(file.match(/^crates\/[^/]+/)?.[0] ?? "");
-        if (name === undefined || name === "jade-runner" || name.startsWith("jade-plugin-")) return "all";
+        if (name === undefined || name === "jade-runner") return "all";
 
         changed.add(name);
       }
@@ -162,18 +161,14 @@ in
   tasks."host:schema".exec = "cargo gc run --quiet --package jade-protocol --example schema";
   tasks."host:schema".cwd = toString ./.;
 
-  # Builds the components of the default plugins, which crates/jade/default-plugins.toml lists, and the runner of the
-  # plugins in JavaScript. The build of jade embeds them (D-0084, D-0112), and stops with a message that names this task
-  # when one is missing.
-  # --input profile=release builds them for a release build of jade.
-  # The build strips the debug information and remaps the paths of this machine, because the components end up in the binary.
-  tasks."host:plugins".package = pkgs.bun;
-  tasks."host:plugins".cwd = toString ./.;
-  tasks."host:plugins".exec = ''
-    const defaults = Bun.TOML.parse(await Bun.file("crates/jade/default-plugins.toml").text()) as { plugin: { package: string }[] };
-
+  # Builds the runner of the plugins in JavaScript, which the build of jade embeds (D-0112). That build stops with a message
+  # that names this task when it is missing.
+  # --input profile=release builds it for a release build of jade.
+  # The build strips the debug information and remaps the paths of this machine, because the component ends up in the binary.
+  tasks."host:runner".package = pkgs.bun;
+  tasks."host:runner".cwd = toString ./.;
+  tasks."host:runner".exec = ''
     const { profile } = JSON.parse(process.env.DEVENV_TASK_INPUT ?? "{}");
-    const packages = [...defaults.plugin.map((entry) => entry.package), "jade-runner"].flatMap((name) => ["--package", name]);
     const options = profile === "release" ? ["--release"] : [];
 
     const sysroot = Bun.spawnSync(["rustc", "--print", "sysroot"]).stdout.toString().trim();
@@ -186,8 +181,27 @@ in
       "--remap-path-prefix=" + sysroot + "=/sysroot",
     ].join(" ");
 
-    const command = ["cargo", "gc", "build", "--target", "wasm32-wasip2", ...options, ...packages];
+    const command = ["cargo", "gc", "build", "--target", "wasm32-wasip2", ...options, "--package", "jade-runner"];
     const result = Bun.spawnSync(command, { env: { ...process.env, RUSTFLAGS: flags }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     process.exit(result.exitCode ?? 1);
   '';
+
+  # Downloads the default plugins of the release that crates/jade/default-plugins.toml pins, and checks their hashes. The
+  # build of jade does the same when one is missing, so after this task it needs no network.
+  tasks."host:plugins".exec = "cargo gc run --quiet --package jade-default-plugins -- crates/jade/default-plugins.toml target/default-plugins";
+  tasks."host:plugins".cwd = toString ./.;
+  tasks."host:plugins".after = [ "host:runner" ];
+
+  # Builds jade with the plugins of a checkout of Plugins as they are now, for work on both at once. The checkout is the one
+  # of the Jade workspace, or the one of --input plugins=<folder>. The next build of jade takes the release again.
+  tasks."host:local-plugins".exec = ''
+    plugins="$(${pkgs.lib.getExe pkgs.jq} --raw-output '.plugins // "../Plugins"' <<< "''${DEVENV_TASK_INPUT:-null}")"
+    plugins="$(cd "$plugins" && pwd)"
+
+    (cd "$plugins" && devenv tasks run plugins:archives)
+    JADE_PLUGIN_ARCHIVES="$plugins/dist/release" cargo gc build --package jade
+  '';
+  tasks."host:local-plugins".cwd = toString ./.;
+  tasks."host:local-plugins".after = [ "host:runner" ];
+  tasks."host:local-plugins".showOutput = true;
 }

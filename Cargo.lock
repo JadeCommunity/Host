@@ -800,6 +800,7 @@ name = "jade"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "jade-default-plugins",
  "jade-host",
  "jade-protocol",
  "rustix",
@@ -807,7 +808,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
- "toml",
 ]
 
 [[package]]
@@ -841,28 +841,6 @@ dependencies = [
  "toml",
  "wasmtime",
  "wasmtime-wasi",
-]
-
-[[package]]
-name = "jade-plugin-claude-code"
-version = "0.1.0"
-dependencies = [
- "jade-protocol",
- "semver",
- "serde",
- "serde_json",
- "wit-bindgen",
-]
-
-[[package]]
-name = "jade-plugin-pi"
-version = "0.1.0"
-dependencies = [
- "jade-protocol",
- "semver",
- "serde",
- "serde_json",
- "wit-bindgen",
 ]
 
 [[package]]

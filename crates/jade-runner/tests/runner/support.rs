@@ -1,5 +1,5 @@
 //! A host for the runner, without the rest of Jade: it instantiates the
-//! component that `host:plugins` built, and keeps what the runner reports.
+//! component that `host:runner` built, and keeps what the runner reports.
 
 use bindings::Runner;
 use bindings::exports::jade::host::agents::Status;
@@ -252,11 +252,11 @@ impl Plugin {
 	}
 }
 
-/// Where `devenv tasks run host:plugins` leaves the component.
+/// Where `devenv tasks run host:runner` leaves the component.
 fn component() -> impl AsRef<Path> {
 	let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("../wasm32-wasip2/debug/jade_runner.wasm");
 
-	assert!(path.is_file(), "{} is missing. Build it with `devenv tasks run host:plugins`", path.display());
+	assert!(path.is_file(), "{} is missing. Build it with `devenv tasks run host:runner`", path.display());
 
 	return path;
 }
