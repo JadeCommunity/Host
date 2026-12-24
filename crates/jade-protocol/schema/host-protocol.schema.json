@@ -747,7 +747,7 @@
 				{
 					"allOf": [
 						{
-							"$ref": "#/$defs/TextContent"
+							"$ref": "#/$defs/ThinkingContent"
 						},
 						{
 							"properties": {
@@ -1552,7 +1552,7 @@
 			"description": "A JSON-RPC 2.0 message."
 		},
 		"MessageChunk": {
-			"description": "The update of kind `session/messageChunk`: a piece of a message that is\nstill streaming. It adds the message when it does not exist yet.\n\nA chunk appends to the message. When the last block of the message has the\nsame type as the chunk, and both are text or thinking, the chunk's text\ngoes at the end of that block. Otherwise the chunk becomes a new block.",
+			"description": "The update of kind `session/messageChunk`: a piece of a message that is\nstill streaming. It adds the message when it does not exist yet.\n\nA chunk appends to the message. When the last block of the message has the\nsame type as the chunk, and both are text or thinking, the chunk's text\ngoes at the end of that block, and a thought takes the end time of the chunk.\nOtherwise the chunk becomes a new block. `ContentBlock::append_to` does it.",
 			"properties": {
 				"content": {
 					"$ref": "#/$defs/ContentBlock"
@@ -5169,6 +5169,41 @@
 			},
 			"required": [
 				"value"
+			],
+			"type": "object"
+		},
+		"ThinkingContent": {
+			"description": "The reasoning that an agent shows while it works, with the time that it took\n(T-0181).\n\nThe host keeps the times, so a session that is opened again still has them. A\nthought that came whole, or from a host of before, has none.",
+			"properties": {
+				"endedAt": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Timestamp"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "When the last piece of the thought came. While the agent thinks, it grows\nwith each piece."
+				},
+				"startedAt": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Timestamp"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "When the agent started to think. A driver gives it with the first piece\nwhen its agent says so, because a provider can hold the text back until\nmuch of the thought is done. The host takes the time of the first piece\notherwise."
+				},
+				"text": {
+					"description": "The text of the thought, in Markdown.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
 			],
 			"type": "object"
 		},

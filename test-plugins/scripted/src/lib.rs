@@ -29,6 +29,8 @@
 //! - `{"type":"plan","entries":…}` gives the plan, with the entries of a `Plan`;
 //! - `{"type":"options","model":…}` gives the option `model`, `small` or `large`.
 //!   The member `images`, an `ImageSupport`, says which images `large` takes;
+//! - `{"type":"update","update":…}` gives the update of the session as it is, with
+//!   the session of the call;
 //! - `{"type":"image"}` adds a message with an image, which the host refuses;
 //! - `{"type":"ask"}` asks for permission, with the request `request` and its
 //!   option `allow`;
@@ -129,6 +131,7 @@ enum Output {
 	Done { reason: Option<StopReason> },
 	Plan { entries: Vec<PlanEntry> },
 	Options { model: String, images: Option<ImageSupport> },
+	Update { update: serde_json::Value },
 	Image,
 	Ask,
 	Question(AskedChoice),
@@ -339,6 +342,11 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 				session: identifier(),
 				configuration_options: vec![model_option(model, images)],
 			}))]
+		}
+		Output::Update { mut update } => {
+			update["session"] = json!(session);
+
+			vec![Action::Emit(update.to_string())]
 		}
 		Output::Image => vec![emit(&Update::SessionMessage(MessageUpdate {
 			session: identifier(),

@@ -21,9 +21,12 @@ use crate::StopReason;
 use crate::SubscriptionIdentifier;
 use crate::SubscriptionUpdate;
 use crate::TextContent;
+use crate::ThinkingContent;
+use crate::ToolCall;
 use crate::TurnState;
 use crate::TurnUpdate;
 use crate::Update;
+use crate::Usage;
 use crate::method::Method;
 use crate::method::SessionPrompt;
 use serde_json::json;
@@ -220,6 +223,34 @@ fn a_model_of_a_host_without_images_decodes_and_encodes_without_them() -> TestRe
 	assert_eq!(serde_json::to_value(&model)?, listed);
 	assert_eq!(choice.images, None);
 	assert_eq!(serde_json::to_value(&choice)?, listed);
+
+	return Ok(());
+}
+
+#[test]
+fn what_an_earlier_host_kept_of_a_session_decodes_and_encodes_the_same() -> TestResult {
+	let usage = json!({ "usedTokens": 12, "contextWindow": 200 });
+	let thought = json!({ "type": "thinking", "text": "Let me see" });
+	let tool_call = json!({
+		"identifier": "t1",
+		"title": "Run ls",
+		"category": "execute",
+		"status": "completed",
+		"content": [],
+		"locations": [],
+	});
+
+	let decoded_usage: Usage = serde_json::from_value(usage.clone())?;
+	let decoded_thought: ContentBlock = serde_json::from_value(thought.clone())?;
+	let decoded_tool_call: ToolCall = serde_json::from_value(tool_call.clone())?;
+
+	assert_eq!(decoded_usage.parts, []);
+	assert_eq!(decoded_thought, ContentBlock::Thinking(ThinkingContent::new("Let me see")));
+	assert_eq!(decoded_tool_call.parent, None);
+
+	assert_eq!(serde_json::to_value(&decoded_usage)?, usage);
+	assert_eq!(serde_json::to_value(&decoded_thought)?, thought);
+	assert_eq!(serde_json::to_value(&decoded_tool_call)?, tool_call);
 
 	return Ok(());
 }

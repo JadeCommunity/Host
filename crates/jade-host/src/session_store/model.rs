@@ -150,6 +150,17 @@ impl SessionContent {
 		return self.transcript.get(position);
 	}
 
+	/// The content of the message `identifier`, which is empty for one that the
+	/// transcript does not have.
+	pub fn message(&self, identifier: &MessageIdentifier) -> &[ContentBlock] {
+		let position = self.positions.get(&EntryKey::Message(identifier.clone()));
+
+		return match position.and_then(|position| return self.transcript.get(*position)) {
+			Some(TranscriptEntry::Message(message)) => &message.content,
+			_ => &[],
+		};
+	}
+
 	pub const fn extras(&self) -> &Extras {
 		return &self.extras;
 	}
@@ -295,7 +306,7 @@ impl SessionContent {
 
 		if let Some(position) = self.positions.get(&key).copied() {
 			if let Some(TranscriptEntry::Message(message)) = self.transcript.get_mut(position) {
-				append_block(&mut message.content, &chunk.content);
+				chunk.content.append_to(&mut message.content);
 			}
 
 			return Change::Entry(position);
@@ -420,16 +431,6 @@ pub fn encode(update: &Update) -> Payload {
 	// The updates of the session model hold strings, numbers, lists and
 	// objects with string keys, which serde_json always encodes.
 	return Payload::new(update).expect("an update of the session model encodes as JSON");
-}
-
-/// Appends a streamed block to the content of a message, as
-/// [`MessageChunk`] says: text joins text, and thinking joins thinking.
-fn append_block(content: &mut Vec<ContentBlock>, block: &ContentBlock) {
-	match (content.last_mut(), block) {
-		(Some(ContentBlock::Text(last)), ContentBlock::Text(piece))
-		| (Some(ContentBlock::Thinking(last)), ContentBlock::Thinking(piece)) => last.text.push_str(&piece.text),
-		_ => content.push(block.clone()),
-	}
 }
 
 /// Replaces the times of the turn that `times.prompt` started, or adds them

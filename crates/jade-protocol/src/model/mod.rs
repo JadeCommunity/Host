@@ -23,6 +23,7 @@ pub use self::content::ContentBlock;
 pub use self::content::MAXIMUM_PROMPT_LENGTH;
 pub use self::content::PromptContent;
 pub use self::content::TextContent;
+pub use self::content::ThinkingContent;
 pub use self::content::prompt_length;
 pub use self::diff::Diff;
 pub use self::diff::DiffUpdate;

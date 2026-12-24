@@ -51,7 +51,8 @@ pub struct MessageUpdate {
 ///
 /// A chunk appends to the message. When the last block of the message has the
 /// same type as the chunk, and both are text or thinking, the chunk's text
-/// goes at the end of that block. Otherwise the chunk becomes a new block.
+/// goes at the end of that block, and a thought takes the end time of the chunk.
+/// Otherwise the chunk becomes a new block. `ContentBlock::append_to` does it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageChunk {

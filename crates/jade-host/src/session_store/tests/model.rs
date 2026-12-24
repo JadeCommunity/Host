@@ -15,6 +15,7 @@ use jade_protocol::PermissionRequestUpdate;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionSnapshot;
 use jade_protocol::TextContent;
+use jade_protocol::ThinkingContent;
 use jade_protocol::ToolCallCategory;
 use jade_protocol::ToolCallIdentifier;
 use jade_protocol::ToolCallStatus;
@@ -35,7 +36,7 @@ fn thinking(text: &str) -> Update {
 		session: SessionIdentifier::new("model"),
 		message: MessageIdentifier::new("reply"),
 		role: MessageRole::Assistant,
-		content: ContentBlock::Thinking(TextContent::new(text)),
+		content: ContentBlock::Thinking(ThinkingContent::new(text)),
 	});
 }
 
@@ -69,7 +70,7 @@ fn chunks_join_the_last_block_of_the_same_type() {
 
 	assert_eq!(
 		reply.content,
-		[ContentBlock::Thinking(TextContent::new("Let me think")), ContentBlock::Text(TextContent::new("Hello"))]
+		[ContentBlock::Thinking(ThinkingContent::new("Let me think")), ContentBlock::Text(TextContent::new("Hello"))]
 	);
 }
 

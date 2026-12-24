@@ -176,6 +176,7 @@ pub use self::model::TextContent;
 pub use self::model::TextInput;
 pub use self::model::TextSettingControl;
 pub use self::model::TextSettingValue;
+pub use self::model::ThinkingContent;
 pub use self::model::Timestamp;
 pub use self::model::ToolCall;
 pub use self::model::ToolCallCategory;
