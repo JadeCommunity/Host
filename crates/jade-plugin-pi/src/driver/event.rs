@@ -213,6 +213,7 @@ impl Session {
 			title: Some(title),
 			state: None,
 			waiting_for_person: None,
+			settles_after_turn: None,
 			error: None,
 			updated_at: None,
 			lines_added: None,

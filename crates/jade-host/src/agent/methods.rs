@@ -17,6 +17,7 @@ use jade_protocol::method::Empty;
 use jade_protocol::method::NoError;
 use jade_protocol::method::PermissionAnswer;
 use jade_protocol::method::QuestionAnswer;
+use jade_protocol::method::SessionBringBack;
 use jade_protocol::method::SessionCancel;
 use jade_protocol::method::SessionClose;
 use jade_protocol::method::SessionCreate;
@@ -32,8 +33,8 @@ use jade_protocol::method::SessionSettle;
 ///
 /// The methods are `session/list`, `session/create`, `session/open`,
 /// `session/close`, `session/prompt`, `session/cancel`,
-/// `session/set_config_option`, `session/settle`, `session/delete`,
-/// `permission/answer` and `question/answer`. The topic of a session is
+/// `session/set_config_option`, `session/settle`, `session/bring_back`,
+/// `session/delete`, `permission/answer` and `question/answer`. The topic of a session is
 /// `session/<identifier>`, and the topic of the index is `index`.
 #[must_use]
 pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
@@ -77,6 +78,11 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	let router =
 		add_method::<SessionSettle, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
 			return async move { return sessions.settle(&parameters.session) };
+		});
+
+	let router =
+		add_method::<SessionBringBack, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
+			return async move { return sessions.bring_back(&parameters.session) };
 		});
 
 	let router =

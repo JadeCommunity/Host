@@ -161,6 +161,7 @@ impl SessionCache {
 			title: None,
 			state: None,
 			waiting_for_person: None,
+			settles_after_turn: None,
 			error: None,
 			updated_at: None,
 			lines_added: Some(lines.added),
@@ -321,6 +322,7 @@ impl SessionCache {
 			title: None,
 			state: None,
 			waiting_for_person: None,
+			settles_after_turn: None,
 			error: Some(Some(SessionError {
 				message: format!("the host could not save the session: {error}"),
 				standard_error: Vec::new(),

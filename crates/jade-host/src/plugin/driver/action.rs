@@ -37,8 +37,7 @@ pub enum DriverAction {
 	Stop,
 }
 
-const HOST_DETAILS: &str =
-	"the update sets the state of the session, whether it waits for the person or its error, which the host keeps";
+const HOST_DETAILS: &str = "the update sets the state of the session, whether it settles or waits for the person or its error, which the host keeps";
 
 /// Why the host refused an action, without the plugin and the position.
 struct Refusal {
@@ -145,7 +144,11 @@ fn check_update(update: &Update, session: &SessionIdentifier) -> Result<(), Stri
 fn updated_session(update: &Update) -> Result<&SessionIdentifier, String> {
 	return match update {
 		Update::SessionDetails(details) => {
-			if details.state.is_some() || details.waiting_for_person.is_some() || details.error.is_some() {
+			if details.state.is_some()
+				|| details.settles_after_turn.is_some()
+				|| details.waiting_for_person.is_some()
+				|| details.error.is_some()
+			{
 				return Err(HOST_DETAILS.to_owned());
 			}
 

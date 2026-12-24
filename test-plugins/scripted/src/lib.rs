@@ -289,6 +289,7 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 				title: None,
 				state: None,
 				waiting_for_person: None,
+				settles_after_turn: None,
 				error: None,
 				updated_at: None,
 				lines_added: None,

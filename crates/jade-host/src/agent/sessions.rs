@@ -34,6 +34,7 @@ use jade_protocol::PromptContent;
 use jade_protocol::QuestionAnswerError;
 use jade_protocol::QuestionAnswerParameters;
 use jade_protocol::Session;
+use jade_protocol::SessionBringBackError;
 use jade_protocol::SessionCancelError;
 use jade_protocol::SessionCloseError;
 use jade_protocol::SessionCreateError;
@@ -221,6 +222,7 @@ impl Sessions {
 			title: None,
 			state: SessionState::Active,
 			waiting_for_person: false,
+			settles_after_turn: false,
 			error: None,
 			created_at,
 			updated_at: created_at,
@@ -414,7 +416,8 @@ impl Sessions {
 	}
 
 	/// Marks a session as settled in the index (D-0069). When a turn runs, the
-	/// session settles when the turn ends. A prompt makes it active again.
+	/// session settles when the turn ends, and its details say so until then. A
+	/// prompt and [`bring_back`](Self::bring_back) make it active again.
 	///
 	/// # Errors
 	///
@@ -423,6 +426,21 @@ impl Sessions {
 		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
 
 		record.settle();
+
+		return Ok(());
+	}
+
+	/// Makes a settled session active again, with no prompt and no agent
+	/// (T-0146). A session that settles when its turn ends stays active then. On
+	/// any other session it changes nothing.
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier.
+	pub fn bring_back(&self, session: &SessionIdentifier) -> Result<(), SessionBringBackError> {
+		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+
+		record.bring_back();
 
 		return Ok(());
 	}

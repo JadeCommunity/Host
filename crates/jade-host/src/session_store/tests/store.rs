@@ -195,6 +195,7 @@ async fn the_index_keeps_the_details_of_a_session() {
 		title: Some("A title".to_owned()),
 		state: Some(SessionState::Settled),
 		waiting_for_person: Some(true),
+		settles_after_turn: Some(true),
 		error: None,
 		updated_at: Some(jade_protocol::Timestamp(5)),
 		lines_added: None,
@@ -209,7 +210,7 @@ async fn the_index_keeps_the_details_of_a_session() {
 	expected.updated_at = jade_protocol::Timestamp(5);
 
 	assert_eq!(stored.len(), 1);
-	assert_eq!(stored[0].details, expected, "the store does not keep whether a session waits");
+	assert_eq!(stored[0].details, expected, "the store does not keep what only a turn sets");
 	assert_eq!(stored[0].sequence, 1);
 	assert_eq!(host.index.list().sessions[0].title.as_deref(), Some("A title"));
 }

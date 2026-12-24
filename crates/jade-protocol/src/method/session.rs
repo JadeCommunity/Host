@@ -16,8 +16,8 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// The parameters of the methods that name only a session: `session/open`,
-/// `session/close`, `session/cancel`, `session/settle` and
-/// `session/delete`.
+/// `session/close`, `session/cancel`, `session/settle`,
+/// `session/bring_back` and `session/delete`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionParameters {
@@ -261,6 +261,9 @@ method_error! {
 
 /// `session/settle`: marks a session as settled in the index (D-0069,
 /// T-0011).
+///
+/// While a turn runs, the session settles when the turn ends, and
+/// `settlesAfterTurn` says so until then. `session/bring_back` undoes both.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettle;
 
@@ -276,6 +279,30 @@ impl Method for SessionSettle {
 method_error! {
 	/// The errors of `session/settle`.
 	pub enum SessionSettleError {
+		SessionNotFound,
+	}
+}
+
+/// `session/bring_back`: makes a settled session active again, without a
+/// prompt and without starting its agent (T-0146).
+///
+/// A session that settles when its turn ends stays active instead. On any other
+/// session it changes nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionBringBack;
+
+impl Method for SessionBringBack {
+	const NAME: &'static str = "session/bring_back";
+	const CHANGES_STATE: bool = true;
+
+	type Parameters = SessionParameters;
+	type Result = ();
+	type Error = SessionBringBackError;
+}
+
+method_error! {
+	/// The errors of `session/bring_back`.
+	pub enum SessionBringBackError {
 		SessionNotFound,
 	}
 }
