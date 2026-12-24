@@ -1,5 +1,6 @@
 use super::CaptureError;
 use super::CaptureOptions;
+use super::login::login_environment;
 use crate::process;
 use crate::process::RunFailure;
 use crate::process::RunLimits;
@@ -52,7 +53,7 @@ pub fn capture(
 		.or_else(|| return std::env::var_os("SHELL").map(PathBuf::from))
 		.ok_or(CaptureError::NoShell)?;
 
-	let output = run(&shell, options.timeout)?;
+	let output = run(&shell, &login_environment(&shell, service), options.timeout)?;
 
 	return parse(&output);
 }
@@ -60,9 +61,23 @@ pub fn capture(
 /// Runs the shell on a runtime of its own, in a thread of its own, so that the
 /// capture works whether or not the caller is inside a runtime. The shell runs
 /// in a process group that the runner ends at the limits.
-fn run(shell: &Path, timeout: Duration) -> Result<Vec<u8>, CaptureError> {
+///
+/// It starts in the home folder, as a new window of the terminal does. A tool
+/// that a startup file runs would otherwise read the settings of the folder
+/// that the host started in.
+fn run(shell: &Path, environment: &BTreeMap<String, String>, timeout: Duration) -> Result<Vec<u8>, CaptureError> {
 	let mut command = Command::new(shell);
-	command.args(arguments(&script())).stdout(Stdio::piped()).stderr(Stdio::null());
+
+	command
+		.args(arguments(&script()))
+		.env_clear()
+		.envs(environment)
+		.stdout(Stdio::piped())
+		.stderr(Stdio::null());
+
+	if let Some(home) = environment.get("HOME").filter(|home| return Path::new(home).is_dir()) {
+		command.current_dir(home);
+	}
 
 	let limits = RunLimits { timeout, output_bytes: OUTPUT_LIMIT };
 
