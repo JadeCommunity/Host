@@ -3,6 +3,7 @@ use super::identifier::random_identifier;
 use super::options::SessionOptions;
 use super::process::AgentProcess;
 use super::projects::ProjectFolders;
+use super::record::SessionPick;
 use super::record::SessionRecord;
 use super::record::Storage;
 use super::run::Answer;
@@ -54,6 +55,7 @@ use jade_protocol::SessionSettleError;
 use jade_protocol::SessionState;
 use jade_protocol::method::reason::AgentNotFound;
 use jade_protocol::method::reason::AgentNotReady;
+use jade_protocol::method::reason::ModeNotOffered;
 use jade_protocol::method::reason::ModelNotOffered;
 use jade_protocol::method::reason::ProjectFolderMissing;
 use jade_protocol::method::reason::ProjectNotFound;
@@ -180,8 +182,9 @@ impl Sessions {
 
 	/// Starts a session of `parameters.agent` in the folder of
 	/// `parameters.project`, or in a new folder of its own when they name no
-	/// project (D-0143), on the model of `parameters.model` when it names one,
-	/// and returns it once its agent's process runs.
+	/// project (D-0143), on the model of `parameters.model` and in the mode of
+	/// `parameters.mode` when it names them, and returns it once its agent's
+	/// process runs.
 	///
 	/// A failure after the checks, such as a plugin that fails or a program
 	/// that does not start, does not fail the call: the session shows the
@@ -192,8 +195,8 @@ impl Sessions {
 	/// Fails when no project has the identifier, when its folder is gone, when
 	/// no loaded plugin drives the agent, when the agent's program is not on the
 	/// host's PATH, when its plugin does not support the installed version, and
-	/// when the agent's list of models does not offer the model and the effort
-	/// (T-0078).
+	/// when the agent's list does not offer the model and the effort (T-0078), or
+	/// the mode (T-0152).
 	pub async fn create(&self, parameters: &SessionCreateParameters) -> Result<Session, SessionCreateError> {
 		let identifier = SessionIdentifier::new(random_identifier());
 
@@ -211,6 +214,12 @@ impl Sessions {
 
 		if let Some(choice) = &parameters.model {
 			check_offered(&self.inner.statuses.models(&parameters.agent), &parameters.agent, choice)?;
+		}
+
+		if let Some(mode) = &parameters.mode
+			&& !self.inner.statuses.offers_mode(&parameters.agent, mode)
+		{
+			return Err(ModeNotOffered { agent: parameters.agent.clone(), mode: mode.clone() }.into());
 		}
 
 		let created_at = now();
@@ -231,12 +240,13 @@ impl Sessions {
 		};
 
 		let plugin = agent.plugin.manifest().identifier.clone();
-		let record = SessionRecord::create(details, plugin, folder, &self.inner.storage);
+		let pick = SessionPick { model: parameters.model.clone(), mode: parameters.mode.clone() };
+		let record = SessionRecord::create(details, plugin, folder, pick, &self.inner.storage);
 
 		self.inner.lock_records().insert(identifier, Arc::clone(&record));
 
 		let guard = record.starting.lock().await;
-		self.start(&record, None, parameters.model.clone()).await;
+		self.start(&record, None).await;
 		drop(guard);
 
 		return Ok(record.details());
@@ -578,7 +588,7 @@ impl Sessions {
 
 		self.inner.check_ready(&agent, &details.agent).await?;
 
-		self.start(&record, details.agent_session, None).await;
+		self.start(&record, details.agent_session).await;
 		drop(guard);
 
 		// A start that failed shows its error on the session.
@@ -596,14 +606,9 @@ impl Sessions {
 	}
 
 	/// Starts the agent of `record`, with the agent's own session to resume,
-	/// or the model that the person picked for a new session. The caller holds
-	/// the record's `starting` lock.
-	async fn start(
-		&self,
-		record: &Arc<SessionRecord>,
-		agent_session: Option<AgentSessionIdentifier>,
-		model: Option<ModelChoice>,
-	) {
+	/// and with what the person picked for a session that has no options yet. The
+	/// caller holds the record's `starting` lock.
+	async fn start(&self, record: &Arc<SessionRecord>, agent_session: Option<AgentSessionIdentifier>) {
 		let inner = &self.inner;
 		let session = record.identifier();
 		let details = record.details();
@@ -629,6 +634,8 @@ impl Sessions {
 			return;
 		}
 
+		let SessionPick { model, mode } = record.start_pick();
+
 		let start = SessionStart {
 			session: session.clone(),
 			agent: details.agent.clone(),
@@ -636,6 +643,7 @@ impl Sessions {
 			agent_session,
 			plan: record.plan(),
 			model,
+			mode,
 		};
 
 		let launch = match plugin.start_session(&start).await {

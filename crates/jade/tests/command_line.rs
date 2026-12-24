@@ -202,6 +202,7 @@ async fn start_a_turn(client: &Client, folder: &Path) -> SessionIdentifier {
 			project: Some(project.identifier),
 			agent: AgentIdentifier::new("pi"),
 			model: None,
+			mode: None,
 		})
 		.await
 		.expect("the session is created");

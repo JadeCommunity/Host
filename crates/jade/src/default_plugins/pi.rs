@@ -226,6 +226,7 @@ async fn driver_of_the_component_starts_pi_and_translates_what_it_prints() {
 		agent_session: None,
 		plan: Plan::default(),
 		model: None,
+		mode: None,
 	};
 
 	let launch = tokio::time::timeout(LIMIT, plugin.start_session(&start))

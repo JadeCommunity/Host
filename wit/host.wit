@@ -182,10 +182,15 @@ interface driver {
         /// this version has no identifier.
         plan: string,
         /// The model that the person picked, from the models that the driver
-        /// listed, for a new session. Nothing for a session that resumes, or
-        /// when the person picked none, and the agent then starts on its own
+        /// listed. The host gives it until the driver has emitted the
+        /// configuration options of the session, and gives nothing after that,
+        /// or when the person picked none. The agent then starts on its own
         /// default.
         model: option<model-choice>,
+        /// The permission mode that the person picked, the value of one of the
+        /// modes that the driver listed (T-0152). The host gives it as it gives
+        /// `model`. The agent must be in the mode before its first turn.
+        mode: option<string>,
         /// Every setting that the manifest declares, with its value.
         settings: list<setting>,
     }

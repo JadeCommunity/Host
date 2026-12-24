@@ -16,6 +16,7 @@ use jade_protocol::ContentBlock;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::MessageUpdate;
+use jade_protocol::ModelChoice;
 use jade_protocol::Plan;
 use jade_protocol::PromptContent;
 use jade_protocol::SelectValue;
@@ -52,11 +53,23 @@ pub(super) struct SessionRecord {
 	plugin: String,
 	folder: PathBuf,
 	topic: Topic,
+	pick: SessionPick,
 	state: Mutex<RecordState>,
 
 	/// Held while an agent starts for the session, so that two clients that
 	/// open it at once start one agent.
 	pub starting: tokio::sync::Mutex<()>,
+}
+
+/// What the person picked for a new session, from what its agent offers. The
+/// host checked it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct SessionPick {
+	/// The model and its effort (T-0078).
+	pub model: Option<ModelChoice>,
+
+	/// The permission mode (T-0152).
+	pub mode: Option<String>,
 }
 
 struct RecordState {
@@ -70,8 +83,15 @@ pub(super) struct Storage {
 }
 
 impl SessionRecord {
-	/// A session that enters the index now, with an empty transcript.
-	pub(super) fn create(details: Session, plugin: String, folder: PathBuf, storage: &Storage) -> Arc<Self> {
+	/// A session that enters the index now, with an empty transcript, and
+	/// starts with `pick`.
+	pub(super) fn create(
+		details: Session,
+		plugin: String,
+		folder: PathBuf,
+		pick: SessionPick,
+		storage: &Storage,
+	) -> Arc<Self> {
 		return Arc::new_cyclic(|record| {
 			let topic = session_topic(record, 0, storage);
 
@@ -84,7 +104,7 @@ impl SessionRecord {
 				Arc::clone(&storage.index),
 			);
 
-			return Self::from_cache(cache, plugin, folder, topic);
+			return Self::from_cache(cache, plugin, folder, topic, pick);
 		});
 	}
 
@@ -101,7 +121,7 @@ impl SessionRecord {
 				Arc::clone(&storage.index),
 			);
 
-			return Self::from_cache(cache, stored.plugin, stored.folder, topic);
+			return Self::from_cache(cache, stored.plugin, stored.folder, topic, SessionPick::default());
 		});
 	}
 
@@ -396,12 +416,26 @@ impl SessionRecord {
 			.collect();
 	}
 
-	fn from_cache(cache: SessionCache, plugin: String, folder: PathBuf, topic: Topic) -> Self {
+	/// What the agent must start with: what the person picked for the session,
+	/// until the driver gave the configuration options. Their values are the
+	/// ones that hold from then on, and the agent gets them after its start
+	/// (T-0067). An agent that ended before that starts with the pick again, so
+	/// that no turn runs in a mode that the person did not pick (T-0152).
+	pub(super) fn start_pick(&self) -> SessionPick {
+		if self.configuration_values().is_empty() {
+			return self.pick.clone();
+		}
+
+		return SessionPick::default();
+	}
+
+	fn from_cache(cache: SessionCache, plugin: String, folder: PathBuf, topic: Topic, pick: SessionPick) -> Self {
 		return Self {
 			identifier: cache.details().identifier.clone(),
 			plugin,
 			folder,
 			topic,
+			pick,
 			state: Mutex::new(RecordState { cache }),
 			starting: tokio::sync::Mutex::new(()),
 		};

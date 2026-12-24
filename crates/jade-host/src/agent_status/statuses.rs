@@ -156,6 +156,19 @@ impl AgentStatuses {
 			.map_or_default(|known| return known.models.clone());
 	}
 
+	/// Whether `agent` offers the permission mode `mode`, as the host last
+	/// listed its modes.
+	#[must_use]
+	pub fn offers_mode(&self, agent: &AgentIdentifier, mode: &str) -> bool {
+		return self
+			.inner
+			.lock()
+			.agents
+			.iter()
+			.find(|known| return known.identifier == *agent)
+			.is_some_and(|known| return known.modes.iter().any(|offered| return offered.value == mode));
+	}
+
 	/// A session of `agent` showed that it needs the person to sign in. The
 	/// agent shows so, with `hint`, until the next refresh.
 	pub fn sign_in_required(&self, agent: &AgentIdentifier, hint: &str) {
