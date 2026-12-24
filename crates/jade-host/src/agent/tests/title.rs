@@ -5,10 +5,12 @@ use super::script::ends_turn;
 use super::script::print;
 use super::support::Client;
 use super::support::Fixture;
+use crate::session_store::DATABASE_FILE_NAME;
 use jade_protocol::INDEX_TOPIC;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::Update;
+use rusqlite::Connection;
 use serde_json::Value;
 use serde_json::json;
 
@@ -46,6 +48,18 @@ fn in_index(fixture: &Fixture, session: &SessionIdentifier) -> Session {
 		.into_iter()
 		.find(|listed| return listed.identifier == *session)
 		.expect("the index lists the session");
+}
+
+/// Sets the title of `session` in the database, behind the back of the host.
+fn store_title(fixture: &Fixture, session: &SessionIdentifier, title: Option<&str>) {
+	let path = fixture.session_folders().with_file_name(DATABASE_FILE_NAME);
+
+	let changed = Connection::open(path)
+		.expect("the database opens")
+		.execute("UPDATE sessions SET title = ?2 WHERE identifier = ?1", (session.as_str(), title))
+		.expect("the title is written");
+
+	assert_eq!(changed, 1);
 }
 
 #[tokio::test]
@@ -130,4 +144,36 @@ async fn a_blank_title_of_the_agent_keeps_the_one_of_the_prompt() {
 
 	assert_eq!(titles(&updates), ["Fix the list"]);
 	assert_eq!(in_index(&fixture, &session.identifier).title.as_deref(), Some("Fix the list"));
+}
+
+#[tokio::test]
+async fn an_untitled_session_of_an_earlier_host_gets_its_title_when_the_host_starts() {
+	let mut fixture = Fixture::new(&json!({ "prompt": [done("turnEnded")] }));
+	let mut client = fixture.client().await;
+
+	let untitled = client.create("first").await.identifier;
+	let named = client.create("first").await.identifier;
+	let unused = client.create("first").await.identifier;
+
+	for session in [&untitled, &named] {
+		turn(&mut client, session, "Fix the list").await;
+		turn(&mut client, session, "Now the header").await;
+	}
+
+	// The agents end first, so nothing saves the sessions again.
+	for session in [&untitled, &named, &unused] {
+		let _: Value = client.call_ok("session/close", &json!({ "session": session })).await;
+	}
+
+	store_title(&fixture, &untitled, None);
+	store_title(&fixture, &named, Some("The jumping list"));
+
+	let before = in_index(&fixture, &untitled);
+	fixture.restart().await;
+	let after = in_index(&fixture, &untitled);
+
+	assert_eq!(after.title.as_deref(), Some("Fix the list"));
+	assert_eq!(after.updated_at, before.updated_at, "a title does not move a session in the list");
+	assert_eq!(in_index(&fixture, &named).title.as_deref(), Some("The jumping list"));
+	assert_eq!(in_index(&fixture, &unused).title, None);
 }

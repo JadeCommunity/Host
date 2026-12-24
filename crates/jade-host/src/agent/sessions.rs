@@ -10,6 +10,8 @@ use super::run::Answer;
 use super::run::Request;
 use super::run::Run;
 use super::run::RunHandle;
+use super::title::is_untitled;
+use super::title::title_of_prompt;
 use crate::agent_status::AgentStatuses;
 use crate::environment::HostEnvironment;
 use crate::plugin::AgentDeclaration;
@@ -127,7 +129,8 @@ impl Sessions {
 	/// agent needs a sign-in (T-0013).
 	///
 	/// No agent runs yet, so a session that worked when the host stopped is
-	/// active.
+	/// active. A session that got its first prompt from a host that gave no
+	/// titles gets its title now (T-0153).
 	///
 	/// # Errors
 	///
@@ -144,11 +147,27 @@ impl Sessions {
 		let mut stored = store.sessions()?;
 
 		for session in &mut stored {
-			if session.details.state != SessionState::Working {
+			let worked = session.details.state == SessionState::Working;
+
+			// A prompt that cannot be read leaves its session without a title. The
+			// session shows the error when its transcript loads.
+			let title = is_untitled(&session.details)
+				.then(|| return store.first_prompt(&session.details.identifier).ok().flatten())
+				.flatten()
+				.and_then(|prompt| return title_of_prompt(&prompt));
+
+			if !worked && title.is_none() {
 				continue;
 			}
 
-			session.details.state = SessionState::Active;
+			if worked {
+				session.details.state = SessionState::Active;
+			}
+
+			if title.is_some() {
+				session.details.title = title;
+			}
+
 			store.save_details(&session.details)?;
 		}
 
