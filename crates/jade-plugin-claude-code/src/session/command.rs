@@ -175,23 +175,21 @@ const fn yes_or_no(confirmed: bool) -> &'static str {
 }
 
 /// The answer as Claude Code takes it: the labels of the options that the
-/// person picked, or the text that they wrote.
+/// person picked and the text that they wrote, separated by commas.
 fn answer_text(answer: &QuestionAnswer, options: Option<&Vec<String>>) -> Option<String> {
 	return match answer {
 		QuestionAnswer::Choice(choice) => {
 			let options = options?;
 
-			let labels: Option<Vec<&str>> = choice
-				.options
-				.iter()
-				.map(|picked| {
-					let index: usize = picked.as_str().parse().ok()?;
+			let labels = choice.options.iter().map(|picked| {
+				let index: usize = picked.as_str().parse().ok()?;
 
-					return options.get(index).map(String::as_str);
-				})
-				.collect();
+				return options.get(index).map(String::as_str);
+			});
 
-			labels.map(|labels| return labels.join(", "))
+			let parts: Option<Vec<&str>> = labels.chain(choice.text.as_deref().map(Some)).collect();
+
+			parts.map(|parts| return parts.join(", "))
 		}
 		QuestionAnswer::Text(text) => Some(text.text.clone()),
 		QuestionAnswer::Confirmation(confirmation) => Some(yes_or_no(confirmation.confirmed).to_owned()),

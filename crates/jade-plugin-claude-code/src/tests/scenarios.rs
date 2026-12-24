@@ -2,13 +2,17 @@ use super::recording::Step;
 use super::recording::actions;
 use super::recording::line_step;
 use super::recording::play;
+use super::recording::play_until;
 use super::recording::start_launch;
 use crate::action::Action;
+use crate::command::Command;
+use jade_protocol::ChoiceAnswer;
 use jade_protocol::ConfigurationOptionControl;
 use jade_protocol::ContentBlock;
 use jade_protocol::MessageRole;
 use jade_protocol::PermissionOptionKind;
 use jade_protocol::PermissionRequestStatus;
+use jade_protocol::QuestionAnswer;
 use jade_protocol::QuestionInput;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
@@ -224,6 +228,7 @@ fn question_becomes_a_question_with_its_options_and_no_permission_request() {
 	);
 
 	assert!(!choice.multiple);
+	assert!(choice.takes_text);
 
 	let answer = steps
 		.iter()
@@ -238,6 +243,34 @@ fn question_becomes_a_question_with_its_options_and_no_permission_request() {
 	assert_eq!(
 		frame.pointer("/response/response/updatedInput/answers"),
 		Some(&json!({ "Which color do you prefer?": "Blue" }))
+	);
+}
+
+/// The recording ends with an option that the person picked. The documentation
+/// of the Agent SDK puts a text of the person in the same place.
+#[test]
+fn recorded_question_takes_an_answer_in_the_words_of_the_person() {
+	let steps = play("question");
+
+	let Some(Action::AskQuestion(question)) = line_step(&steps, "control_request").actions.first() else {
+		panic!("a question");
+	};
+
+	let mut session = play_until("question", "/command/answerQuestion");
+
+	let actions = session.on_command(Command::AnswerQuestion {
+		question: question.identifier.to_string(),
+		answer: QuestionAnswer::Choice(ChoiceAnswer { options: Vec::new(), text: Some("Dark green".to_owned()) }),
+	});
+
+	let [Action::Write(frame)] = actions.as_slice() else {
+		panic!("the answer goes back to Claude Code: {actions:?}");
+	};
+
+	assert_eq!(frame.pointer("/response/response/behavior"), Some(&json!("allow")));
+	assert_eq!(
+		frame.pointer("/response/response/updatedInput/answers"),
+		Some(&json!({ "Which color do you prefer?": "Dark green" }))
 	);
 }
 
