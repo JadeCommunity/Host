@@ -315,7 +315,7 @@ impl Host {
 	/// Starts a session: it enters the index, and its topic sends its state.
 	fn create(
 		&self,
-		project: ProjectIdentifier,
+		project: Option<ProjectIdentifier>,
 		agent: jade_protocol::AgentIdentifier,
 	) -> Result<Session, Box<dyn Error>> {
 		let session = Session {

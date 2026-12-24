@@ -191,7 +191,7 @@ pub fn details(identifier: &str) -> Session {
 		identifier: SessionIdentifier::new(identifier),
 		agent: AgentIdentifier::new("scripted"),
 		agent_session: None,
-		project: ProjectIdentifier::new("first"),
+		project: Some(ProjectIdentifier::new("first")),
 		title: None,
 		state: SessionState::Active,
 		waiting_for_person: false,

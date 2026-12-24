@@ -170,7 +170,7 @@ async fn a_project_keeps_its_sessions_across_a_restart() {
 	let first = create_session(&mut client, &project).await;
 	let second = create_session(&mut client, &project).await;
 
-	assert_eq!(first.project, project.identifier);
+	assert_eq!(first.project.as_ref(), Some(&project.identifier));
 
 	drop(client);
 	fixture.restart().await;
@@ -180,7 +180,7 @@ async fn a_project_keeps_its_sessions_across_a_restart() {
 	let mut identifiers: Vec<_> = sessions(&mut client)
 		.await
 		.into_iter()
-		.filter(|session| return session.project == project.identifier)
+		.filter(|session| return session.project.as_ref() == Some(&project.identifier))
 		.map(|session| return session.identifier)
 		.collect();
 

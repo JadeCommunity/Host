@@ -128,6 +128,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		environment,
 		statuses.clone(),
 		Arc::clone(&projects) as Arc<dyn ProjectFolders>,
+		state.session_folders(DEFAULT_PROFILE)?,
 		session_options,
 		store,
 	)?;

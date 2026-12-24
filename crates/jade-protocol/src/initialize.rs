@@ -7,7 +7,11 @@ use thiserror::Error;
 pub const INITIALIZE_METHOD: &str = "initialize";
 
 /// The versions of the protocol that this build speaks.
-pub const SUPPORTED_VERSIONS: VersionRange = VersionRange { minimum: ProtocolVersion(1), maximum: ProtocolVersion(1) };
+///
+/// - Version 1 is the first. Every session belongs to a project.
+/// - Version 2 has sessions without a project (D-0143). A client of version 1
+///   cannot decode a list that holds one, so no build speaks both.
+pub const SUPPORTED_VERSIONS: VersionRange = VersionRange { minimum: ProtocolVersion(2), maximum: ProtocolVersion(2) };
 
 /// A version of the protocol. A new version changes what the two sides can
 /// say to each other, and a client and a host agree on one when they connect

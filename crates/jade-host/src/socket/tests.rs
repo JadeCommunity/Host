@@ -297,7 +297,7 @@ async fn socket_names_the_run_of_the_host_in_every_initialize() -> TestResult {
 async fn socket_refuses_a_client_without_a_common_version_and_closes() -> TestResult {
 	let (host, _, _) = start()?;
 	let mut client = host.connect().await?;
-	let range = VersionRange { minimum: ProtocolVersion(2), maximum: ProtocolVersion(4) };
+	let range = VersionRange { minimum: ProtocolVersion(3), maximum: ProtocolVersion(5) };
 
 	let response = client.initialize(range).await?;
 

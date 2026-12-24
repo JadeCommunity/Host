@@ -198,6 +198,11 @@ impl Fixture {
 		return self.directory.path().join(project);
 	}
 
+	/// The folder that holds the folders of the sessions without a project.
+	pub fn session_folders(&self) -> PathBuf {
+		return self.directory.path().join("s/profiles/Default/session-folders");
+	}
+
 	/// A client that connected and initialized.
 	pub async fn client(&self) -> Client {
 		return Client::connect(&self.socket, None).await;
@@ -308,6 +313,7 @@ fn serve(
 		environment,
 		statuses.clone(),
 		Arc::clone(&projects) as Arc<dyn ProjectFolders>,
+		state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
 		options,
 		store,
 	)
@@ -465,6 +471,16 @@ impl Client {
 		let session: Session = self
 			.call_ok("session/create", &json!({ "project": project, "agent": AGENT }))
 			.await;
+
+		self.subscribe(&session.identifier).await;
+
+		return session;
+	}
+
+	/// Creates a session of the scripted agent without a project, and
+	/// subscribes to its topic from its first update.
+	pub async fn create_without_project(&mut self) -> Session {
+		let session: Session = self.call_ok("session/create", &json!({ "agent": AGENT })).await;
 
 		self.subscribe(&session.identifier).await;
 

@@ -210,6 +210,21 @@ fn shell_lists_active_then_working_then_settled() {
 }
 
 #[test]
+fn shell_shows_a_session_without_a_project_in_the_sidebar_and_open() {
+	let mut state = fixtures::claude_code_edits_and_plan();
+
+	state.sessions[0].project = None;
+	state.sessions[0].title = Some("Try an idea".to_owned());
+
+	let row = ["session/", state.sessions[0].identifier.as_str()].concat();
+	let runtime = runtime_with(state);
+
+	assert!(runtime.find(&row).is_some());
+	assert!(runtime.find("session/project-mark").is_some(), "the top row of the open session shows");
+	assert!(tree(&runtime).contains("Try an idea"));
+}
+
+#[test]
 fn shell_folds_the_settled_group_and_shows_its_count() {
 	let runtime = runtime_with(fixtures::groups_by_state());
 
@@ -520,7 +535,7 @@ fn shell_search_matches_the_project_and_ignores_case() {
 	let in_project = state
 		.sessions
 		.iter()
-		.filter(|session| session.project.as_str() == "relate")
+		.filter(|session| session.project.as_ref().is_some_and(|project| project.as_str() == "relate"))
 		.count();
 
 	assert_eq!(shown, in_project);
