@@ -8,12 +8,18 @@
 //!   logs/
 //!   profiles/
 //!     Default/
+//!       session-folders/
 //!   backups/
 //!   listing/
 //! ```
 //!
 //! `listing/` stays empty: the host runs agents in it to list their models
 //! (T-0078), and creates it then.
+//!
+//! `session-folders/` of a profile holds a folder for each session without a
+//! project, named after the session (D-0143). Agents write in them, so the host
+//! reads nothing there. It creates each one when the agent of the session
+//! starts, and never deletes one.
 
 use std::fs;
 use std::fs::DirBuilder;
@@ -41,6 +47,10 @@ mod version;
 
 /// Name of the only profile in the first milestone (D-0036).
 pub const DEFAULT_PROFILE: &str = "Default";
+
+/// The folder of a profile that holds the folders of its sessions without a
+/// project.
+const SESSION_FOLDERS: &str = "session-folders";
 
 /// The mode of the state directory. The socket (D-0029), the logs and the
 /// profiles are inside it, and no other user has a reason to open it.
@@ -144,6 +154,25 @@ impl StateDirectory {
 	#[must_use]
 	pub fn profile(&self, name: &str) -> PathBuf {
 		return self.path.join("profiles").join(name);
+	}
+
+	/// The folder that holds the folders of the sessions of a profile that have
+	/// no project (D-0143). It is in the folder of the profile, with the rest
+	/// of what the profile keeps of its sessions (D-0036).
+	///
+	/// The path is absolute and has no symbolic link, as the folder of a
+	/// project has. A session keeps the path of its folder, and the next host
+	/// can start in another working directory.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the folder of the profile cannot be resolved, as
+	/// when it does not exist.
+	pub fn session_folders(&self, profile: &str) -> Result<PathBuf, StateError> {
+		let profile = self.profile(profile);
+		let resolved = fs::canonicalize(&profile).map_err(|source| StateError::io(&profile, source))?;
+
+		return Ok(resolved.join(SESSION_FOLDERS));
 	}
 
 	/// The copies made before migrations, oldest first.

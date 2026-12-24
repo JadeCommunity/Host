@@ -1,3 +1,4 @@
+use super::SESSION_FOLDERS;
 use super::StateError;
 use std::fs;
 use std::io::ErrorKind;
@@ -11,6 +12,9 @@ const FOLDER: &str = "backups";
 ///
 /// No database exists yet (T-0011). Files with the extension `.sqlite` stand
 /// in for them, and the `version` file is copied with them.
+///
+/// The folders of the sessions without a project are left out. What is in them
+/// belongs to the agents, also when its name looks like a database.
 pub(super) fn create(directory: &Path, from: u32) -> Result<PathBuf, StateError> {
 	let sequence = list(directory)?
 		.last()
@@ -81,7 +85,9 @@ fn copy_databases(root: &Path, current: &Path, target: &Path) -> Result<(), Stat
 		let file_type = entry.file_type().map_err(|source| StateError::io(&path, source))?;
 
 		if file_type.is_dir() {
-			let skipped = path.file_name().is_some_and(|name| name == FOLDER || name == "logs");
+			let skipped = path
+				.file_name()
+				.is_some_and(|name| return name == FOLDER || name == "logs" || name == SESSION_FOLDERS);
 
 			if !skipped {
 				copy_databases(root, &path, target)?;

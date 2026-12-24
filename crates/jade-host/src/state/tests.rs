@@ -1,5 +1,6 @@
 use super::BACKUP_COUNT;
 use super::CURRENT_VERSION;
+use super::DEFAULT_PROFILE;
 use super::DIRECTORY_MODE;
 use super::HostLock;
 use super::LOCK_FILE_NAME;
@@ -13,6 +14,7 @@ use std::fs::File;
 use std::io;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -145,6 +147,40 @@ fn migrates_an_older_directory_and_copies_the_databases() -> TestResult {
 	assert_eq!(fs::read_to_string(backups[0].join("host.sqlite"))?, "host;");
 	assert_eq!(fs::read_to_string(backups[0].join("profiles/Default/profile.sqlite"))?, "profile;");
 	assert_eq!(fs::read_to_string(backups[0].join("version"))?, "1\n");
+
+	return Ok(());
+}
+
+#[test]
+fn a_migration_does_not_copy_what_agents_keep_in_the_folders_of_sessions() -> TestResult {
+	let root = tempfile::tempdir()?;
+	let state = StateDirectory::open_with(root.path(), 1, &[])?;
+	let folder = state.session_folders(DEFAULT_PROFILE)?.join("a-session");
+
+	fs::create_dir_all(&folder)?;
+	fs::write(folder.join("project.sqlite"), "of the agent;")?;
+
+	let state = StateDirectory::open_with(root.path(), 3, MIGRATIONS)?;
+	let copy = &state.backups()?[0];
+
+	assert!(copy.join("version").is_file());
+	assert!(!copy.join("profiles/Default/session-folders").exists());
+	assert_eq!(fs::read_to_string(folder.join("project.sqlite"))?, "of the agent;");
+
+	return Ok(());
+}
+
+#[test]
+fn the_folders_of_sessions_have_a_resolved_path() -> TestResult {
+	let root = tempfile::tempdir()?;
+	let link = root.path().join("link");
+
+	fs::create_dir(root.path().join("state"))?;
+	symlink(root.path().join("state"), &link)?;
+
+	let folders = StateDirectory::open(&link)?.session_folders(DEFAULT_PROFILE)?;
+
+	assert_eq!(folders, root.path().canonicalize()?.join("state/profiles/Default/session-folders"));
 
 	return Ok(());
 }
