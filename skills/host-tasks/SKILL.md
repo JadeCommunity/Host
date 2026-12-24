@@ -10,7 +10,7 @@ Run the tasks from the Host repository or from one of its worktrees. Each one ex
 ## When to run them
 
 - Before each commit, run `devenv tasks run host:commit` (D-0106).
-- Before opening or updating a pull request, run the full suite once: `host:format`, `host:lint` and `host:test`, which include the headless checks (D-0106).
+- Before opening or updating a pull request, run the full suite once: `host:format`, `host:lint` and `host:test` (D-0106).
 - CI runs the full suite on every pull request and on `main`. Checks must pass without warnings.
 
 ## The tasks
@@ -19,9 +19,8 @@ Run the tasks from the Host repository or from one of its worktrees. Each one ex
 - `host:lint` runs `cargo gc clippy` with warnings denied: for the workspace without features, so that a normal build has no warning, for the workspace with all features, so that the code behind a feature is linted, for `jade-runner` as a component, since it is empty otherwise, and for each folder of `test-plugins`.
 - `host:test` runs the full suite for the workspace with all features, so that the tests of the code behind a feature run. cargo-nextest runs each test in its own process and the test binaries side by side, then `cargo gc test --doc` runs the doc-tests, which nextest does not run (T-0086).
 - `host:commit` runs the checks of `host:format` and `host:lint`, then, through cargo-nextest, the tests of the crates that changed since its last passing run in this checkout and of the crates that depend on them (nextest's `rdeps()`), and the doc-tests. Every test runs when there is no record of a passing run, as in a new worktree, and when a change reaches outside `crates/` (other than `.DS_Store`, Markdown files at the root and `.github`) or into a plugin crate or `jade-runner`, whose files other crates read. The record is the Git tree of the checkout, in `target/host-commit/passed`. Delete that folder to run every test again.
-- `host:plugins` builds, for `wasm32-wasip2`, the components of the default plugins that `crates/jade/default-plugins.toml` lists, and `jade-runner`, which executes the plugins in JavaScript (D-0112). The C compiler for the engine in it comes from Nix, in the variable `WASI_SDK`. The build of `jade` embeds them in the binary and stops with a message that names this task when one is missing. `host:lint`, `host:test`, `host:commit` and `host:run` run it first. `--input profile=release` builds them for a release build of `jade`. To add a default plugin, add an entry to that file.
+- `host:plugins` builds, for `wasm32-wasip2`, the components of the default plugins that `crates/jade/default-plugins.toml` lists, and `jade-runner`, which executes the plugins in JavaScript (D-0112). The C compiler for the engine in it comes from Nix, in the variable `WASI_SDK`. The build of `jade` embeds them in the binary and stops with a message that names this task when one is missing. `host:lint`, `host:test` and `host:commit` run it first. `--input profile=release` builds them for a release build of `jade`. To add a default plugin, add an entry to that file.
 - `host:schema` writes the JSON Schema of the host protocol, generated from the types of `jade-protocol`, to `crates/jade-protocol/schema/host-protocol.schema.json`. A test of `jade-protocol` fails while the file differs from the types, so run it after changing a type and commit the file.
-- `host:run` builds `jade-desktop` and `jade` into `target/debug`, then runs `jade-desktop`.
 
 ## Test plugins and real agents
 

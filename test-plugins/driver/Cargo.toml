@@ -17,7 +17,7 @@ wit-bindgen.workspace = true
 # This package is its own workspace, so the normal build and `cargo test
 # --workspace` skip it. The tests of jade-host build it for wasm32-wasip2.
 # It builds jade-protocol without the framing feature, as a plugin does.
-# The lints repeat those of the Desktop workspace, with unsafe code denied
+# The lints repeat those of the Host workspace, with unsafe code denied
 # instead of forbidden, for the reason in D-0014.
 [workspace]
 

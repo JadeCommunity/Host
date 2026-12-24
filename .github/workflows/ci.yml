@@ -52,15 +52,13 @@ jobs:
             core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
 
-      # The crates and the git checkouts that Cargo downloads, which took 20 to 30 s of Build Plugins (T-0087). The
-      # builds stay out: sccache restores them per crate.
+      # The crates that Cargo downloads (T-0087). The builds stay out: sccache restores them per crate.
       - name: Cache Cargo
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
@@ -76,16 +74,6 @@ jobs:
 
       - name: Run Tests
         run: devenv tasks run host:test
-
-      # A headless check that fails leaves the rendering, its element tree and an image of the changed pixels of its
-      # screen there (T-0020).
-      - name: Upload Headless Differences
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: headless-differences-${{ matrix.name }}
-          path: target/tmp/headless
-          if-no-files-found: ignore
 
       - name: Show Sccache Statistics
         if: always()
