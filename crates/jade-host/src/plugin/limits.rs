@@ -3,7 +3,15 @@ use wasmtime::ResourceLimiter;
 
 /// The most memory an instance of a plugin may hold, in bytes, when the host
 /// sets no limit.
-pub const DEFAULT_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+///
+/// A plugin that passes it loses the state of all its sessions, so what the
+/// host gives a driver must fit. The engine keeps a text with a character beyond
+/// Latin-1, such as an emoji, at two bytes for each character. With one, the
+/// longest prompt ([`MAXIMUM_PROMPT_LENGTH`]) takes 137 MiB in the plugin of Pi,
+/// and the longest line of an agent 134 MiB (T-0022).
+///
+/// [`MAXIMUM_PROMPT_LENGTH`]: jade_protocol::MAXIMUM_PROMPT_LENGTH
+pub const DEFAULT_MEMORY_BYTES: usize = 160 * 1024 * 1024;
 
 /// The longest a call may run, when the host sets no limit.
 pub const DEFAULT_CALL_DURATION: Duration = Duration::from_secs(10);
