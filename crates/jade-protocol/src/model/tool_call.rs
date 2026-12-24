@@ -35,6 +35,10 @@ open_enum! {
 		/// Fetches something from the network.
 		Fetch = "fetch",
 
+		/// Only runs other tools, as a script that calls them. Each of them is a
+		/// tool call of its own, whose `parent` is this one (T-0181).
+		RunTools = "runTools",
+
 		/// Anything else.
 		Other = "other",
 	}
@@ -66,6 +70,12 @@ open_enum! {
 pub struct ToolCall {
 	pub identifier: ToolCallIdentifier,
 
+	/// The tool call that this one runs in, such as a script that calls tools or
+	/// a call that started another agent (T-0181). Left out for a tool that the
+	/// agent of the session called itself.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub parent: Option<ToolCallIdentifier>,
+
 	/// A short description of what the tool call does, for the person.
 	pub title: String,
 
@@ -83,8 +93,8 @@ pub struct ToolCall {
 /// (D-0040). The first update of an identifier adds the tool call.
 ///
 /// A field left out stays as it was. On a new tool call it takes its default:
-/// an empty title, the category `other`, the status `pending`, and no content or
-/// locations. A field given replaces the old value.
+/// no parent, an empty title, the category `other`, the status `pending`, and no
+/// content or locations. A field given replaces the old value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallUpdate {
@@ -92,6 +102,10 @@ pub struct ToolCallUpdate {
 
 	/// The tool call that the update adds or changes.
 	pub tool_call: ToolCallIdentifier,
+
+	/// The tool call that this one runs in, as in `ToolCall`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub parent: Option<ToolCallIdentifier>,
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub title: Option<String>,

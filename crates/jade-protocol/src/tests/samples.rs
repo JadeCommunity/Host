@@ -236,6 +236,7 @@ pub fn tool_calls() -> Vec<ToolCall> {
 		ToolCallCategory::Execute,
 		ToolCallCategory::Think,
 		ToolCallCategory::Fetch,
+		ToolCallCategory::RunTools,
 		ToolCallCategory::Other,
 		ToolCallCategory::Unknown("browse".to_owned()),
 	];
@@ -256,6 +257,7 @@ pub fn tool_calls() -> Vec<ToolCall> {
 		.map(|(index, (category, status))| {
 			return ToolCall {
 				identifier: ToolCallIdentifier::new(format!("tool-call-{index}")),
+				parent: (index == 1).then(|| return ToolCallIdentifier::new("tool-call-0")),
 				title: "Run ls".to_owned(),
 				category,
 				status,
@@ -822,6 +824,7 @@ fn session_part_updates() -> Vec<Update> {
 		Update::SessionToolCall(ToolCallUpdate {
 			session: session(),
 			tool_call: ToolCallIdentifier::new("tool-call-0"),
+			parent: Some(ToolCallIdentifier::new("tool-call-2")),
 			title: Some("Run ls".to_owned()),
 			category: Some(ToolCallCategory::Execute),
 			status: Some(ToolCallStatus::Running),
@@ -831,6 +834,7 @@ fn session_part_updates() -> Vec<Update> {
 		Update::SessionToolCall(ToolCallUpdate {
 			session: session(),
 			tool_call: ToolCallIdentifier::new("tool-call-0"),
+			parent: None,
 			title: None,
 			category: None,
 			status: Some(ToolCallStatus::Completed),
