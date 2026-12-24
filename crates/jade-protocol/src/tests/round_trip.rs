@@ -14,6 +14,7 @@ use crate::ConfigurationOptionIdentifier;
 use crate::ConfigurationOptionValue;
 use crate::ContentBlock;
 use crate::FailedPlugin;
+use crate::HostSessions;
 use crate::HostStatusResult;
 use crate::Icon;
 use crate::InitializeParameters;
@@ -233,6 +234,7 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 		configuration_problems: vec!["plugins.pi.settings.model is not a setting".to_owned()],
 		environment_captured: false,
 		environment_problem: Some("the login shell timed out".to_owned()),
+		sessions: Some(HostSessions { working: 2, waiting_for_person: 1, starting: 0 }),
 	})?;
 
 	assert_round_trip(&AgentListResult { agents: samples::agents(), sequence: 7 })?;

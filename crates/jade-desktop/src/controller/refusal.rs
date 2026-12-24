@@ -20,6 +20,7 @@ use jade_protocol::method::reason::AnswerInvalid;
 use jade_protocol::method::reason::ConfigurationOptionNotFound;
 use jade_protocol::method::reason::ConfigurationOptionValueInvalid;
 use jade_protocol::method::reason::FolderNotFound;
+use jade_protocol::method::reason::HostStopping;
 use jade_protocol::method::reason::ModeNotOffered;
 use jade_protocol::method::reason::ModelNotOffered;
 use jade_protocol::method::reason::NameEmpty;
@@ -60,6 +61,12 @@ impl Reason for SessionNotOpen {
 impl Reason for TurnRunning {
 	fn words(&self) -> String {
 		return "The agent is still working on a turn".to_owned();
+	}
+}
+
+impl Reason for HostStopping {
+	fn words(&self) -> String {
+		return "The host is stopping, so it did not take this".to_owned();
 	}
 }
 
@@ -216,9 +223,9 @@ macro_rules! reasons {
 
 reasons! {
 	SessionOpenError { SessionNotFound, ProjectFolderMissing, AgentNotReady }
-	SessionCreateError { ProjectNotFound, ProjectFolderMissing, AgentNotFound, AgentNotReady, ModelNotOffered, ModeNotOffered }
+	SessionCreateError { ProjectNotFound, ProjectFolderMissing, AgentNotFound, AgentNotReady, ModelNotOffered, ModeNotOffered, HostStopping }
 	ProjectAddError { FolderNotFound, NameEmpty }
-	SessionPromptError { SessionNotFound, SessionNotOpen, TurnRunning, ProjectFolderMissing, AgentNotReady }
+	SessionPromptError { SessionNotFound, SessionNotOpen, TurnRunning, ProjectFolderMissing, AgentNotReady, HostStopping }
 	SessionCancelError { SessionNotFound, SessionNotOpen }
 	SessionSettleError { SessionNotFound }
 	SessionDeleteError { SessionNotFound }
@@ -231,6 +238,7 @@ reasons! {
 		ConfigurationOptionValueInvalid,
 		ProjectFolderMissing,
 		AgentNotReady,
+		HostStopping,
 	}
 	SettingSetError { PluginNotFound, SettingNotFound, SettingSetInFile, SettingValueInvalid }
 }

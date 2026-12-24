@@ -114,3 +114,9 @@ pub const MODEL_NOT_OFFERED: i64 = -32031;
 
 /// The agent does not offer the permission mode.
 pub const MODE_NOT_OFFERED: i64 = -32032;
+
+/// Sessions have work that ends with the host, so the host goes on.
+pub const SESSIONS_WORKING: i64 = -32033;
+
+/// The host stops, so it starts no turn and no agent.
+pub const HOST_STOPPING: i64 = -32034;

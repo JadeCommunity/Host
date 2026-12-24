@@ -6,6 +6,8 @@ use crate::AgentIdentifier;
 use crate::AgentState;
 use crate::ConfigurationOptionIdentifier;
 use crate::ErrorObject;
+use crate::HostSessions;
+use crate::HostStopError;
 use crate::NoCommonVersion;
 use crate::PermissionAnswerError;
 use crate::PermissionOptionIdentifier;
@@ -101,6 +103,37 @@ fn question() -> QuestionIdentifier {
 }
 
 #[test]
+fn every_error_of_the_methods_of_the_host_comes_back_the_same() -> TestResult {
+	let sessions = HostSessions { working: 2, waiting_for_person: 1, starting: 0 };
+
+	return assert_errors_round_trip(vec![(
+		HostStopError::from(reason::SessionsWorking { sessions }),
+		error_code::SESSIONS_WORKING,
+		"sessionsWorking",
+	)]);
+}
+
+#[test]
+fn the_work_of_the_sessions_reads_as_a_sentence() {
+	let cases = [
+		(HostSessions::default(), "no session works"),
+		(HostSessions { working: 1, ..HostSessions::default() }, "1 session works"),
+		(
+			HostSessions { working: 2, waiting_for_person: 1, starting: 0 },
+			"2 sessions work, 1 session waits for the person",
+		),
+		(
+			HostSessions { waiting_for_person: 2, starting: 1, working: 0 },
+			"2 sessions wait for the person, 1 session starts",
+		),
+	];
+
+	for (sessions, text) in cases {
+		assert_eq!(sessions.to_string(), text);
+	}
+}
+
+#[test]
 fn every_error_of_the_project_methods_comes_back_the_same() -> TestResult {
 	let folder_not_found = reason::FolderNotFound { folder: "/nowhere".to_owned() };
 
@@ -134,6 +167,7 @@ fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() 
 		(SessionCreateError::from(not_ready()), error_code::AGENT_NOT_READY, "agentNotReady"),
 		(SessionCreateError::from(model_not_offered()), error_code::MODEL_NOT_OFFERED, "modelNotOffered"),
 		(SessionCreateError::from(mode_not_offered()), error_code::MODE_NOT_OFFERED, "modeNotOffered"),
+		(SessionCreateError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
 	])?;
 
 	assert_errors_round_trip(vec![
@@ -180,6 +214,7 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 		(SessionPromptError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
 		(SessionPromptError::from(session_not_open()), error_code::SESSION_NOT_OPEN, "sessionNotOpen"),
 		(SessionPromptError::from(turn_running), error_code::TURN_RUNNING, "turnRunning"),
+		(SessionPromptError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
 	])?;
 
 	assert_errors_round_trip(vec![
@@ -210,6 +245,7 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 			"projectFolderMissing",
 		),
 		(SessionSetConfigurationOptionError::from(not_ready()), error_code::AGENT_NOT_READY, "agentNotReady"),
+		(SessionSetConfigurationOptionError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
 	])?;
 
 	return Ok(());
