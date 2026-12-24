@@ -16,7 +16,7 @@ similar.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 toml.workspace = true
-wasmtime = { workspace = true, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+wasmtime = { workspace = true, features = ["async", "component-model", "cranelift", "parallel-compilation", "runtime", "std"] }
 wasmtime-wasi = { workspace = true, features = ["p2"] }
 
 [dev-dependencies]
