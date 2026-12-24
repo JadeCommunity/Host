@@ -17,7 +17,6 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-th
 toml.workspace = true
 
 [dev-dependencies]
-jade-client.workspace = true
 tempfile.workspace = true
 
 [lints]
