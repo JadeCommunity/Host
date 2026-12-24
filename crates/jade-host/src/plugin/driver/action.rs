@@ -1,5 +1,6 @@
 use crate::plugin::CallError;
 use crate::plugin::bindings::exports::jade::host::driver::Action;
+use jade_protocol::ContentBlock;
 use jade_protocol::PermissionRequest;
 use jade_protocol::PermissionRequestStatus;
 use jade_protocol::Question;
@@ -36,6 +37,8 @@ pub enum DriverAction {
 	/// Stop the agent's process.
 	Stop,
 }
+
+const HOST_IMAGES: &str = "the update has an image, which only the host adds, because it keeps the bytes";
 
 const HOST_DETAILS: &str = "the update sets the state of the session, whether it settles or waits for the person or its error, which the host keeps";
 
@@ -128,8 +131,8 @@ where
 }
 
 /// Checks that the driver may send `update` for `session`. The turn, the
-/// requests to the person, the state of the session and its snapshot are the
-/// host's: the other actions and the host make them.
+/// requests to the person, the state of the session, its images and its
+/// snapshot are the host's: the other actions and the host make them.
 fn check_update(update: &Update, session: &SessionIdentifier) -> Result<(), String> {
 	let named = updated_session(update)?;
 
@@ -137,7 +140,24 @@ fn check_update(update: &Update, session: &SessionIdentifier) -> Result<(), Stri
 		return Err(format!("the update names the session {named}, and the call is for the session {session}"));
 	}
 
+	if content_of(update)
+		.iter()
+		.any(|block| return matches!(block, ContentBlock::Image(_)))
+	{
+		return Err(HOST_IMAGES.to_owned());
+	}
+
 	return Ok(());
+}
+
+/// The blocks of a message or of a tool call that `update` gives.
+fn content_of(update: &Update) -> &[ContentBlock] {
+	return match update {
+		Update::SessionMessage(message) => message.content.as_deref().unwrap_or_default(),
+		Update::SessionMessageChunk(chunk) => std::slice::from_ref(&chunk.content),
+		Update::SessionToolCall(tool_call) => tool_call.content.as_deref().unwrap_or_default(),
+		_ => &[],
+	};
 }
 
 /// The session that `update` names, when it is of a kind that a driver sends.

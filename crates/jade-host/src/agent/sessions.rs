@@ -3,6 +3,8 @@ use super::identifier::random_identifier;
 use super::options::SessionOptions;
 use super::process::AgentProcess;
 use super::projects::ProjectFolders;
+use super::prompt::CheckedPrompt;
+use super::read_image::ReadImageFailure;
 use super::record::SessionPick;
 use super::record::SessionRecord;
 use super::record::Storage;
@@ -12,7 +14,7 @@ use super::run::Run;
 use super::run::RunHandle;
 use super::starts::Starts;
 use super::title::is_untitled;
-use super::title::title_of_prompt;
+use super::title::title_for;
 use crate::agent_status::AgentStatuses;
 use crate::environment::HostEnvironment;
 use crate::plugin::AgentDeclaration;
@@ -25,6 +27,8 @@ use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::socket::Topic;
 use crate::state::DIRECTORY_MODE;
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentModel;
 use jade_protocol::AgentSessionIdentifier;
@@ -36,6 +40,7 @@ use jade_protocol::PermissionAnswerError;
 use jade_protocol::PermissionAnswerParameters;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::PromptContent;
+use jade_protocol::PromptImage;
 use jade_protocol::QuestionAnswerError;
 use jade_protocol::QuestionAnswerParameters;
 use jade_protocol::Session;
@@ -53,12 +58,14 @@ use jade_protocol::SessionListResult;
 use jade_protocol::SessionOpenError;
 use jade_protocol::SessionPromptError;
 use jade_protocol::SessionPromptResult;
+use jade_protocol::SessionReadImageParameters;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::SessionSetConfigurationOptionParameters;
 use jade_protocol::SessionSettleError;
 use jade_protocol::SessionState;
 use jade_protocol::method::reason::AgentNotFound;
 use jade_protocol::method::reason::AgentNotReady;
+use jade_protocol::method::reason::ImageNotFound;
 use jade_protocol::method::reason::ModeNotOffered;
 use jade_protocol::method::reason::ModelNotOffered;
 use jade_protocol::method::reason::ProjectFolderMissing;
@@ -158,7 +165,7 @@ impl Sessions {
 			let title = is_untitled(&session.details)
 				.then(|| return store.first_prompt(&session.details.identifier).ok().flatten())
 				.flatten()
-				.and_then(|prompt| return title_of_prompt(&prompt));
+				.and_then(|prompt| return title_for(&session.details, &prompt));
 
 			if !worked && title.is_none() {
 				continue;
@@ -322,13 +329,21 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the folder of its project
 	/// is gone, when its agent cannot start, when a turn runs, since M-0001 has
-	/// no prompt queue (D-0086), and when the host stops.
+	/// no prompt queue (D-0086), when the host does not take an image or the
+	/// length of the prompt (T-0022), and when the host stops. An image fails the
+	/// prompt before the agent starts.
 	pub async fn prompt(
 		&self,
 		session: &SessionIdentifier,
 		prompt: Vec<PromptContent>,
 	) -> Result<SessionPromptResult, SessionPromptError> {
 		let _start = self.inner.starts.begin()?;
+		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+
+		let prompt = CheckedPrompt::check(prompt, || {
+			return record.images_taken(&self.inner.statuses.models(&record.details().agent));
+		})?;
+
 		let run = self.start_if_needed::<SessionPromptError>(session).await?;
 		let (reply, answer) = oneshot::channel();
 
@@ -338,6 +353,28 @@ impl Sessions {
 		let message = answer.await.map_err(|_| return not_open(session))??;
 
 		return Ok(SessionPromptResult { message });
+	}
+
+	/// The bytes of an image of the transcript of a session, which only names it
+	/// (T-0022).
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier, when the session has no image
+	/// with the identifier, and when the database cannot be read.
+	pub fn read_image(&self, parameters: &SessionReadImageParameters) -> Result<PromptImage, ReadImageFailure> {
+		let SessionReadImageParameters { session, image } = parameters;
+
+		self.inner.record(session).ok_or_else(|| return not_found(session))?;
+
+		let stored = self
+			.inner
+			.storage
+			.store
+			.image(session, image)?
+			.ok_or_else(|| return ImageNotFound { session: session.clone(), image: image.clone() })?;
+
+		return Ok(PromptImage { media_type: stored.media_type, data: BASE64_STANDARD.encode(stored.bytes) });
 	}
 
 	/// Asks the agent to cancel the running turn. The permission requests and

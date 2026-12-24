@@ -2,6 +2,7 @@ use super::options::SessionOptions;
 use super::output::Line;
 use super::process::AgentProcess;
 use super::process::OUTPUT_LINE_BYTES;
+use super::prompt::CheckedPrompt;
 use super::record::SessionRecord;
 use super::sessions::Inner;
 use crate::plugin::CallError;
@@ -15,7 +16,6 @@ use jade_protocol::ConfigurationOptionValue;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::PermissionAnswerError;
 use jade_protocol::PermissionAnswerParameters;
-use jade_protocol::PromptContent;
 use jade_protocol::QuestionAnswerError;
 use jade_protocol::QuestionAnswerParameters;
 use jade_protocol::SessionError;
@@ -43,7 +43,7 @@ const OUTPUT_DRAIN: Duration = Duration::from_secs(1);
 /// What a method asks of the task of a running agent.
 pub(super) enum Request {
 	/// Sends a prompt, when no turn runs.
-	Prompt { prompt: Vec<PromptContent>, reply: oneshot::Sender<Result<MessageIdentifier, SessionPromptError>> },
+	Prompt { prompt: CheckedPrompt, reply: oneshot::Sender<Result<MessageIdentifier, SessionPromptError>> },
 
 	/// Cancels the running turn.
 	Cancel { reply: oneshot::Sender<()> },
@@ -331,7 +331,7 @@ impl Run {
 
 	async fn prompt(
 		&mut self,
-		prompt: Vec<PromptContent>,
+		prompt: CheckedPrompt,
 		reply: oneshot::Sender<Result<MessageIdentifier, SessionPromptError>>,
 	) {
 		if self.ending.is_some() {
@@ -351,7 +351,7 @@ impl Run {
 
 		let _ = reply.send(Ok(message));
 
-		self.command(&DriverCommand::Prompt(prompt)).await;
+		self.command(&DriverCommand::Prompt(prompt.blocks)).await;
 	}
 
 	/// Takes a person's answer to an ask. The record accepts the first answer
@@ -401,6 +401,10 @@ impl Run {
 		let Some(plugin) = plugins.plugin(self.record.plugin()) else {
 			return;
 		};
+
+		if let DriverCommand::ChangeConfiguration { option, value } = command {
+			self.record.ask_configuration(option, value);
+		}
 
 		let result = plugin.on_command(self.record.identifier(), command).await;
 		self.settle(result);
@@ -521,6 +525,7 @@ impl Run {
 		// An ask outside a turn waits too, and no agent is left to take its
 		// answer.
 		self.record.cancel_asks();
+		self.record.forget_asked_model();
 
 		let succeeded = status.is_some_and(|status| return status.success());
 

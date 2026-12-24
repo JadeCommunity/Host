@@ -12,6 +12,7 @@ use jade_protocol::SessionCreateParameters;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionParameters;
 use jade_protocol::SessionPromptParameters;
+use jade_protocol::SessionReadImageParameters;
 use jade_protocol::SessionSetConfigurationOptionParameters;
 use jade_protocol::method::Empty;
 use jade_protocol::method::NoError;
@@ -25,6 +26,7 @@ use jade_protocol::method::SessionDelete;
 use jade_protocol::method::SessionList;
 use jade_protocol::method::SessionOpen;
 use jade_protocol::method::SessionPrompt;
+use jade_protocol::method::SessionReadImage;
 use jade_protocol::method::SessionSetConfigurationOption;
 use jade_protocol::method::SessionSettle;
 
@@ -32,7 +34,7 @@ use jade_protocol::method::SessionSettle;
 /// and the topic of the index.
 ///
 /// The methods are `session/list`, `session/create`, `session/open`,
-/// `session/close`, `session/prompt`, `session/cancel`,
+/// `session/close`, `session/prompt`, `session/read_image`, `session/cancel`,
 /// `session/set_config_option`, `session/settle`, `session/bring_back`,
 /// `session/delete`, `permission/answer` and `question/answer`. The topic of a session is
 /// `session/<identifier>`, and the topic of the index is `index`.
@@ -61,6 +63,14 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 		add_method::<SessionPrompt, _, _, _, _>(router, sessions, |sessions, parameters: SessionPromptParameters| {
 			return async move { return sessions.prompt(&parameters.session, parameters.prompt).await };
 		});
+
+	let router = add_method::<SessionReadImage, _, _, _, _>(
+		router,
+		sessions,
+		|sessions, parameters: SessionReadImageParameters| {
+			return async move { return sessions.read_image(&parameters) };
+		},
+	);
 
 	let router =
 		add_method::<SessionCancel, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {

@@ -140,7 +140,7 @@ impl Guest for Plugin {
 					.filter_map(|content| {
 						return match content {
 							PromptContent::Text(text) => Some(text.text.as_str()),
-							PromptContent::Unknown(_) => None,
+							PromptContent::Image(_) | PromptContent::Unknown(_) => None,
 						};
 					})
 					.collect();

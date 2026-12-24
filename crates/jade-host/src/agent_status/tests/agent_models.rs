@@ -22,6 +22,7 @@ fn models(name: &str) -> Vec<AgentModel> {
 			name: value.to_owned(),
 			description: None,
 			unrestricted: false,
+			images: None,
 		};
 	};
 
@@ -32,6 +33,7 @@ fn models(name: &str) -> Vec<AgentModel> {
 			description: Some("The larger one".to_owned()),
 			efforts: vec![effort("low"), effort("high")],
 			default_effort: Some("high".to_owned()),
+			images: None,
 		},
 		AgentModel {
 			value: format!("{name}-small"),
@@ -39,6 +41,7 @@ fn models(name: &str) -> Vec<AgentModel> {
 			description: None,
 			efforts: Vec::new(),
 			default_effort: None,
+			images: None,
 		},
 	];
 }

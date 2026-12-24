@@ -72,6 +72,12 @@ identifier! {
 }
 
 identifier! {
+	/// The identifier of an image of a message, unique inside its session. The
+	/// host makes it (T-0022).
+	ImageIdentifier
+}
+
+identifier! {
 	/// The identifier of a tool call, unique inside its session.
 	ToolCallIdentifier
 }

@@ -6,8 +6,12 @@ use super::support::messages;
 use super::support::snapshot_of;
 use super::support::turn;
 use crate::session_store::SessionStore;
+use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
+use crate::session_store::database::StoreChange;
 use crate::socket::DEFAULT_RETENTION;
+use jade_protocol::ImageIdentifier;
+use jade_protocol::ImageMediaType;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
@@ -155,6 +159,18 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		assert_eq!(cache.extras.turn_times.len(), 1, "the rest of the cache stays");
 	}
 
+	let session = &sessions[0].details.identifier;
+	let image = StoredImage {
+		identifier: ImageIdentifier::new("image"),
+		media_type: ImageMediaType::Png,
+		bytes: vec![1, 2, 3],
+	};
+
+	let change = StoreChange { images: std::slice::from_ref(&image), ..StoreChange::default() };
+	store.write(session, &change).expect("an older session takes an image");
+
+	assert_eq!(store.image(session, &image.identifier).expect("the image reads"), Some(image));
+
 	// The migrated database takes a session without a project, and removing a
 	// project does not reach it.
 	let without = StoredSession {
@@ -221,12 +237,12 @@ fn a_database_of_a_newer_host_is_refused() {
 	let path = directory.path().join("sessions.sqlite");
 
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-	connection.pragma_update(None, "user_version", 7).expect("the version is set");
+	connection.pragma_update(None, "user_version", 8).expect("the version is set");
 	drop(connection);
 
 	let error = SessionStore::open(&path).err().expect("the store refuses the file");
 
-	assert!(error.to_string().contains("version 7"), "{error}");
+	assert!(error.to_string().contains("version 8"), "{error}");
 }
 
 #[test]
@@ -239,7 +255,7 @@ fn a_database_of_version_4_gains_the_settings() {
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
 
 	connection
-		.execute_batch("DROP TABLE settings; PRAGMA user_version = 4;")
+		.execute_batch("DROP TABLE settings; DROP TABLE images; PRAGMA user_version = 4;")
 		.expect("the database goes back to version 4");
 
 	drop(connection);

@@ -8,6 +8,8 @@ use crate::ConfigurationOptionIdentifier;
 use crate::ErrorObject;
 use crate::HostSessions;
 use crate::HostStopError;
+use crate::ImageIdentifier;
+use crate::ImageMediaType;
 use crate::NoCommonVersion;
 use crate::PermissionAnswerError;
 use crate::PermissionOptionIdentifier;
@@ -29,6 +31,7 @@ use crate::SessionCreateError;
 use crate::SessionDeleteError;
 use crate::SessionOpenError;
 use crate::SessionPromptError;
+use crate::SessionReadImageError;
 use crate::SessionSetConfigurationOptionError;
 use crate::SessionSettleError;
 use crate::SettingSetError;
@@ -249,6 +252,49 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 	])?;
 
 	return Ok(());
+}
+
+#[test]
+fn every_error_of_an_image_comes_back_the_same() -> TestResult {
+	let media_type = ImageMediaType::Gif;
+	let not_taken =
+		reason::ImagesNotTaken { agent: AgentIdentifier::new("pi"), model: Some("example/large".to_owned()) };
+	let type_not_taken = reason::ImageTypeNotTaken {
+		position: 1,
+		media_type: media_type.clone(),
+		media_types: vec![ImageMediaType::Png, ImageMediaType::Jpeg],
+	};
+
+	let too_large = reason::ImageTooLarge { position: 2, length: 12, maximum: 10 };
+	let invalid = reason::ImageInvalid { position: 0, media_type };
+	let prompt_too_large = reason::PromptTooLarge { length: 30, maximum: 20 };
+	let image = ImageIdentifier::new("image-0");
+	let not_found = reason::ImageNotFound { session: samples::session_identifier(), image };
+
+	assert_errors_round_trip(vec![
+		(SessionPromptError::from(not_taken), error_code::IMAGES_NOT_TAKEN, "imagesNotTaken"),
+		(SessionPromptError::from(type_not_taken), error_code::IMAGE_TYPE_NOT_TAKEN, "imageTypeNotTaken"),
+		(SessionPromptError::from(too_large), error_code::IMAGE_TOO_LARGE, "imageTooLarge"),
+		(SessionPromptError::from(invalid), error_code::IMAGE_INVALID, "imageInvalid"),
+		(SessionPromptError::from(prompt_too_large), error_code::PROMPT_TOO_LARGE, "promptTooLarge"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(SessionReadImageError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(SessionReadImageError::from(not_found), error_code::IMAGE_NOT_FOUND, "imageNotFound"),
+	])?;
+
+	return Ok(());
+}
+
+#[test]
+fn an_agent_that_takes_no_images_is_named_with_its_model() {
+	let agent = AgentIdentifier::new("pi");
+	let on_a_model = reason::ImagesNotTaken { agent: agent.clone(), model: Some("example/large".to_owned()) };
+	let without_a_model = reason::ImagesNotTaken { agent, model: None };
+
+	assert_eq!(on_a_model.to_string(), "the agent pi does not take images on the model example/large");
+	assert_eq!(without_a_model.to_string(), "the agent pi does not take images");
 }
 
 #[test]

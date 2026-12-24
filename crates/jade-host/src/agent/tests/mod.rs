@@ -1,10 +1,12 @@
 mod configuration;
 mod ending;
 mod failures;
+mod images;
 mod models;
 mod modes;
 mod output;
 mod permission;
+pub mod pictures;
 mod plan;
 mod plugin_limit;
 pub mod script;

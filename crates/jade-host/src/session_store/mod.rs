@@ -13,6 +13,9 @@
 //! reaches back to its number (D-0083). Streamed chunks stay in the log, and
 //! the cache merges them into their message.
 //!
+//! The images of the prompts are in the same database, and a client reads each
+//! one by itself (T-0022).
+//!
 //! The projects of the profile (D-0045) are in the same database, with
 //! methods of [`SessionStore`] in `projects`, and so are the values of plugin
 //! settings that a client set (D-0102), with methods in `settings`.
@@ -25,6 +28,7 @@ pub use self::database::DATABASE_FILE_NAME;
 pub use self::database::SessionStore;
 pub(crate) use self::database::StoredSession;
 pub use self::error::StoreError;
+pub use self::images::StoredImage;
 pub(crate) use self::index::SessionIndex;
 pub use self::projects::StoredProject;
 pub(crate) use self::requests::Ask;
@@ -34,6 +38,7 @@ pub use self::settings::StoredSettings;
 mod cache;
 mod database;
 mod error;
+mod images;
 mod index;
 mod lines;
 mod model;

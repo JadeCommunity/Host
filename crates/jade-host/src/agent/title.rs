@@ -8,6 +8,30 @@ const MAXIMUM_LENGTH: usize = 60;
 /// The fewest characters that a fence of a Markdown code block has.
 const MINIMUM_FENCE: usize = 3;
 
+/// The title of a session whose first prompt is one image, in the language of
+/// the host.
+const ONE_IMAGE: &str = "Image";
+
+/// What follows the count in the title for several images.
+const SEVERAL_IMAGES: &str = " images";
+
+/// The title that `prompt` gives `session`, when the session needs one.
+///
+/// A prompt with only images says how many there are, and the next prompt with a
+/// text takes the place of that (T-0022).
+pub(super) fn title_for(session: &Session, prompt: &[ContentBlock]) -> Option<String> {
+	if is_untitled(session) {
+		return title_of_prompt(prompt).or_else(|| return title_of_images(prompt));
+	}
+
+	return session
+		.title
+		.as_deref()
+		.is_some_and(counts_images)
+		.then(|| return title_of_prompt(prompt))
+		.flatten();
+}
+
 /// Whether `session` has no title to show.
 pub(super) fn is_untitled(session: &Session) -> bool {
 	return session.title.as_deref().is_none_or(is_blank);
@@ -18,6 +42,27 @@ pub(super) fn is_blank(title: &str) -> bool {
 	return title.trim().is_empty();
 }
 
+fn title_of_images(prompt: &[ContentBlock]) -> Option<String> {
+	let count = prompt
+		.iter()
+		.filter(|block| return matches!(block, ContentBlock::Image(_)))
+		.count();
+
+	return match count {
+		0 => None,
+		1 => Some(ONE_IMAGE.to_owned()),
+		count => Some(format!("{count}{SEVERAL_IMAGES}")),
+	};
+}
+
+/// Whether `title` comes from [`title_of_images`].
+fn counts_images(title: &str) -> bool {
+	return title == ONE_IMAGE
+		|| title
+			.strip_suffix(SEVERAL_IMAGES)
+			.is_some_and(|count| return count.parse::<usize>().is_ok());
+}
+
 /// The title that a prompt gives its session (T-0153): its first line with a
 /// letter or a digit, without the Markdown marks before it. A line of a code
 /// block counts only when no line outside one does. A slash command is a line
@@ -25,7 +70,7 @@ pub(super) fn is_blank(title: &str) -> bool {
 ///
 /// A longer line is cut at the end of a word. The cut falls inside a word that
 /// takes more than half of the title, as in text without spaces.
-pub(super) fn title_of_prompt(prompt: &[ContentBlock]) -> Option<String> {
+fn title_of_prompt(prompt: &[ContentBlock]) -> Option<String> {
 	let mut code = None;
 
 	for block in prompt {
@@ -139,12 +184,82 @@ fn shorten(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	use super::title_for;
 	use super::title_of_prompt;
+	use jade_protocol::AgentIdentifier;
 	use jade_protocol::ContentBlock;
+	use jade_protocol::ImageContent;
+	use jade_protocol::ImageIdentifier;
+	use jade_protocol::ImageMediaType;
+	use jade_protocol::Session;
+	use jade_protocol::SessionIdentifier;
+	use jade_protocol::SessionState;
 	use jade_protocol::TextContent;
+	use jade_protocol::Timestamp;
 
 	fn title(prompt: &str) -> Option<String> {
 		return title_of_prompt(&[ContentBlock::Text(TextContent::new(prompt))]);
+	}
+
+	fn image() -> ContentBlock {
+		return ContentBlock::Image(ImageContent {
+			image: ImageIdentifier::new("image"),
+			media_type: ImageMediaType::Png,
+			length: 1,
+			width: 1,
+			height: 1,
+		});
+	}
+
+	fn text(text: &str) -> ContentBlock {
+		return ContentBlock::Text(TextContent::new(text));
+	}
+
+	fn titled(title: Option<&str>) -> Session {
+		return Session {
+			identifier: SessionIdentifier::new("session"),
+			agent: AgentIdentifier::new("agent"),
+			agent_session: None,
+			project: None,
+			title: title.map(str::to_owned),
+			state: SessionState::Active,
+			waiting_for_person: false,
+			settles_after_turn: false,
+			error: None,
+			created_at: Timestamp(0),
+			updated_at: Timestamp(0),
+			lines_added: 0,
+			lines_removed: 0,
+		};
+	}
+
+	#[test]
+	fn a_prompt_with_only_images_says_how_many_there_are() {
+		let cases = [
+			(vec![image()], "Image"),
+			(vec![image(), image()], "2 images"),
+			(vec![image(), text("👍")], "Image"),
+			(vec![image(), text("Fix the list")], "Fix the list"),
+		];
+
+		for (prompt, expected) in cases {
+			assert_eq!(title_for(&titled(None), &prompt).as_deref(), Some(expected), "{prompt:?}");
+		}
+	}
+
+	#[test]
+	fn a_text_takes_the_place_of_a_title_that_counts_images() {
+		let fix = [text("Fix the list")];
+
+		for title in ["Image", "2 images"] {
+			assert_eq!(title_for(&titled(Some(title)), &fix).as_deref(), Some("Fix the list"));
+			assert_eq!(title_for(&titled(Some(title)), &[image()]), None);
+			assert_eq!(title_for(&titled(Some(title)), &[text("👍")]), None);
+		}
+
+		for title in ["The jumping list", "Images", "Many images"] {
+			assert_eq!(title_for(&titled(Some(title)), &fix), None);
+		}
 	}
 
 	#[test]

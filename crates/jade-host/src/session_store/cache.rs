@@ -3,6 +3,7 @@ use super::database::SessionStore;
 use super::database::StoreChange;
 use super::database::StoredSession;
 use super::error::StoreError;
+use super::images::StoredImage;
 use super::index::SessionIndex;
 use super::model::Change;
 use super::model::SessionContent;
@@ -111,6 +112,12 @@ impl SessionCache {
 	/// message streams: its chunks are merged into the message, which the
 	/// store saves when another update comes.
 	pub fn publish(&mut self, update: &Update) {
+		self.publish_with_images(update, &[]);
+	}
+
+	/// Publishes an update as [`publish`](Self::publish) does, and saves the
+	/// images that it names with it.
+	pub fn publish_with_images(&mut self, update: &Update, images: &[StoredImage]) {
 		let change = match update {
 			Update::SessionDetails(details) => {
 				apply_details(&mut self.details, details);
@@ -123,7 +130,7 @@ impl SessionCache {
 		let payload = encode(update);
 		let sequence = self.topic.publish(payload.clone());
 
-		self.save(update, change, sequence, payload.text());
+		self.save(update, change, sequence, payload.text(), images);
 
 		if change == Change::Details {
 			self.index.upsert(&self.details);
@@ -166,7 +173,7 @@ impl SessionCache {
 		}));
 	}
 
-	fn save(&mut self, update: &Update, change: Change, sequence: u64, text: &str) {
+	fn save(&mut self, update: &Update, change: Change, sequence: u64, text: &str, images: &[StoredImage]) {
 		match change {
 			Change::Entry(position) => {
 				self.unsaved.entries.insert(position);
@@ -218,6 +225,7 @@ impl SessionCache {
 			details: (change == Change::Details).then_some(&self.details),
 			cache,
 			requests,
+			images,
 		};
 
 		match self.store.write(&self.details.identifier, &change) {

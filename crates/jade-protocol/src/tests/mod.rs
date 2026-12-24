@@ -5,6 +5,7 @@ use std::fmt::Debug;
 
 #[cfg(feature = "framing")]
 mod framing;
+mod image;
 mod location;
 mod method_error;
 mod round_trip;

@@ -6,6 +6,8 @@ use crate::AgentIdentifier;
 use crate::AgentState;
 use crate::ConfigurationOptionIdentifier;
 use crate::HostSessions;
+use crate::ImageIdentifier;
+use crate::ImageMediaType;
 use crate::PermissionOptionIdentifier;
 use crate::PermissionRequestIdentifier;
 use crate::PermissionRequestStatus;
@@ -189,6 +191,111 @@ pub struct ModeNotOffered {
 
 impl ModeNotOffered {
 	pub const CODE: i64 = error_code::MODE_NOT_OFFERED;
+}
+
+/// The model of the session takes no images, or its agent does not say that it
+/// does, as before it said on which model the session runs (T-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the agent {agent} does not take images{}", on_model(.model.as_deref()))]
+pub struct ImagesNotTaken {
+	pub agent: AgentIdentifier,
+
+	/// The `value` of the model that the session runs on, when the host knows it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub model: Option<String>,
+}
+
+impl ImagesNotTaken {
+	pub const CODE: i64 = error_code::IMAGES_NOT_TAKEN;
+}
+
+fn on_model(model: Option<&str>) -> String {
+	return model.map_or_else(String::new, |model| return format!(" on the model {model}"));
+}
+
+/// The model of the session takes images, and none of this media type (T-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the agent does not take images of the type {media_type}")]
+pub struct ImageTypeNotTaken {
+	/// The place of the image among the blocks of the prompt, from 0.
+	pub position: usize,
+
+	pub media_type: ImageMediaType,
+
+	/// The media types that the model takes.
+	pub media_types: Vec<ImageMediaType>,
+}
+
+impl ImageTypeNotTaken {
+	pub const CODE: i64 = error_code::IMAGE_TYPE_NOT_TAKEN;
+}
+
+/// An image has more bytes than the host takes (T-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("an image has {length} bytes, and at most {maximum} fit")]
+pub struct ImageTooLarge {
+	/// The place of the image among the blocks of the prompt, from 0.
+	pub position: usize,
+
+	/// How many bytes the image has, without base64.
+	pub length: usize,
+
+	/// How many it can have.
+	pub maximum: usize,
+}
+
+impl ImageTooLarge {
+	pub const CODE: i64 = error_code::IMAGE_TOO_LARGE;
+}
+
+/// The bytes of an image are not an image of its media type. The file is
+/// damaged or of another type, or the data is not base64 (T-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the bytes of an image are not of the type {media_type}")]
+pub struct ImageInvalid {
+	/// The place of the image among the blocks of the prompt, from 0.
+	pub position: usize,
+
+	/// The type that the client gave.
+	pub media_type: ImageMediaType,
+}
+
+impl ImageInvalid {
+	pub const CODE: i64 = error_code::IMAGE_INVALID;
+}
+
+/// The blocks of a prompt are too long together, although each image can be
+/// short enough (T-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the prompt has {length} bytes as JSON, and at most {maximum} fit")]
+pub struct PromptTooLarge {
+	/// How many bytes the JSON of the prompt has, with its images in base64.
+	pub length: usize,
+
+	/// How many it can have.
+	pub maximum: usize,
+}
+
+impl PromptTooLarge {
+	pub const CODE: i64 = error_code::PROMPT_TOO_LARGE;
+}
+
+/// The session has no image with the identifier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the session {session} has no image {image}")]
+pub struct ImageNotFound {
+	pub session: SessionIdentifier,
+	pub image: ImageIdentifier,
+}
+
+impl ImageNotFound {
+	pub const CODE: i64 = error_code::IMAGE_NOT_FOUND;
 }
 
 /// The session has no configuration option with the identifier.

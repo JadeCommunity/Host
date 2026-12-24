@@ -5,9 +5,11 @@ use super::error::method_error;
 use crate::AgentIdentifier;
 use crate::ConfigurationOptionIdentifier;
 use crate::ConfigurationOptionValue;
+use crate::ImageIdentifier;
 use crate::MessageIdentifier;
 use crate::ProjectIdentifier;
 use crate::PromptContent;
+use crate::PromptImage;
 use crate::Session;
 use crate::SessionIdentifier;
 use crate::open::open_enum;
@@ -184,7 +186,11 @@ impl Method for SessionPrompt {
 pub struct SessionPromptParameters {
 	pub session: SessionIdentifier,
 
-	/// The blocks of the prompt, in order. Text in M-0001 (D-0086).
+	/// The blocks of the prompt, in the order of the person. An image needs no
+	/// text beside it.
+	///
+	/// The host refuses the whole prompt when it cannot take one of its images,
+	/// and then neither the transcript nor the agent gets any of it (T-0022).
 	pub prompt: Vec<PromptContent>,
 }
 
@@ -205,6 +211,45 @@ method_error! {
 		ProjectFolderMissing,
 		AgentNotReady,
 		HostStopping,
+		ImagesNotTaken,
+		ImageTypeNotTaken,
+		ImageTooLarge,
+		ImageInvalid,
+		PromptTooLarge,
+	}
+}
+
+/// `session/read_image`: the bytes of an image of the transcript, which holds
+/// only its identifier, its type and its size (T-0022).
+///
+/// The host keeps an image for as long as its session.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionReadImage;
+
+impl Method for SessionReadImage {
+	const NAME: &'static str = "session/read_image";
+	const CHANGES_STATE: bool = false;
+
+	type Parameters = SessionReadImageParameters;
+	type Result = PromptImage;
+	type Error = SessionReadImageError;
+}
+
+/// The parameters of `session/read_image`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionReadImageParameters {
+	pub session: SessionIdentifier,
+
+	/// The image, as a block of a message names it.
+	pub image: ImageIdentifier,
+}
+
+method_error! {
+	/// The errors of `session/read_image`.
+	pub enum SessionReadImageError {
+		SessionNotFound,
+		ImageNotFound,
 	}
 }
 

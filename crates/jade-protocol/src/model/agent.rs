@@ -1,5 +1,6 @@
 use crate::AgentIdentifier;
 use crate::ConfigurationOptionChoice;
+use crate::ImageSupport;
 use crate::PluginIdentifier;
 use crate::open::open_enum;
 use crate::open::open_union;
@@ -136,4 +137,9 @@ pub struct AgentModel {
 	/// the agent does not say, or when its default is not one of `efforts`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub default_effort: Option<String>,
+
+	/// The images that a prompt can carry on this model. Left out when the model
+	/// takes none, or when the agent does not say (T-0022).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub images: Option<ImageSupport>,
 }

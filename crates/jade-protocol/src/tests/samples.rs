@@ -31,6 +31,10 @@ use crate::DiffIdentifier;
 use crate::DiffUpdate;
 use crate::DismissedAnswer;
 use crate::Icon;
+use crate::ImageContent;
+use crate::ImageIdentifier;
+use crate::ImageMediaType;
+use crate::ImageSupport;
 use crate::IndexSnapshot;
 use crate::IntegerSettingControl;
 use crate::IntegerSettingValue;
@@ -60,6 +64,7 @@ use crate::ProjectIdentifier;
 use crate::ProjectRemoved;
 use crate::ProjectsSnapshot;
 use crate::PromptContent;
+use crate::PromptImage;
 use crate::Question;
 use crate::QuestionAnswer;
 use crate::QuestionIdentifier;
@@ -129,13 +134,33 @@ pub fn content_blocks() -> Vec<ContentBlock> {
 	return vec![
 		ContentBlock::Thinking(TextContent::new("The person wants a list.")),
 		ContentBlock::Text(TextContent::new("Here is the **list**.")),
-		ContentBlock::Unknown(unknown_variant("image")),
+		ContentBlock::Image(ImageContent {
+			image: ImageIdentifier::new("image-0"),
+			media_type: ImageMediaType::Png,
+			length: 68,
+			width: 3,
+			height: 2,
+		}),
+		ContentBlock::Unknown(unknown_variant("audio")),
 	];
+}
+
+/// An image that a client sends. Its bytes are no real image, because nothing
+/// here looks at them.
+pub fn prompt_image() -> PromptImage {
+	return PromptImage { media_type: ImageMediaType::Jpeg, data: "/9j/4A==".to_owned() };
+}
+
+pub fn image_support() -> ImageSupport {
+	return ImageSupport {
+		media_types: vec![ImageMediaType::Png, ImageMediaType::Unknown("image/addedLater".to_owned())],
+	};
 }
 
 pub fn prompt() -> Vec<PromptContent> {
 	return vec![
 		PromptContent::Text(TextContent::new("List the files")),
+		PromptContent::Image(prompt_image()),
 		PromptContent::Unknown(unknown_variant("mention")),
 	];
 }
@@ -293,12 +318,14 @@ pub fn configuration_options() -> Vec<ConfigurationOption> {
 					name: "Sonnet".to_owned(),
 					description: None,
 					unrestricted: false,
+					images: Some(image_support()),
 				},
 				ConfigurationOptionChoice {
 					value: "opus".to_owned(),
 					name: "Opus".to_owned(),
 					description: Some("Slower".to_owned()),
 					unrestricted: false,
+					images: None,
 				},
 			],
 		}),
@@ -544,7 +571,7 @@ pub fn agents() -> Vec<Agent> {
 		.collect();
 }
 
-/// A model with a description, efforts and a default effort, and one with none of them.
+/// A model with a description, efforts, a default effort and images, and one with none of them.
 pub fn agent_models() -> Vec<AgentModel> {
 	let effort = |value: &str, name: &str| {
 		return ConfigurationOptionChoice {
@@ -552,6 +579,7 @@ pub fn agent_models() -> Vec<AgentModel> {
 			name: name.to_owned(),
 			description: None,
 			unrestricted: false,
+			images: None,
 		};
 	};
 
@@ -562,6 +590,7 @@ pub fn agent_models() -> Vec<AgentModel> {
 			description: Some("Opus 5.5 · Best for everyday, complex tasks".to_owned()),
 			efforts: vec![effort("low", "Low"), effort("high", "High")],
 			default_effort: Some("high".to_owned()),
+			images: Some(image_support()),
 		},
 		AgentModel {
 			value: "local".to_owned(),
@@ -569,6 +598,7 @@ pub fn agent_models() -> Vec<AgentModel> {
 			description: None,
 			efforts: Vec::new(),
 			default_effort: None,
+			images: None,
 		},
 	];
 }
@@ -581,12 +611,14 @@ pub fn agent_modes() -> Vec<ConfigurationOptionChoice> {
 			name: "Plan".to_owned(),
 			description: Some("Plans and changes nothing.".to_owned()),
 			unrestricted: false,
+			images: None,
 		},
 		ConfigurationOptionChoice {
 			value: "bypassPermissions".to_owned(),
 			name: "Bypass permissions".to_owned(),
 			description: None,
 			unrestricted: true,
+			images: None,
 		},
 	];
 }

@@ -8,7 +8,8 @@
 //! - `{"type":"start","plan":…}` when the session starts, with the plan that
 //!   the host gave, as JSON, a member `model`, `{"model":…,"effort":…}`, when
 //!   the person picked a model, and a member `mode` when they picked a mode;
-//! - `{"type":"prompt","text":…}` for a prompt, with the texts of its blocks;
+//! - `{"type":"prompt","text":…}` for a prompt, with the texts of its blocks,
+//!   and a member `content` with the blocks as they came when one is an image;
 //! - `{"type":"cancel"}` to cancel the turn;
 //! - `{"type":"configure","option":…,"value":…}` to change an option;
 //! - `{"type":"answer","request":…,"option":…}` for the answer to a
@@ -26,7 +27,9 @@
 //!   message that grows under the same identifier;
 //! - `{"type":"done","reason":…}` ends the turn, with the reason when there is one;
 //! - `{"type":"plan","entries":…}` gives the plan, with the entries of a `Plan`;
-//! - `{"type":"options","model":…}` gives the option `model`, `small` or `large`;
+//! - `{"type":"options","model":…}` gives the option `model`, `small` or `large`.
+//!   The member `images`, an `ImageSupport`, says which images `large` takes;
+//! - `{"type":"image"}` adds a message with an image, which the host refuses;
 //! - `{"type":"ask"}` asks for permission, with the request `request` and its
 //!   option `allow`;
 //! - `{"type":"question"}` asks the question `question`, a choice of one
@@ -68,6 +71,10 @@ use jade_protocol::ConfigurationOptionControl;
 use jade_protocol::ConfigurationOptionIdentifier;
 use jade_protocol::ConfigurationOptionsUpdate;
 use jade_protocol::ContentBlock;
+use jade_protocol::ImageContent;
+use jade_protocol::ImageIdentifier;
+use jade_protocol::ImageMediaType;
+use jade_protocol::ImageSupport;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::MessageUpdate;
@@ -121,7 +128,8 @@ enum Output {
 	Text { text: String },
 	Done { reason: Option<StopReason> },
 	Plan { entries: Vec<PlanEntry> },
-	Options { model: String },
+	Options { model: String, images: Option<ImageSupport> },
+	Image,
 	Ask,
 	Question(AskedChoice),
 	SignIn { hint: String },
@@ -239,12 +247,18 @@ impl Guest for Plugin {
 					.filter_map(|block| {
 						return match block {
 							PromptContent::Text(text) => Some(text.text.as_str()),
-							PromptContent::Unknown(_) => None,
+							PromptContent::Image(_) | PromptContent::Unknown(_) => None,
 						};
 					})
 					.collect();
 
-				vec![write(&json!({ "type": "prompt", "text": text.join("\n") }))]
+				let mut line = json!({ "type": "prompt", "text": text.join("\n") });
+
+				if prompt.iter().any(|block| return matches!(block, PromptContent::Image(_))) {
+					line["content"] = json!(prompt);
+				}
+
+				vec![write(&line)]
 			}
 			Command::Cancel => vec![write(&json!({ "type": "cancel" }))],
 			Command::ChangeConfiguration(change) => {
@@ -320,9 +334,23 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 			vec![Action::EndTurn(reason.as_ref().map(to_json))]
 		}
 		Output::Plan { entries } => vec![emit(&Update::SessionPlan(PlanUpdate { session: identifier(), entries }))],
-		Output::Options { model } => vec![emit(&Update::SessionConfigurationOptions(ConfigurationOptionsUpdate {
+		Output::Options { model, images } => {
+			vec![emit(&Update::SessionConfigurationOptions(ConfigurationOptionsUpdate {
+				session: identifier(),
+				configuration_options: vec![model_option(model, images)],
+			}))]
+		}
+		Output::Image => vec![emit(&Update::SessionMessage(MessageUpdate {
 			session: identifier(),
-			configuration_options: vec![model_option(model)],
+			message: MessageIdentifier::new("image"),
+			role: MessageRole::Assistant,
+			content: Some(vec![ContentBlock::Image(ImageContent {
+				image: ImageIdentifier::new("image"),
+				media_type: ImageMediaType::Png,
+				length: 1,
+				width: 1,
+				height: 1,
+			})]),
 		}))],
 		Output::Ask => vec![Action::AskPermission(to_json(&permission_request()))],
 		Output::Question(asked) => vec![Action::AskQuestion(to_json(&question(&asked)))],
@@ -358,13 +386,14 @@ fn message(session: &str, message: &str, text: &str) -> Action {
 	}));
 }
 
-fn model_option(current: String) -> ConfigurationOption {
-	let choice = |value: &str| {
+fn model_option(current: String, images: Option<ImageSupport>) -> ConfigurationOption {
+	let choice = |value: &str, images: Option<ImageSupport>| {
 		return ConfigurationOptionChoice {
 			value: value.to_owned(),
 			name: value.to_owned(),
 			description: None,
 			unrestricted: false,
+			images,
 		};
 	};
 
@@ -375,7 +404,7 @@ fn model_option(current: String) -> ConfigurationOption {
 		category: ConfigurationOptionCategory::Model,
 		control: ConfigurationOptionControl::Select(SelectControl {
 			current_value: current,
-			choices: vec![choice("small"), choice("large")],
+			choices: vec![choice("small", None), choice("large", images)],
 		}),
 	};
 }

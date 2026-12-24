@@ -21,6 +21,7 @@ pub use self::listing::ListingOptions;
 pub use self::methods::add_session_methods;
 pub use self::options::SessionOptions;
 pub use self::projects::ProjectFolders;
+pub use self::read_image::ReadImageFailure;
 pub use self::sessions::Sessions;
 
 pub(crate) mod identifier;
@@ -30,6 +31,8 @@ mod options;
 mod output;
 mod process;
 mod projects;
+mod prompt;
+mod read_image;
 mod record;
 mod run;
 mod sessions;

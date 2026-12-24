@@ -120,3 +120,21 @@ pub const SESSIONS_WORKING: i64 = -32033;
 
 /// The host stops, so it starts no turn and no agent.
 pub const HOST_STOPPING: i64 = -32034;
+
+/// The model of the session takes no images.
+pub const IMAGES_NOT_TAKEN: i64 = -32035;
+
+/// The model of the session takes images, and none of this media type.
+pub const IMAGE_TYPE_NOT_TAKEN: i64 = -32036;
+
+/// An image of a prompt has more bytes than the host takes.
+pub const IMAGE_TOO_LARGE: i64 = -32037;
+
+/// The bytes of an image are not an image of its media type.
+pub const IMAGE_INVALID: i64 = -32038;
+
+/// The blocks of a prompt are too long together.
+pub const PROMPT_TOO_LARGE: i64 = -32039;
+
+/// The session has no image with the identifier.
+pub const IMAGE_NOT_FOUND: i64 = -32040;

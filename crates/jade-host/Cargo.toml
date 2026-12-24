@@ -5,8 +5,12 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = { workspace = true, features = ["std"] }
 humantime.workspace = true
+# What the header of an image says about its format and its size. The features are the formats of `ImageMediaType`.
+imagesize = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jade-protocol = { workspace = true, features = ["framing"] }
+kamadak-exif.workspace = true
 nix = { workspace = true, features = ["user"] }
 rusqlite = { workspace = true, features = ["bundled", "cache", "fallible_uint"] }
 rustix = { workspace = true, features = ["process"] }
