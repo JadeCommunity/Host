@@ -1,5 +1,8 @@
 use super::identifier::now;
 use super::identifier::random_identifier;
+use super::title::is_blank;
+use super::title::is_untitled;
+use super::title::title_of_prompt;
 use crate::session_store::Ask;
 use crate::session_store::Requests;
 use crate::session_store::SessionCache;
@@ -169,7 +172,8 @@ impl SessionRecord {
 	///
 	/// From the details, the host takes the agent's session and the title. The
 	/// state of the session, its error, whether it waits for the person and
-	/// whether it settles after its turn are the host's own.
+	/// whether it settles after its turn are the host's own. A blank title says
+	/// that the agent has none, so the session keeps the title it has (T-0153).
 	pub(super) fn apply_driver_update(&self, update: &Update) {
 		let mut state = self.lock();
 
@@ -177,7 +181,7 @@ impl SessionRecord {
 			Update::SessionDetails(details) => {
 				let update = SessionDetailsUpdate {
 					agent_session: details.agent_session.clone(),
-					title: details.title.clone(),
+					title: details.title.clone().filter(|title| return !is_blank(title)),
 					updated_at: Some(details.updated_at.unwrap_or_else(now)),
 					lines_added: None,
 					lines_removed: None,
@@ -193,11 +197,12 @@ impl SessionRecord {
 	}
 
 	/// Adds the person's prompt to the transcript, as a message of the host
-	/// (D-0080), and returns its identifier.
+	/// (D-0080), and returns its identifier. A session without a title gets one
+	/// from the prompt, until its agent gives another (T-0153).
 	pub(super) fn add_prompt(&self, prompt: &[PromptContent]) -> MessageIdentifier {
 		let message = MessageIdentifier::new(random_identifier());
 
-		let content = prompt
+		let content: Vec<ContentBlock> = prompt
 			.iter()
 			.map(|block| {
 				return match block {
@@ -207,12 +212,28 @@ impl SessionRecord {
 			})
 			.collect();
 
-		self.lock().cache.publish(&Update::SessionMessage(MessageUpdate {
+		let mut state = self.lock();
+
+		let title = is_untitled(state.cache.details())
+			.then(|| return title_of_prompt(&content))
+			.flatten();
+
+		state.cache.publish(&Update::SessionMessage(MessageUpdate {
 			session: self.identifier.clone(),
 			message: message.clone(),
 			role: MessageRole::User,
 			content: Some(content),
 		}));
+
+		if title.is_some() {
+			state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
+				title,
+				updated_at: Some(now()),
+				..self.empty_details()
+			}));
+		}
+
+		drop(state);
 
 		return message;
 	}

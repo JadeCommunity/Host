@@ -42,7 +42,8 @@ pub struct Session {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub project: Option<ProjectIdentifier>,
 
-	/// The title, once the agent or the person gave one.
+	/// The title that the agent gave. Until then, the first line of the
+	/// person's first prompt that says something, cut to fit a list (T-0153).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub title: Option<String>,
 

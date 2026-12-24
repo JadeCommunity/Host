@@ -20,6 +20,7 @@
 //! session resumes. The agent's lines become actions:
 //!
 //! - `{"type":"session","identifier":…}` gives the agent's session;
+//! - `{"type":"title","title":…}` gives the title of the session;
 //! - `{"type":"resumed","identifier":…}` adds the message `resumed`;
 //! - `{"type":"text","text":…}` adds the text to the reply of the turn, a
 //!   message that grows under the same identifier;
@@ -114,6 +115,7 @@ pub mod bindings {
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Output {
 	Session { identifier: String },
+	Title { title: String },
 	Resumed { identifier: String },
 	Text { text: String },
 	Done { reason: Option<StopReason> },
@@ -287,19 +289,9 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 
 	return match output {
 		Output::Session { identifier: agent_session } => {
-			vec![emit(&Update::SessionDetails(SessionDetailsUpdate {
-				session: identifier(),
-				agent_session: Some(AgentSessionIdentifier::new(agent_session)),
-				title: None,
-				state: None,
-				waiting_for_person: None,
-				settles_after_turn: None,
-				error: None,
-				updated_at: None,
-				lines_added: None,
-				lines_removed: None,
-			}))]
+			vec![details(session, Some(AgentSessionIdentifier::new(agent_session)), None)]
 		}
+		Output::Title { title } => vec![details(session, None, Some(title))],
 		Output::Resumed { identifier: agent_session } => {
 			vec![message(session, "resumed", &format!("resumed {agent_session}"))]
 		}
@@ -328,6 +320,21 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 		// A session ignores the models, which only a listing reads.
 		Output::Models(_) => Vec::new(),
 	};
+}
+
+fn details(session: &str, agent_session: Option<AgentSessionIdentifier>, title: Option<String>) -> Action {
+	return emit(&Update::SessionDetails(SessionDetailsUpdate {
+		session: SessionIdentifier::new(session),
+		agent_session,
+		title,
+		state: None,
+		waiting_for_person: None,
+		settles_after_turn: None,
+		error: None,
+		updated_at: None,
+		lines_added: None,
+		lines_removed: None,
+	}));
 }
 
 fn message(session: &str, message: &str, text: &str) -> Action {

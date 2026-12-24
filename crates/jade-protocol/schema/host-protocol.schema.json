@@ -2836,7 +2836,7 @@
 					"$ref": "#/$defs/SessionState"
 				},
 				"title": {
-					"description": "The title, once the agent or the person gave one.",
+					"description": "The title that the agent gave. Until then, the first line of the\nperson's first prompt that says something, cut to fit a list (T-0153).",
 					"type": [
 						"string",
 						"null"
