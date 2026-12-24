@@ -1,9 +1,11 @@
-//! Embeds the default plugins into the binary (D-0084).
+//! Embeds the default plugins into the binary (D-0084), and the runner of the
+//! plugins in JavaScript (D-0112).
 //!
 //! It reads `default-plugins.toml`, and for each plugin the `plugin.toml` in
 //! `crates/<package>` and the component that the manifest names. The
-//! components come from `devenv tasks run host:plugins`, which builds them
-//! for `wasm32-wasip2`. A build that does not find one stops and says so.
+//! components, the runner among them, come from `devenv tasks run
+//! host:plugins`, which builds them for `wasm32-wasip2`. A build that does not
+//! find one stops and says so.
 
 use std::env;
 use std::fmt::Display;
@@ -18,6 +20,9 @@ use toml::Table;
 use toml::Value;
 
 const TARGET: &str = "wasm32-wasip2";
+
+/// The package of the runner.
+const RUNNER: &str = "jade-runner";
 
 fn main() -> ExitCode {
 	return match generate() {
@@ -85,10 +90,7 @@ fn generate() -> Result<(), String> {
 			directive(format!("rerun-if-changed={}", path.display()))?;
 
 			if !path.is_file() {
-				return Err(format!(
-					"the file {name} of the default plugin {package} is not at {}. Build the default plugins first with `devenv tasks run host:plugins`",
-					path.display()
-				));
+				return Err(missing(&format!("the file {name} of the default plugin {package}"), path));
 			}
 
 			writeln!(code, "\t\tEmbeddedFile::new({name:?}, include_bytes!({:?})),", path_text(path)?)
@@ -98,11 +100,34 @@ fn generate() -> Result<(), String> {
 		code.push_str("\t]),\n");
 	}
 
-	code.push_str("];\n");
+	code.push_str("];\n\n");
+
+	let runner = component_path(&output, RUNNER)?;
+
+	directive(format!("rerun-if-changed={}", runner.display()))?;
+
+	if !runner.is_file() {
+		return Err(missing(&format!("the component of {RUNNER}"), &runner));
+	}
+
+	writeln!(
+		code,
+		"/// The component that runs the plugins in JavaScript.\npub const RUNNER: &[u8] = include_bytes!({:?});",
+		path_text(&runner)?
+	)
+	.map_err(|error| return error.to_string())?;
 
 	directive(format!("rerun-if-changed={}", list_path.display()))?;
 
 	return fs::write(output.join("default_plugins.rs"), code).map_err(|error| return error.to_string());
+}
+
+/// Why the build stops without `file`, which should be at `path`.
+fn missing(file: &str, path: &Path) -> String {
+	return format!(
+		"{file} is not at {}. Build the components first with `devenv tasks run host:plugins`",
+		path.display()
+	);
 }
 
 /// Where `host:plugins` leaves the component of `package`: in the target

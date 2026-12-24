@@ -48,6 +48,9 @@ pub enum ServeError {
 	#[error("the plugins: {0}")]
 	Plugins(#[from] PluginHostError),
 
+	#[error("cannot open the log of the plugins: {0}")]
+	PluginLog(#[source] io::Error),
+
 	#[error("the sessions: {0}")]
 	Sessions(#[from] StoreError),
 
