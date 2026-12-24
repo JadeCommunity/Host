@@ -8,6 +8,7 @@ use super::StopError;
 use clap::Parser;
 use clap::error::ErrorKind;
 use jade_protocol::FailedPlugin;
+use jade_protocol::HostSessions;
 use jade_protocol::HostStatusResult;
 use jade_protocol::LoadedPlugin;
 use jade_protocol::PluginIdentifier;
@@ -27,7 +28,7 @@ fn status() -> HostStatusResult {
 		configuration_problems: Vec::new(),
 		environment_captured: true,
 		environment_problem: None,
-		sessions: None,
+		sessions: Some(HostSessions::default()),
 	};
 }
 
@@ -81,6 +82,28 @@ fn report_says_why_the_environment_was_not_captured() {
 }
 
 #[test]
+fn report_says_what_the_sessions_do() {
+	let mut status = status();
+
+	let cases = [
+		(Some(HostSessions::default()), "Work: no session works\n"),
+		(
+			Some(HostSessions { working: 2, waiting_for_person: 1, starting: 0 }),
+			"Work: 2 sessions work, 1 session waits for the person\n",
+		),
+		(None, "Work: unknown, because the host is older than this jade\n"),
+	];
+
+	for (sessions, line) in cases {
+		status.sessions = sessions;
+
+		let report = StatusReport(&status).to_string();
+
+		assert!(report.contains(line), "{report}");
+	}
+}
+
+#[test]
 fn report_says_none_where_a_list_is_empty() {
 	let mut status = status();
 	status.loaded_plugins.clear();
@@ -114,8 +137,9 @@ fn restart_takes_a_state_directory_and_a_configuration_file() -> Result<(), clap
 		panic!("expected the restart command");
 	};
 
-	assert_eq!(arguments.state.state_directory, Some(PathBuf::from("/state")));
-	assert_eq!(arguments.configuration, Some(PathBuf::from("/file.toml")));
+	assert_eq!(arguments.serve.state.state_directory, Some(PathBuf::from("/state")));
+	assert_eq!(arguments.serve.configuration, Some(PathBuf::from("/file.toml")));
+	assert!(!arguments.ending.force, "a restart ends no work unless it is asked to");
 
 	return Ok(());
 }
@@ -128,7 +152,8 @@ fn stop_takes_a_state_directory() -> Result<(), clap::Error> {
 		panic!("expected the stop command");
 	};
 
-	assert_eq!(arguments.state_directory, Some(PathBuf::from("/state")));
+	assert_eq!(arguments.state.state_directory, Some(PathBuf::from("/state")));
+	assert!(!arguments.ending.force, "a stop ends no work unless it is asked to");
 
 	return Ok(());
 }

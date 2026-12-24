@@ -2,9 +2,17 @@
 //! that talk to a running host.
 
 use super::ChosenStateDirectory;
+use super::EndingArguments;
 use super::HostError;
+use super::RequestError;
+use super::host_client::HostClient;
 use jade_host::state::HostLock;
+use jade_protocol::HostStopError;
+use jade_protocol::error_code;
 use jade_protocol::location::socket_path_in;
+use jade_protocol::method::Empty;
+use jade_protocol::method::HostStop;
+use jade_protocol::method::MethodError;
 use rustix::process::Pid;
 use rustix::process::Signal;
 use rustix::process::kill_process;
@@ -16,6 +24,7 @@ use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::time::Instant;
 use tokio::time::sleep;
+use tokio::time::timeout;
 
 /// How long the host has to answer. A host that is still loading its plugins
 /// answers once it serves, and loading takes a few seconds.
@@ -87,17 +96,25 @@ pub(super) async fn connect(socket: &Path) -> Result<Option<UnixStream>, HostErr
 	};
 }
 
-/// Says on the standard error which state directory it means, sends the host
-/// `SIGTERM`, which stops it as D-0042 says, waits until it released the lock of
-/// the state directory, and says so on the standard output. The host releases the lock last, after its agents ended and its
-/// socket file is gone.
+/// Says on the standard error which state directory it means, tells its host to
+/// stop, waits until it released the lock of the state directory, and says so
+/// on the standard output. The host releases the lock last, after its agents
+/// ended and its socket file is gone.
+///
+/// With `force`, the host gets `SIGTERM` and stops as D-0042 says, whatever its
+/// sessions do. Without it, the host itself decides whether it stops (T-0158).
 ///
 /// This never sends `SIGKILL`: the agents run in process groups of their
 /// own, so they would outlive a host that was killed.
-pub(super) async fn stop(state_directory: &ChosenStateDirectory, process: Pid) -> Result<(), HostError> {
+pub(super) async fn stop(
+	state_directory: &ChosenStateDirectory,
+	connection: UnixStream,
+	process: Pid,
+	ending: EndingArguments,
+) -> Result<(), HostError> {
 	announce(state_directory);
 
-	kill_process(process, Signal::TERM).map_err(|error| return HostError::Signal { process, source: error.into() })?;
+	tell_to_stop(connection, process, ending).await?;
 
 	let deadline = Instant::now() + STOP_LIMIT;
 
@@ -115,9 +132,51 @@ pub(super) async fn stop(state_directory: &ChosenStateDirectory, process: Pid) -
 	return Ok(());
 }
 
-/// Says which host is about to end, before it does.
+/// Returns once the host stops, or fails when it goes on.
+async fn tell_to_stop(connection: UnixStream, process: Pid, ending: EndingArguments) -> Result<(), HostError> {
+	if ending.force {
+		return kill_process(process, Signal::TERM)
+			.map_err(|error| return HostError::Signal { process, source: error.into() });
+	}
+
+	return timeout(PATIENCE, stop_when_idle(connection)).await.unwrap_or_else(|_| {
+		let seconds = PATIENCE.as_secs();
+
+		return Err(HostError::Undecided { reason: format!("it did not answer within {seconds} seconds") });
+	});
+}
+
+/// Asks the host to stop unless a session has work. Returns once it agreed.
+async fn stop_when_idle(connection: UnixStream) -> Result<(), HostError> {
+	let mut client = HostClient::open(connection).await.map_err(undecided)?;
+
+	return match client.call::<HostStop>(&Empty {}).await {
+		// A host that goes on answers, so one that closed the connection stops.
+		Ok(()) | Err(RequestError::Closed) => Ok(()),
+		Err(error) => Err(undecided(error)),
+	};
+}
+
+/// Why the host goes on after `error`.
+fn undecided(error: RequestError) -> HostError {
+	let RequestError::Refused(refusal) = error else {
+		return HostError::Undecided { reason: error.to_string() };
+	};
+
+	if let Some(HostStopError::SessionsWorking(reason)) = HostStopError::from_error_object(&refusal) {
+		return HostError::Working { sessions: reason.sessions };
+	}
+
+	if refusal.code == error_code::METHOD_NOT_FOUND {
+		return HostError::Undecided { reason: "it is older than this jade".to_owned() };
+	}
+
+	return HostError::Undecided { reason: refusal.message };
+}
+
+/// Says which host the command is about to end, before it does.
 fn announce(state_directory: &ChosenStateDirectory) {
-	let _ = writeln!(io::stderr().lock(), "jade: stopping the host of the state directory {state_directory}");
+	let _ = writeln!(io::stderr().lock(), "jade: asking the host of the state directory {state_directory} to stop");
 }
 
 /// The process that listens on the socket, from the credentials that the

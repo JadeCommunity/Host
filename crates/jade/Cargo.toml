@@ -9,7 +9,6 @@ clap = { workspace = true, features = ["derive", "error-context", "help", "std",
 jade-host.workspace = true
 jade-protocol = { workspace = true, features = ["framing"] }
 rustix = { workspace = true, features = ["process", "std"] }
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }

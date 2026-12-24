@@ -4,9 +4,11 @@ use jade_host::session_store::StoreError;
 use jade_host::socket::SocketError;
 use jade_host::state::StateError;
 use jade_protocol::ErrorObject;
+use jade_protocol::HostSessions;
 use rustix::process::Pid;
 use std::io;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use thiserror::Error;
 
 /// Why a command did not do what it was asked.
@@ -23,6 +25,29 @@ pub enum CommandLineError {
 
 	#[error(transparent)]
 	Restart(#[from] RestartError),
+}
+
+impl CommandLineError {
+	/// No host runs for the state directory.
+	const NO_HOST: u8 = 3;
+
+	/// The host goes on, because its end could end work.
+	const HOST_GOES_ON: u8 = 4;
+
+	/// The exit code of the command, by which a script tells what it can go on
+	/// from. Every other failure is 1, and clap ends with 2 when it cannot read
+	/// the arguments.
+	pub fn exit_code(&self) -> ExitCode {
+		return match self {
+			Self::Status(StatusError::NoHost { .. }) | Self::Stop(StopError::NoHost { .. }) => {
+				ExitCode::from(Self::NO_HOST)
+			}
+			Self::Stop(StopError::Host(error)) | Self::Restart(RestartError::Host(error)) if error.left_running() => {
+				ExitCode::from(Self::HOST_GOES_ON)
+			}
+			_ => ExitCode::FAILURE,
+		};
+	}
 }
 
 /// Why `jade serve` stopped before it ran, or while it ran.
@@ -92,10 +117,41 @@ pub enum HostError {
 		source: io::Error,
 	},
 
-	/// The host got the signal to stop, and still holds the lock of the state
+	/// Sessions have work, which the command was not asked to end.
+	#[error("{sessions}, so the host goes on. With --force it stops, and that work ends")]
+	Working { sessions: HostSessions },
+
+	/// The host did not say whether a session has work.
+	#[error(
+		"the host goes on, because it did not say whether a session works: {reason}. With --force it stops, and any work ends"
+	)]
+	Undecided { reason: String },
+
+	/// The host was told to stop, and still holds the lock of the state
 	/// directory at the limit.
 	#[error("the host (process {process}) did not stop within {seconds} seconds")]
 	StillRunning { process: Pid, seconds: u64 },
+}
+
+impl HostError {
+	/// Whether the command left the host running on purpose.
+	const fn left_running(&self) -> bool {
+		return matches!(self, Self::Working { .. } | Self::Undecided { .. });
+	}
+}
+
+/// Why a request to the host has no result.
+#[derive(Debug, Error)]
+pub enum RequestError {
+	/// The host closed the connection before it answered.
+	#[error("the host closed the connection before it answered")]
+	Closed,
+
+	#[error("the host answered something that is not valid: {0}")]
+	Invalid(String),
+
+	#[error("the host refused the request: {0}")]
+	Refused(ErrorObject),
 }
 
 /// Why `jade status` could not say what the host is doing.
@@ -112,11 +168,8 @@ pub enum StatusError {
 	#[error(transparent)]
 	Host(#[from] HostError),
 
-	#[error("the host answered something that is not valid: {0}")]
-	InvalidAnswer(String),
-
-	#[error("the host refused the request: {0}")]
-	Refused(#[from] ErrorObject),
+	#[error(transparent)]
+	Request(#[from] RequestError),
 }
 
 /// Why `jade stop` did not stop the host.

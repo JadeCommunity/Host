@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 pub use self::error::CommandLineError;
 pub use self::error::HostError;
+pub use self::error::RequestError;
 pub use self::error::RestartError;
 pub use self::error::ServeError;
 pub use self::error::StatusError;
@@ -23,6 +24,7 @@ pub use self::state_directory::StateDirectorySource;
 
 mod error;
 mod host;
+mod host_client;
 mod report;
 mod restart;
 mod serve;
@@ -47,18 +49,20 @@ pub enum Command {
 	/// Run the host: listen on the socket of the state directory until a signal ends it.
 	Serve(ServeArguments),
 
-	/// Print what the running host is doing.
+	/// Print what the running host is doing, and whether a session works.
+	#[command(after_help = "Ends with 3 when no host runs.")]
 	Status(StatusArguments),
 
-	/// Stop the running host: its turns end as interrupted, and its agents end.
-	Stop(StateDirectoryArguments),
+	/// Stop the running host, unless a session works or waits for you.
+	#[command(after_help = "Ends with 3 when no host runs, and with 4 when the host goes on.")]
+	Stop(StopArguments),
 
-	/// Stop the running host if one runs, and start another in the background.
-	Restart(ServeArguments),
+	/// Stop the running host if one runs, unless a session works or waits for you, and start another in the background.
+	#[command(after_help = "Ends with 4 when the host goes on, and no other starts.")]
+	Restart(RestartArguments),
 }
 
-/// The arguments of `jade serve`, which `jade restart` passes on to the host
-/// it starts.
+/// The arguments of `jade serve`.
 #[derive(Debug, Args, Clone, Default, PartialEq, Eq)]
 pub struct ServeArguments {
 	/// Which state directory to run on.
@@ -80,20 +84,66 @@ pub struct StatusArguments {
 	/// Which state directory to ask.
 	#[command(flatten)]
 	pub state: StateDirectoryArguments,
+
+	/// Print the answer of the host as JSON, on one line.
+	#[arg(long)]
+	pub json: bool,
+}
+
+/// The arguments of `jade stop`.
+#[derive(Debug, Args, Clone, Default, PartialEq, Eq)]
+pub struct StopArguments {
+	/// Which state directory the host to stop runs on.
+	#[command(flatten)]
+	pub state: StateDirectoryArguments,
+
+	#[command(flatten)]
+	pub ending: EndingArguments,
+}
+
+/// The arguments of `jade restart`.
+#[derive(Debug, Args, Clone, Default, PartialEq, Eq)]
+pub struct RestartArguments {
+	/// What the new host gets.
+	#[command(flatten)]
+	pub serve: ServeArguments,
+
+	#[command(flatten)]
+	pub ending: EndingArguments,
+}
+
+/// Whether a command that ends the host can end work with it.
+///
+/// It does not unless it is asked to. A refusal costs another command, and
+/// often an agent types the first one, while work that ended is lost.
+#[derive(Debug, Args, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EndingArguments {
+	/// End the work of the sessions too: their turns end as interrupted.
+	#[arg(long)]
+	pub force: bool,
 }
 
 impl CommandLine {
 	/// Runs the command and says on the standard error what went wrong. The
-	/// exit code is 0 when the command did what it was asked and 1 when not.
+	/// exit code is 0 when the command did what it was asked, and the one of the
+	/// error when not.
 	pub fn run(self) -> ExitCode {
 		let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
 			Ok(runtime) => runtime,
-			Err(error) => return fail(&format!("cannot start the runtime: {error}")),
+			Err(error) => {
+				report(&format!("cannot start the runtime: {error}"));
+
+				return ExitCode::FAILURE;
+			}
 		};
 
 		return match runtime.block_on(self.execute()) {
 			Ok(()) => ExitCode::SUCCESS,
-			Err(error) => fail(&error.to_string()),
+			Err(error) => {
+				report(&error.to_string());
+
+				error.exit_code()
+			}
 		};
 	}
 
@@ -112,9 +162,7 @@ impl CommandLine {
 	}
 }
 
-fn fail(message: &str) -> ExitCode {
+fn report(message: &str) {
 	// Nothing is left to report a failed write of the report to.
 	let _ = writeln!(io::stderr().lock(), "jade: {message}");
-
-	return ExitCode::FAILURE;
 }

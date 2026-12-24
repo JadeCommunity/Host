@@ -6,10 +6,16 @@ use jade_client::ClientConfiguration;
 use jade_client::ConnectionState;
 use jade_client::LiveSession;
 use jade_client::SessionStatus;
+use jade_host::socket::Router;
+use jade_host::socket::Server;
+use jade_host::socket::UnixSocketListener;
 use jade_host::state::HostLock;
 use jade_host::state::LOCK_FILE_NAME;
+use jade_host::state::StateDirectory;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::ContentBlock;
+use jade_protocol::HostSessions;
+use jade_protocol::HostStatusResult;
 use jade_protocol::MAXIMUM_PAYLOAD_LENGTH;
 use jade_protocol::PromptContent;
 use jade_protocol::SessionIdentifier;
@@ -40,6 +46,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitStatus;
+use std::process::Output;
 use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
@@ -72,8 +79,17 @@ struct StopAtEnd<'a>(&'a Sandbox);
 impl Drop for StopAtEnd<'_> {
 	fn drop(&mut self) {
 		// Without a host, `jade stop` fails, which changes nothing here.
-		let _ = self.0.command("stop").output();
+		let _ = self.0.command("stop").arg("--force").output();
 	}
+}
+
+/// Runs `jade stop` or `jade restart` so that it ends the work of the sessions
+/// too.
+fn run_with_force(sandbox: &Sandbox, subcommand: &str) -> Output {
+	let mut command = sandbox.command(subcommand);
+	command.arg("--force");
+
+	return run_within_limit(command);
 }
 
 /// Writes the configuration file that the hosts of the sandbox read.
@@ -243,6 +259,20 @@ async fn turn_of(client: &Client, session: SessionIdentifier) -> Turn {
 
 		changes.changed().await.expect("the session is followed");
 	}
+}
+
+/// What the sessions of the host do, as `jade status --json` says it.
+fn sessions_of(sandbox: &Sandbox) -> Option<HostSessions> {
+	let mut command = sandbox.command("status");
+	command.arg("--json");
+
+	let output = run_within_limit(command);
+
+	assert!(output.status.success(), "{}", text(&output.stderr));
+
+	let status: HostStatusResult = serde_json::from_slice(&output.stdout).expect("the status is JSON");
+
+	return status.sessions;
 }
 
 fn wait_for_exit(host: &mut RunningHost) -> ExitStatus {
@@ -470,6 +500,19 @@ fn command_line_status_without_a_host() {
 }
 
 #[test]
+fn command_line_status_as_json_says_what_the_sessions_do() {
+	let sandbox = Sandbox::new();
+
+	assert_eq!(sandbox.run("status").status.code(), Some(3), "a script tells no host from a failure");
+
+	let _host = sandbox.start_host();
+
+	let sessions = HostSessions { working: 0, waiting_for_person: 0, starting: 0 };
+
+	assert_eq!(sessions_of(&sandbox), Some(sessions));
+}
+
+#[test]
 fn command_line_status_with_a_socket_nobody_listens_on() {
 	let sandbox = Sandbox::new();
 
@@ -500,7 +543,7 @@ fn command_line_stop_without_a_host() {
 
 	let output = sandbox.run("stop");
 
-	assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+	assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
 	assert!(text(&output.stderr).contains("no host runs"), "{}", text(&output.stderr));
 }
 
@@ -545,7 +588,7 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 	});
 
 	let agent = agent_process(&process_file);
-	let output = sandbox.run("stop");
+	let output = run_with_force(&sandbox, "stop");
 
 	assert!(output.status.success(), "{}", text(&output.stderr));
 	assert!(wait_for_exit(&mut host).success(), "the host exited with an error");
@@ -562,6 +605,76 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 	});
 
 	assert_eq!(turn, Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) });
+}
+
+#[test]
+fn command_line_stop_and_restart_leave_a_session_that_works() {
+	let sandbox = Sandbox::new();
+	let _stop = StopAtEnd(&sandbox);
+	let process_file = install_fake_pi(&sandbox);
+	let folder = sandbox.directory.path().join("project");
+	let runtime = Runtime::new().expect("a Tokio runtime");
+
+	fs::create_dir_all(&folder).expect("the folder of the project");
+
+	let mut host = sandbox.start_host();
+
+	runtime.block_on(async {
+		let client = Client::start(ClientConfiguration::in_state_directory(&sandbox.state()));
+
+		timeout(LIMIT, start_a_turn(&client, &folder))
+			.await
+			.expect("the turn starts in time");
+	});
+
+	let agent = agent_process(&process_file);
+	let working = HostSessions { working: 1, waiting_for_person: 0, starting: 0 };
+
+	assert_eq!(sessions_of(&sandbox), Some(working));
+
+	for subcommand in ["stop", "restart"] {
+		let output = sandbox.run(subcommand);
+		let message = text(&output.stderr);
+
+		assert_eq!(output.status.code(), Some(4), "{subcommand}: {message}");
+		assert!(message.contains("1 session works, so the host goes on"), "{subcommand}: {message}");
+		assert!(message.contains(&sandbox.state().display().to_string()), "{subcommand}: {message}");
+		assert!(host.child.try_wait().expect("the host can be waited for").is_none(), "{subcommand} ended the host");
+		assert!(test_kill_process(agent).is_ok(), "{subcommand} ended the agent");
+		assert_eq!(sessions_of(&sandbox), Some(working), "{subcommand} ended the turn");
+	}
+
+	let output = run_with_force(&sandbox, "restart");
+
+	assert!(output.status.success(), "{}", text(&output.stderr));
+	assert!(wait_for_exit(&mut host).success(), "the host exited with an error");
+	assert_gone(agent);
+	assert_eq!(sessions_of(&sandbox), Some(HostSessions::default()));
+}
+
+/// A host from before `host/stop` has no such method, as this one, which has
+/// none at all.
+#[test]
+fn command_line_stop_and_restart_leave_a_host_that_does_not_know_whether_a_session_works() {
+	let sandbox = Sandbox::new();
+	let runtime = Runtime::new().expect("a Tokio runtime");
+	let state = StateDirectory::open(sandbox.state()).expect("the state directory");
+	let _lock = HostLock::acquire(&sandbox.state()).expect("the lock of the state directory");
+	let _runtime_context = runtime.enter();
+	let listener = UnixSocketListener::bind_in(&state).expect("the socket");
+
+	let host = runtime.spawn(async move { return Server::new(Router::new()).serve(listener).await });
+
+	for subcommand in ["stop", "restart"] {
+		let output = sandbox.run(subcommand);
+		let message = text(&output.stderr);
+
+		assert_eq!(output.status.code(), Some(4), "{subcommand}: {message}");
+		assert!(message.contains("it is older than this jade"), "{subcommand}: {message}");
+		assert!(message.contains("--force"), "{subcommand}: {message}");
+	}
+
+	assert!(!host.is_finished(), "the host ended");
 }
 
 #[test]
@@ -698,7 +811,7 @@ fn command_line_session_with_a_transcript_longer_than_a_frame_opens() {
 
 	// The fake agent never ends a turn, so a new host does before each of the next prompts.
 	for _ in 0..3 {
-		assert!(sandbox.run("stop").status.success());
+		assert!(run_with_force(&sandbox, "stop").status.success());
 		wait_for_exit(&mut host);
 		host = sandbox.start_host();
 
@@ -743,6 +856,6 @@ fn command_line_session_with_a_transcript_longer_than_a_frame_opens() {
 
 	assert_eq!(long_prompts, 3);
 
-	assert!(sandbox.run("stop").status.success());
+	assert!(run_with_force(&sandbox, "stop").status.success());
 	wait_for_exit(&mut host);
 }

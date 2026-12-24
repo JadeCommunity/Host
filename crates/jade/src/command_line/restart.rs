@@ -1,6 +1,8 @@
 use super::HostError;
+use super::RestartArguments;
 use super::RestartError;
 use super::ServeArguments;
+use super::StatusError;
 use super::StatusReport;
 use super::host;
 use super::host::Host;
@@ -45,20 +47,23 @@ const FILE_MODE: u32 = 0o600;
 /// an update it is the new one. Like a host that the application starts, it
 /// leads a process group of its own, reads nothing, and appends its output to
 /// the log of the state directory.
-pub(super) async fn restart(arguments: &ServeArguments) -> Result<(), RestartError> {
-	let chosen = arguments.state.resolve().ok_or(RestartError::NoStateDirectory)?;
+///
+/// While a session has work and nothing says to end it, the host goes on and
+/// no other starts (T-0158).
+pub(super) async fn restart(arguments: &RestartArguments) -> Result<(), RestartError> {
+	let chosen = arguments.serve.state.resolve().ok_or(RestartError::NoStateDirectory)?;
 	let state_directory = &chosen.path;
 	let socket = socket_path_in(state_directory);
 	let timed_out = |_| return HostError::TimedOut { socket: socket.clone(), seconds: PATIENCE.as_secs() };
 
 	let found = timeout(PATIENCE, host::find(state_directory)).await.map_err(timed_out)??;
 
-	if let Host::Serving { process, .. } = found {
-		host::stop(&chosen, process).await?;
+	if let Host::Serving { connection, process } = found {
+		host::stop(&chosen, connection, process, arguments.ending).await?;
 	}
 
 	let log = Log::open(state_directory)?;
-	let mut child = start(arguments, state_directory, &log)?;
+	let mut child = start(&arguments.serve, state_directory, &log)?;
 
 	let status = timeout(PATIENCE, answer(state_directory, &mut child, &log))
 		.await
@@ -119,7 +124,7 @@ async fn answer(state_directory: &Path, child: &mut Child, log: &Log) -> Result<
 		sleep(RETRY_INTERVAL).await;
 	};
 
-	return Ok(status::ask(connection).await?);
+	return Ok(status::ask(connection).await.map_err(StatusError::from)?);
 }
 
 /// The log of the state directory, open for the host that this command starts.
