@@ -30,7 +30,7 @@ fn snapshot_lines(session: &TestSession) -> (u64, u64) {
 }
 
 fn snapshot_update(snapshot: &crate::socket::Snapshot) -> Update {
-	return serde_json::from_value(snapshot.payload.clone()).expect("the snapshot decodes");
+	return serde_json::from_str(snapshot.payload.text()).expect("the snapshot decodes");
 }
 
 #[tokio::test]

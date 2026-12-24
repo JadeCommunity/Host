@@ -8,6 +8,7 @@ use crate::plugin::PluginSettings;
 use crate::plugin::SettingSource;
 use crate::session_store::SessionStore;
 use crate::socket::DEFAULT_RETENTION;
+use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::SettingListResult;
@@ -192,9 +193,9 @@ impl ProfileSettings {
 	}
 }
 
-fn encode(update: &Update) -> serde_json::Value {
+fn encode(update: &Update) -> Payload {
 	// The numbers of the settings are finite, since `check` refuses the others,
 	// and the rest are strings, booleans, lists and objects with string keys,
 	// which serde_json always encodes.
-	return serde_json::to_value(update).expect("an update of the settings encodes as JSON");
+	return Payload::new(update).expect("an update of the settings encodes as JSON");
 }

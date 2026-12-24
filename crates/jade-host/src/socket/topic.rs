@@ -1,4 +1,4 @@
-use serde_json::Value;
+use super::payload::Payload;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
@@ -11,10 +11,10 @@ use tokio::sync::watch;
 pub const DEFAULT_RETENTION: usize = 1024;
 
 /// One update of a topic.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(super) struct Update {
 	pub sequence: u64,
-	pub payload: Value,
+	pub payload: Payload,
 }
 
 /// Why a subscription cannot start from the sequence number the client gave.
@@ -43,10 +43,10 @@ pub(super) enum EndReason {
 
 /// The whole state behind a topic, as one update, and the sequence number of
 /// the newest update that it reflects (D-0083).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Snapshot {
 	pub sequence: u64,
-	pub payload: Value,
+	pub payload: Payload,
 }
 
 /// Takes a snapshot of what a topic publishes, or nothing when that is gone.
@@ -149,7 +149,8 @@ impl Topic {
 	/// Publishes an update to the subscribers, and returns its sequence number.
 	// The sequence number is a convenience, so ignoring it is fine.
 	#[allow(clippy::must_use_candidate)]
-	pub fn publish(&self, payload: Value) -> u64 {
+	pub fn publish(&self, payload: impl Into<Payload>) -> u64 {
+		let payload = payload.into();
 		let mut state = self.lock();
 
 		state.latest += 1;

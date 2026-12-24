@@ -121,10 +121,9 @@ impl SessionCache {
 		};
 
 		let payload = encode(update);
-		let text = payload.to_string();
-		let sequence = self.topic.publish(payload);
+		let sequence = self.topic.publish(payload.clone());
 
-		self.save(update, change, sequence, &text);
+		self.save(update, change, sequence, payload.text());
 
 		if change == Change::Details {
 			self.index.upsert(&self.details);
@@ -139,9 +138,7 @@ impl SessionCache {
 	/// update that it reflects.
 	pub fn snapshot(&mut self) -> Snapshot {
 		let details = self.details.clone();
-		let snapshot = self.load().snapshot(details);
-
-		let payload = encode(&Update::SessionSnapshot(Box::new(snapshot)));
+		let payload = self.load().snapshot(details);
 
 		return Snapshot { sequence: self.topic.latest_sequence(), payload };
 	}

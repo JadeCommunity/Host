@@ -11,7 +11,7 @@ rusqlite = { workspace = true, features = ["bundled", "cache", "fallible_uint"] 
 rustix = { workspace = true, features = ["process"] }
 semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 similar.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
