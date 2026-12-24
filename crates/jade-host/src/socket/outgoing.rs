@@ -19,9 +19,7 @@ use jade_protocol::SubscriptionClosed;
 use jade_protocol::SubscriptionIdentifier;
 use jade_protocol::SubscriptionUpdate;
 use jade_protocol::SubscriptionUpdatePart;
-use jade_protocol::error_code;
 use serde::Serialize;
-use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
@@ -118,7 +116,7 @@ impl Outgoing {
 	pub(super) async fn answer(&self, response: Response) {
 		let frame = encode(&response);
 
-		let Some(length) = excessive_length(&frame) else {
+		let Some(length) = frame.excessive_length() else {
 			self.send(frame, None).await;
 
 			return;
@@ -126,11 +124,11 @@ impl Outgoing {
 
 		drop(frame);
 
-		let error = too_long(length);
+		let error = ErrorObject::message_too_long(length);
 		let mut frame = encode(&Response::failure(response.identifier, error.clone()));
 
 		// The client chose the identifier, and one can fill a frame by itself.
-		if excessive_length(&frame).is_some() {
+		if frame.excessive_length().is_some() {
 			frame = encode(&Response::failure(None, error));
 		}
 
@@ -142,7 +140,8 @@ impl Outgoing {
 	pub(super) fn refuse(&self, payload: &Payload) -> Option<ErrorObject> {
 		let length = payload.text().len() + ENVELOPE_LENGTH;
 
-		return (self.parts.is_none() && length > MAXIMUM_PAYLOAD_LENGTH).then(|| return too_long(length));
+		return (self.parts.is_none() && length > MAXIMUM_PAYLOAD_LENGTH)
+			.then(|| return ErrorObject::message_too_long(length));
 	}
 
 	/// Sends an update of a subscription, in parts when it is long and the
@@ -164,7 +163,7 @@ impl Outgoing {
 
 		let frame = notification(SUBSCRIPTION_UPDATE_METHOD, &SubscriptionUpdate { subscription, sequence, payload });
 
-		if excessive_length(&frame).is_some() {
+		if frame.excessive_length().is_some() {
 			return Err(TooLong);
 		}
 
@@ -220,22 +219,4 @@ where
 	T: Serialize,
 {
 	return encode(&Notification { jsonrpc: "2.0", method, parameters });
-}
-
-/// The length of the payload of `frame`, when a transport refuses it.
-fn excessive_length(frame: &Frame) -> Option<usize> {
-	let length = match frame {
-		Frame::Text(text) => text.len(),
-		Frame::Binary(bytes) => bytes.len(),
-	};
-
-	return (length > MAXIMUM_PAYLOAD_LENGTH).then_some(length);
-}
-
-fn too_long(length: usize) -> ErrorObject {
-	return ErrorObject::new(
-		error_code::MESSAGE_TOO_LONG,
-		format!("the message has {length} bytes, and a frame holds at most {MAXIMUM_PAYLOAD_LENGTH}"),
-	)
-	.with_data(json!({ "length": length, "maximum": MAXIMUM_PAYLOAD_LENGTH }));
 }
