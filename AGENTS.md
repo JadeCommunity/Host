@@ -2,8 +2,6 @@
 
 The Jade host and its command line, written in Rust. It is one of the repositories of the Jade workspace, and it was named Desktop until D-0110.
 
-`crates/jade-desktop` is the earlier desktop application, on Rune. The Application repository replaces it (D-0111). Until that is done it still builds and its tests run, and it gets no new features. Its texts name devenv tasks that are gone, such as `desktop:icons` and `desktop:headless`.
-
 - Write code, comments, commit messages, file names and documentation in English.
 - Never abbreviate a word in a name the project defines: `configuration`, not `conf`.
 - Run Cargo through cargo gc (`cargo gc build`), and never `cargo clean`. Write no `unsafe` code.

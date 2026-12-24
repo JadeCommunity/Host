@@ -1,8 +1,6 @@
 [workspace]
 members = [
 	"crates/jade",
-	"crates/jade-client",
-	"crates/jade-desktop",
 	"crates/jade-host",
 	"crates/jade-plugin-claude-code",
 	"crates/jade-plugin-pi",
@@ -20,13 +18,10 @@ license = "MIT"
 [workspace.dependencies]
 clap = { version = "4", default-features = false }
 humantime = "2"
-jade-client = { path = "crates/jade-client" }
 jade-host = { path = "crates/jade-host" }
 jade-protocol = { path = "crates/jade-protocol" }
 nix = { version = "0.32", default-features = false }
 rquickjs = { version = "0.15.0", default-features = false }
-rune = { git = "https://github.com/anomalyco/rune", rev = "1ad9eb0b29dea049174c870cd2b8cb42d62abb24" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1ad9eb0b29dea049174c870cd2b8cb42d62abb24" }
 rusqlite = { version = "0.44", default-features = false }
 rustix = { version = "1.1", default-features = false }
 schemars = { version = "1.2", default-features = false }
@@ -34,7 +29,6 @@ semver = "1"
 serde = "1"
 serde_json = "1"
 similar = "3"
-sha2 = { version = "0.10", default-features = false }
 tempfile = "3"
 thiserror = "2"
 tokio = "1"

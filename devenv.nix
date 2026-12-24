@@ -49,11 +49,6 @@ in
   # Without it, the build script of rquickjs-sys downloads the WASI SDK, about 110 MB, for each target directory (T-0098).
   env.WASI_SDK = "${wasiCompiler}";
 
-  # macOS draws the window's buttons and the rest of its chrome in the current style, Liquid Glass, only for an
-  # application linked against the SDK of macOS 26 or later (D-0109). On macOS 27 the 26 and the 27 SDK drew the same
-  # buttons as Finder's, and 27 is the version the owner runs (T-0094). The minimum macOS stays the 14.0 of nixpkgs.
-  apple.sdk = pkgs.lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.apple-sdk_27;
-
   # host:test and host:commit run the tests through cargo-nextest (T-0086).
   packages = with pkgs; [ cargo-nextest ];
 
@@ -131,8 +126,8 @@ in
         if (basename(file) === ".DS_Store" || /^[^/]+\.md$/.test(file) || file.startsWith(".github/")) continue;
 
         // Anything else outside a crate, such as Cargo.lock, wit, test-plugins or devenv.nix, can change every test. So
-        // can a plugin and the runner: jade embeds the components, and the tests of other crates run them and read their
-        // icons and recordings, which Cargo's graph does not show.
+        // can a plugin and the runner: jade embeds the components, and the tests of other crates run them and read the
+        // recordings of the plugins, which Cargo's graph does not show.
         const name = folders.get(file.match(/^crates\/[^/]+/)?.[0] ?? "");
         if (name === undefined || name === "jade-runner" || name.startsWith("jade-plugin-")) return "all";
 
@@ -195,16 +190,4 @@ in
     const result = Bun.spawnSync(command, { env: { ...process.env, RUSTFLAGS: flags }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     process.exit(result.exitCode ?? 1);
   '';
-
-  # Both binaries land in target/debug, the directory where jade-desktop looks for jade (T-0017).
-  tasks."host:run".package = pkgs.bun;
-  tasks."host:run".cwd = toString ./.;
-  tasks."host:run".exec = ''
-    const build = Bun.spawnSync(["cargo", "gc", "build", "-p", "jade", "-p", "jade-desktop"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-    if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);
-
-    const result = Bun.spawnSync(["target/debug/jade-desktop"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-    process.exit(result.exitCode ?? 1);
-  '';
-  tasks."host:run".after = [ "host:plugins" ];
 }

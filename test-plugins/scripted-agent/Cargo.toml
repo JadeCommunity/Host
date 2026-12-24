@@ -12,7 +12,7 @@ serde_json.workspace = true
 # This package is its own workspace, so the normal build and `cargo test
 # --workspace` skip it. The tests of the driver runtime in jade-host build it
 # for the host, and start it as the agent of the plugin in
-# `test-plugins/scripted`. The lints repeat those of the Desktop workspace.
+# `test-plugins/scripted`. The lints repeat those of the Host workspace.
 [workspace]
 
 [workspace.dependencies]
