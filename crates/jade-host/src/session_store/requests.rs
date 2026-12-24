@@ -1,4 +1,6 @@
 use jade_protocol::Answerer;
+use jade_protocol::ChoiceAnswer;
+use jade_protocol::ChoiceInput;
 use jade_protocol::PermissionAnswerError;
 use jade_protocol::PermissionAnswerParameters;
 use jade_protocol::PermissionRequest;
@@ -284,22 +286,36 @@ impl Requests {
 }
 
 /// Whether `answer` fits a question with `input`: its type is the type of the
-/// input, and a choice names only options of the question, exactly one when
-/// the question takes one. Dismissing a question always fits.
+/// input, and a choice fits as [`choice_fits`] says. Dismissing a question
+/// always fits.
 fn fits(input: &QuestionInput, answer: &QuestionAnswer) -> bool {
 	return match (input, answer) {
 		(_, QuestionAnswer::Dismissed(_))
 		| (QuestionInput::Confirmation(_), QuestionAnswer::Confirmation(_))
 		| (QuestionInput::Text(_), QuestionAnswer::Text(_)) => true,
-		(QuestionInput::Choice(choice), QuestionAnswer::Choice(picked)) => {
-			let known = picked
-				.options
-				.iter()
-				.all(|picked| return choice.options.iter().any(|option| return option.identifier == *picked));
-
-			known && (choice.multiple || picked.options.len() == 1)
-		}
+		(QuestionInput::Choice(choice), QuestionAnswer::Choice(answer)) => choice_fits(choice, answer),
 		(QuestionInput::Unknown(input), QuestionAnswer::Unknown(answer)) => input.tag == answer.tag,
 		_ => false,
 	};
+}
+
+/// Whether `answer` names only options of the question, has a text only when
+/// the question takes one (D-0147), and answers something: exactly one option
+/// or a text when the question takes one option, and at least one of either
+/// when it takes more. A blank text never fits, because the agent would get an
+/// answer that says nothing.
+fn choice_fits(choice: &ChoiceInput, answer: &ChoiceAnswer) -> bool {
+	let known = answer
+		.options
+		.iter()
+		.all(|picked| return choice.options.iter().any(|option| return option.identifier == *picked));
+
+	let text_fits = answer
+		.text
+		.as_ref()
+		.is_none_or(|text| return choice.takes_text && !text.trim().is_empty());
+
+	let given = answer.options.len() + usize::from(answer.text.is_some());
+
+	return known && text_fits && (given == 1 || (choice.multiple && given > 1));
 }

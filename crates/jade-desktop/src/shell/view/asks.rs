@@ -310,7 +310,7 @@ fn option_rows(question: &Question, choice: &ChoiceInput, can_send: bool, prefix
 	let rows = choice.options.iter().map(|option| {
 		let answer = Answer::Question {
 			question: question.identifier.clone(),
-			answer: QuestionAnswer::Choice(ChoiceAnswer { options: vec![option.identifier.clone()] }),
+			answer: QuestionAnswer::Choice(ChoiceAnswer { options: vec![option.identifier.clone()], text: None }),
 		};
 
 		let description = distinct_description(option).map(|description| {

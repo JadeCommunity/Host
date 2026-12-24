@@ -109,7 +109,7 @@ async fn controller_answers_a_question_with_the_option_picked_and_the_question_c
 		.until("the question closed", |runtime| return runtime.find(&card).is_none())
 		.await?;
 
-	let picked = QuestionAnswer::Choice(ChoiceAnswer { options: vec![QuestionOptionIdentifier::new("1")] });
+	let picked = QuestionAnswer::Choice(ChoiceAnswer { options: vec![QuestionOptionIdentifier::new("1")], text: None });
 
 	assert_eq!(
 		host.answers(),

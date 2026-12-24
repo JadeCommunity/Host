@@ -220,7 +220,7 @@ impl ShellState {
 
 		self.answer(Answer::Question {
 			question: question.clone(),
-			answer: QuestionAnswer::Choice(ChoiceAnswer { options }),
+			answer: QuestionAnswer::Choice(ChoiceAnswer { options, text: None }),
 		});
 	}
 

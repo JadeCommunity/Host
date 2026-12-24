@@ -231,7 +231,7 @@ fn picked(options: &[&str]) -> QuestionAnswer {
 		.map(|option| return QuestionOptionIdentifier::new(*option))
 		.collect();
 
-	return QuestionAnswer::Choice(ChoiceAnswer { options });
+	return QuestionAnswer::Choice(ChoiceAnswer { options, text: None });
 }
 
 #[test]

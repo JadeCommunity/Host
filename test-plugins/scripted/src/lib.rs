@@ -30,7 +30,8 @@
 //! - `{"type":"ask"}` asks for permission, with the request `request` and its
 //!   option `allow`;
 //! - `{"type":"question"}` asks the question `question`, a choice of one
-//!   of the options `yes` and `no`;
+//!   of the options `yes` and `no`, or of both when `multiple` is true. It takes
+//!   a text of the person when `takesText` is true;
 //! - `{"type":"signIn","hint":…}` says that the agent needs a sign-in;
 //! - `{"type":"stop"}` stops the agent;
 //! - `{"type":"trap"}` panics.
@@ -122,11 +123,22 @@ enum Output {
 	Plan { entries: Vec<PlanEntry> },
 	Options { model: String },
 	Ask,
-	Question,
+	Question(AskedChoice),
 	SignIn { hint: String },
 	Stop,
 	Trap,
 	Models(AgentOffer),
+}
+
+/// What the choice of a `question` line lets the person do.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct AskedChoice {
+	/// Whether the person can pick both options.
+	multiple: bool,
+
+	/// Whether the person can write an answer.
+	takes_text: bool,
 }
 
 /// What the plugin keeps for a session between calls.
@@ -313,7 +325,7 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 			configuration_options: vec![model_option(model)],
 		}))],
 		Output::Ask => vec![Action::AskPermission(to_json(&permission_request()))],
-		Output::Question => vec![Action::AskQuestion(to_json(&question()))],
+		Output::Question(asked) => vec![Action::AskQuestion(to_json(&question(&asked)))],
 		Output::SignIn { hint } => vec![Action::SignInRequired(hint)],
 		Output::Stop => vec![Action::Stop],
 		Output::Trap => panic!("the agent asked for a trap"),
@@ -384,7 +396,7 @@ fn permission_request() -> PermissionRequest {
 	};
 }
 
-fn question() -> Question {
+fn question(asked: &AskedChoice) -> Question {
 	let option = |identifier: &str| {
 		return QuestionOption {
 			identifier: QuestionOptionIdentifier::new(identifier),
@@ -397,7 +409,11 @@ fn question() -> Question {
 		identifier: QuestionIdentifier::new("question"),
 		title: "Go on?".to_owned(),
 		detail: None,
-		input: QuestionInput::Choice(ChoiceInput { options: vec![option("yes"), option("no")], multiple: false }),
+		input: QuestionInput::Choice(ChoiceInput {
+			options: vec![option("yes"), option("no")],
+			multiple: asked.multiple,
+			takes_text: asked.takes_text,
+		}),
 		status: QuestionStatus::Pending,
 		answer: None,
 		answered_by: None,

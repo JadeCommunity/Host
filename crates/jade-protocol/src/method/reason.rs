@@ -264,8 +264,11 @@ impl QuestionNotPending {
 	pub const CODE: i64 = error_code::QUESTION_NOT_PENDING;
 }
 
-/// The answer does not fit the question: its type differs from the question's
-/// input, or it names options the question does not have.
+/// The answer does not fit the question.
+///
+/// Its type differs from the question's input, or a choice names options that
+/// the question does not have, has a text that the question does not take or
+/// that is blank, or answers nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]
 #[error("the answer does not fit the question {question} of the session {session}")]
