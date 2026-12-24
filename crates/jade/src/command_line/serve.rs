@@ -1,5 +1,7 @@
 use super::ServeArguments;
 use super::ServeError;
+use crate::default_plugins::DEFAULT_PLUGINS;
+use crate::default_plugins::RUNNER;
 use jade_host::agent::ListingOptions;
 use jade_host::agent::ProjectFolders;
 use jade_host::agent::SessionOptions;
@@ -10,8 +12,10 @@ use jade_host::agent_status::add_agent_methods;
 use jade_host::configuration::Configuration;
 use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
+use jade_host::plugin::PLUGIN_LOG_FILE_NAME;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
+use jade_host::plugin::PluginLog;
 use jade_host::plugin::PluginOptions;
 use jade_host::project::Projects;
 use jade_host::project::add_project_methods;
@@ -93,8 +97,9 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let projects = Projects::new(Arc::clone(&store));
 	let stored_settings = store.settings()?;
 	let file_settings = configuration.plugins.clone();
+	let log = PluginLog::open(&state.logs().join(PLUGIN_LOG_FILE_NAME)).map_err(ServeError::PluginLog)?;
 
-	let loading = tokio::task::spawn_blocking(move || return load(&configuration, &stored_settings));
+	let loading = tokio::task::spawn_blocking(move || return load(&configuration, &stored_settings, log));
 
 	let loaded = tokio::select! {
 		() = shutdown.wait() => return Ok(()),
@@ -151,15 +156,16 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 }
 
 /// Loads the plugins, and gives them their settings from `configuration` and
-/// from `stored_settings`, the values that the profile keeps.
-fn load(configuration: &Configuration, stored_settings: &StoredSettings) -> Result<Loaded, ServeError> {
+/// from `stored_settings`, the values that the profile keeps. They write to
+/// `log`.
+fn load(configuration: &Configuration, stored_settings: &StoredSettings, log: PluginLog) -> Result<Loaded, ServeError> {
 	let environment = HostEnvironment::capture(&CaptureOptions::default(), &configuration.environment);
 
-	let mut plugins = PluginHost::load_with_defaults(
-		crate::default_plugins::DEFAULT_PLUGINS,
-		None,
-		PluginOptions::new(PluginLimits::default(), environment.clone()),
-	)?;
+	let options = PluginOptions::new(PluginLimits::default(), environment.clone())
+		.with_runner(RUNNER)
+		.with_log(log);
+
+	let mut plugins = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, options)?;
 
 	plugins.configure(configuration, stored_settings);
 

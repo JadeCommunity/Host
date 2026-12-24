@@ -1,7 +1,10 @@
 use super::DEFAULT_PLUGINS;
+use super::RUNNER;
 use jade_host::configuration::EnvironmentChanges;
 use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
+use jade_host::plugin::EmbeddedFile;
+use jade_host::plugin::EmbeddedPlugin;
 use jade_host::plugin::Manifest;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
@@ -49,6 +52,33 @@ fn default_plugins_load_next_to_an_empty_state_directory() {
 
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
 	assert_eq!(host.agents().count(), declared);
+}
+
+#[tokio::test]
+async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
+	let manifest = r#"
+		identifier = "server"
+		name = "Server"
+		version = "0.1.0"
+		host_api_version = "0.6.0"
+		server = "server.js"
+	"#;
+
+	let server = b"export const agents = { detect: (agent) => (
+		{ version: agent, signIn: { tag: 'signed-in' }, support: { tag: 'supported' } }
+	) };";
+	let options = PluginOptions::new(PluginLimits::default(), environment()).with_runner(RUNNER);
+
+	let host = PluginHost::load_with_defaults(
+		&[EmbeddedPlugin::new("server", manifest, &[EmbeddedFile::new("server.js", server)])],
+		None,
+		options,
+	)
+	.expect("the plugin host loads");
+
+	let status = host.detect("server", "test").await.expect("the plugin answers");
+
+	assert_eq!(status.version.as_deref(), Some("test"));
 }
 
 #[test]
