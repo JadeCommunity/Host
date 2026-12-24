@@ -1,6 +1,7 @@
 //! Finding the host of a state directory, and stopping it, for the commands
 //! that talk to a running host.
 
+use super::ChosenStateDirectory;
 use super::HostError;
 use jade_host::state::HostLock;
 use jade_protocol::location::socket_path_in;
@@ -86,19 +87,21 @@ pub(super) async fn connect(socket: &Path) -> Result<Option<UnixStream>, HostErr
 	};
 }
 
-/// Sends the host `SIGTERM`, which stops it as D-0042 says, waits until it
-/// released the lock of the state directory, and says so on the standard
-/// output. The host releases the lock last, after its agents ended and its
+/// Says on the standard error which state directory it means, sends the host
+/// `SIGTERM`, which stops it as D-0042 says, waits until it released the lock of
+/// the state directory, and says so on the standard output. The host releases the lock last, after its agents ended and its
 /// socket file is gone.
 ///
 /// This never sends `SIGKILL`: the agents run in process groups of their
 /// own, so they would outlive a host that was killed.
-pub(super) async fn stop(state_directory: &Path, process: Pid) -> Result<(), HostError> {
+pub(super) async fn stop(state_directory: &ChosenStateDirectory, process: Pid) -> Result<(), HostError> {
+	announce(state_directory);
+
 	kill_process(process, Signal::TERM).map_err(|error| return HostError::Signal { process, source: error.into() })?;
 
 	let deadline = Instant::now() + STOP_LIMIT;
 
-	while HostLock::is_held(state_directory)? {
+	while HostLock::is_held(&state_directory.path)? {
 		if Instant::now() >= deadline {
 			return Err(HostError::StillRunning { process, seconds: STOP_LIMIT.as_secs() });
 		}
@@ -110,6 +113,11 @@ pub(super) async fn stop(state_directory: &Path, process: Pid) -> Result<(), Hos
 	let _ = writeln!(io::stdout().lock(), "Stopped the host (process {process}).");
 
 	return Ok(());
+}
+
+/// Says which host is about to end, before it does.
+fn announce(state_directory: &ChosenStateDirectory) {
+	let _ = writeln!(io::stderr().lock(), "jade: stopping the host of the state directory {state_directory}");
 }
 
 /// The process that listens on the socket, from the credentials that the

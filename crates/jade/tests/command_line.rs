@@ -33,12 +33,14 @@ use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::os::unix::net::UnixStream as BlockingUnixStream;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitStatus;
+use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
@@ -597,6 +599,43 @@ fn command_line_restart_replaces_a_running_host() {
 
 	assert_ne!(new.as_raw_pid().cast_unsigned(), old.child.id(), "the old host answers");
 	assert_eq!(getpgid(Some(new)).expect("the process group of the host"), new, "the host shares a process group");
+}
+
+/// A shell of a checkout names the state directory in a variable, and a
+/// command there must not touch the host of the default one (D-0146).
+#[test]
+fn command_line_restart_with_the_variable_replaces_that_host_and_no_other() {
+	let sandbox = Sandbox::new();
+	let other = Sandbox::new();
+	let _stop = StopAtEnd(&sandbox);
+	let mut old = sandbox.start_host();
+	let mut other_host = other.start_host();
+
+	// The default state directory of this command is the one of the other host.
+	let default_parent = other.directory.path().join("default");
+	fs::create_dir(&default_parent).expect("the folder of the default state directory");
+	symlink(other.state(), default_parent.join("jade")).expect("the default state directory");
+
+	let mut command = Command::new(&sandbox.executable);
+
+	command
+		.arg("restart")
+		.env("JADE_STATE_DIRECTORY", sandbox.state())
+		.env("XDG_STATE_HOME", &default_parent)
+		.env("XDG_CONFIG_HOME", sandbox.directory.path().join("configuration"))
+		.stdin(Stdio::null())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped());
+
+	let output = run_within_limit(command);
+	let message = text(&output.stderr);
+	let named = format!("{} (from JADE_STATE_DIRECTORY)", sandbox.state().display());
+
+	assert!(output.status.success(), "{message}");
+	assert!(message.contains(&named), "{message}");
+	assert!(wait_for_exit(&mut old).success(), "the old host exited with an error");
+	assert!(sandbox.run("status").status.success(), "no host runs for the directory of the variable");
+	assert!(other_host.child.try_wait().expect("the host can be waited for").is_none(), "the other host ended");
 }
 
 #[test]

@@ -4,7 +4,6 @@
 use clap::Args;
 use clap::Parser;
 use clap::Subcommand;
-use jade_protocol::location::default_state_directory;
 use std::io;
 use std::io::Write;
 use std::path::PathBuf;
@@ -17,12 +16,17 @@ pub use self::error::ServeError;
 pub use self::error::StatusError;
 pub use self::error::StopError;
 pub use self::report::StatusReport;
+pub use self::state_directory::ChosenStateDirectory;
+pub use self::state_directory::STATE_DIRECTORY_VARIABLE;
+pub use self::state_directory::StateDirectoryArguments;
+pub use self::state_directory::StateDirectorySource;
 
 mod error;
 mod host;
 mod report;
 mod restart;
 mod serve;
+mod state_directory;
 mod status;
 mod stop;
 
@@ -51,28 +55,6 @@ pub enum Command {
 
 	/// Stop the running host if one runs, and start another in the background.
 	Restart(ServeArguments),
-}
-
-/// Which state directory a command works on.
-#[derive(Debug, Args, Clone, Default, PartialEq, Eq)]
-pub struct StateDirectoryArguments {
-	/// The state directory, which holds the socket.
-	#[arg(
-		long,
-		value_name = "DIRECTORY",
-		help = "The state directory, which holds the socket [default: $XDG_STATE_HOME/jade, or ~/.local/state/jade]"
-	)]
-	pub state_directory: Option<PathBuf>,
-}
-
-impl StateDirectoryArguments {
-	/// The path that was asked for, or the default one. `None` when none was
-	/// given and the default cannot be found, because neither `XDG_STATE_HOME`
-	/// nor `HOME` is usable.
-	#[must_use]
-	pub fn resolve(&self) -> Option<PathBuf> {
-		return self.state_directory.clone().or_else(default_state_directory);
-	}
 }
 
 /// The arguments of `jade serve`, which `jade restart` passes on to the host

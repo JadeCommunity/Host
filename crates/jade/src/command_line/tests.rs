@@ -1,5 +1,7 @@
 use super::Command;
 use super::CommandLine;
+use super::StateDirectoryArguments;
+use super::StateDirectorySource;
 use super::StatusError;
 use super::StatusReport;
 use super::StopError;
@@ -9,6 +11,7 @@ use jade_protocol::FailedPlugin;
 use jade_protocol::HostStatusResult;
 use jade_protocol::LoadedPlugin;
 use jade_protocol::PluginIdentifier;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 fn status() -> HostStatusResult {
@@ -127,6 +130,29 @@ fn stop_takes_a_state_directory() -> Result<(), clap::Error> {
 	assert_eq!(arguments.state_directory, Some(PathBuf::from("/state")));
 
 	return Ok(());
+}
+
+#[test]
+fn state_directory_comes_from_the_parameter_then_the_variable_then_the_default() {
+	let named = StateDirectoryArguments { state_directory: Some(PathBuf::from("/parameter")) };
+	let unnamed = StateDirectoryArguments::default();
+	let variable = || return Some(OsString::from("/variable"));
+	let default = || return Some(PathBuf::from("/default"));
+
+	let cases = [
+		(named.choose(variable(), default), "/parameter", StateDirectorySource::Parameter),
+		(unnamed.choose(variable(), default), "/variable", StateDirectorySource::Variable),
+		(unnamed.choose(Some(OsString::new()), default), "/default", StateDirectorySource::Default),
+		(unnamed.choose(None, default), "/default", StateDirectorySource::Default),
+	];
+
+	for (chosen, path, source) in cases {
+		let chosen = chosen.expect("a state directory");
+
+		assert_eq!((chosen.path, chosen.source), (PathBuf::from(path), source));
+	}
+
+	assert_eq!(unnamed.choose(None, || return None), None);
 }
 
 #[test]

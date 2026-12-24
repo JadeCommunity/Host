@@ -35,7 +35,7 @@ use tokio::time::timeout;
 
 /// Asks the host of a state directory what it is doing, and prints the answer.
 pub(super) async fn status(arguments: &StatusArguments) -> Result<(), StatusError> {
-	let state_directory = arguments.state.resolve().ok_or(StatusError::NoStateDirectory)?;
+	let state_directory = arguments.state.resolve().ok_or(StatusError::NoStateDirectory)?.path;
 	let socket = socket_path_in(&state_directory);
 
 	let status = timeout(PATIENCE, fetch(&state_directory))
