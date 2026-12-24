@@ -34,6 +34,7 @@ mod record;
 mod run;
 mod sessions;
 mod standard_error;
+mod title;
 
 #[cfg(test)]
 pub(crate) mod tests;
