@@ -1,6 +1,5 @@
 use crate::agent::DEFAULT_LISTING_LIMIT;
 use crate::agent::ListingOptions;
-use crate::agent::ProjectFolders;
 use crate::agent::SessionOptions;
 use crate::agent::Sessions;
 use crate::agent::add_session_methods;
@@ -358,7 +357,6 @@ fn serve(
 		plugins,
 		environment,
 		statuses.clone(),
-		Arc::clone(&projects) as Arc<dyn ProjectFolders>,
 		state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
 		options,
 		store,

@@ -3,7 +3,6 @@ use super::ServeError;
 use crate::default_plugins::DEFAULT_PLUGINS;
 use crate::default_plugins::RUNNER;
 use jade_host::agent::ListingOptions;
-use jade_host::agent::ProjectFolders;
 use jade_host::agent::SessionOptions;
 use jade_host::agent::Sessions;
 use jade_host::agent::add_session_methods;
@@ -136,7 +135,6 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		plugins,
 		environment,
 		statuses.clone(),
-		Arc::clone(&projects) as Arc<dyn ProjectFolders>,
 		state.session_folders(DEFAULT_PROFILE)?,
 		session_options,
 		store,

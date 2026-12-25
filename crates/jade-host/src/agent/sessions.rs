@@ -2,7 +2,6 @@ use super::identifier::now;
 use super::identifier::random_identifier;
 use super::options::SessionOptions;
 use super::process::AgentProcess;
-use super::projects::ProjectFolders;
 use super::prompt::CheckedPrompt;
 use super::record::SessionPick;
 use super::record::SessionRecord;
@@ -110,7 +109,6 @@ pub(super) struct Inner {
 	plugins: Arc<PluginHost>,
 	environment: Arc<HostEnvironment>,
 	statuses: AgentStatuses,
-	projects: Arc<dyn ProjectFolders>,
 
 	/// Holds the folder of each session without a project, named after the
 	/// session.
@@ -128,7 +126,7 @@ pub(super) struct Inner {
 
 impl Sessions {
 	/// The sessions of `store`, whose agents come from `plugins` and run
-	/// with `environment` (D-0043), in the folders that `projects` gives. A
+	/// with `environment` (D-0043), in the folders of the projects of `store`. A
 	/// session without a project gets a folder of its own in
 	/// `session_folders` (D-0143), which is an absolute path. `statuses` tells
 	/// whether an agent can start a session, and learns from a session that an
@@ -145,7 +143,6 @@ impl Sessions {
 		plugins: Arc<PluginHost>,
 		environment: Arc<HostEnvironment>,
 		statuses: AgentStatuses,
-		projects: Arc<dyn ProjectFolders>,
 		session_folders: PathBuf,
 		options: SessionOptions,
 		store: Arc<SessionStore>,
@@ -193,7 +190,6 @@ impl Sessions {
 			plugins,
 			environment,
 			statuses,
-			projects,
 			session_folders,
 			options,
 			storage,
@@ -791,10 +787,10 @@ impl Inner {
 
 	/// The folder of a project, where a new session of it runs.
 	fn project_folder(&self, project: &ProjectIdentifier) -> Result<PathBuf, SessionCreateError> {
-		let folder = self
-			.projects
-			.folder(project)
-			.ok_or_else(|| return ProjectNotFound { project: project.clone() })?;
+		let stored = self.storage.store.project(project).ok().flatten();
+		let folder = stored
+			.ok_or_else(|| return ProjectNotFound { project: project.clone() })?
+			.folder;
 
 		if !folder.is_dir() {
 			return Err(missing_folder(project, &folder).into());
