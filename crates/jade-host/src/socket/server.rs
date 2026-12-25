@@ -3,12 +3,11 @@ use super::idempotency::DEFAULT_CAPACITY;
 use super::idempotency::IdempotencyStore;
 use super::router::Router;
 use super::transport::Listener;
+use crate::agent::identifier::random_identifier;
 use jade_protocol::Capabilities;
 use jade_protocol::RunIdentifier;
 use jade_protocol::SUPPORTED_VERSIONS;
 use jade_protocol::VersionRange;
-use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
 use std::io;
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -39,7 +38,7 @@ impl Server {
 			versions: SUPPORTED_VERSIONS,
 			// Streams come with M-0002 (D-0053).
 			capabilities: Capabilities { streams: false, update_parts: true },
-			run: new_run_identifier(),
+			run: RunIdentifier::new(random_identifier()),
 		};
 
 		return Self { shared: Arc::new(shared) };
@@ -73,12 +72,4 @@ impl Server {
 			while connections.try_join_next().is_some() {}
 		}
 	}
-}
-
-/// Makes the identifier of a run: 128 random bits in hexadecimal. `RandomState`
-/// takes its keys from the operating system, so this needs no dependency.
-fn new_run_identifier() -> RunIdentifier {
-	let random = || return RandomState::new().hash_one(0_u8);
-
-	return RunIdentifier::new(format!("{:016x}{:016x}", random(), random()));
 }
