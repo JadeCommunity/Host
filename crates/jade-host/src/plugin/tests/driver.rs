@@ -34,6 +34,7 @@ use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TextAnswer;
 use jade_protocol::TextContent;
+use jade_protocol::ToolCallCommand;
 use jade_protocol::Update;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -297,6 +298,48 @@ async fn details_that_the_driver_owns_pass() {
 	};
 
 	assert_eq!(update.title.as_deref(), Some("A title"));
+}
+
+/// The command that the host takes from a driver that gives `text` as that of a
+/// tool call.
+async fn command_taken(text: &str) -> ToolCallCommand {
+	let host = load_driver();
+
+	let update = json!({
+		"kind": "session/toolCall",
+		"session": "session-1",
+		"toolCall": "run",
+		"command": { "text": text, "description": "Count" },
+	});
+
+	let actions = output(&host, &format!("raw {update}")).await.expect("the call works");
+
+	let [DriverAction::Emit(update)] = actions.as_slice() else {
+		panic!("one update: {actions:?}");
+	};
+
+	let Update::SessionToolCall(tool_call) = update.as_ref() else {
+		panic!("an update of a tool call: {update:?}");
+	};
+
+	return tool_call.command.clone().expect("the tool call has its command");
+}
+
+#[tokio::test]
+async fn a_command_over_128_kib_says_how_many_characters_are_missing() {
+	let limit = 128 * 1024;
+	let whole = "a".repeat(limit);
+
+	// Each character takes two bytes, so the limit falls inside the last one that would fit.
+	let long = format!("a{}", "é".repeat(limit));
+	let kept = format!("a{}", "é".repeat(limit / 2 - 1));
+
+	let command = |text: String, characters_left_out| {
+		return ToolCallCommand { text, description: Some("Count".to_owned()), characters_left_out };
+	};
+
+	assert_eq!(command_taken(&whole).await, command(whole, None));
+	assert_eq!(command_taken(&long).await, command(kept, Some(limit as u64 / 2 + 1)));
 }
 
 #[tokio::test]

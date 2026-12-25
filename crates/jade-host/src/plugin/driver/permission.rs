@@ -1,9 +1,11 @@
 //! How much of what a permission request approves reaches the person (T-0186).
 
+use super::shortening::add_left_out;
+use super::shortening::cut;
+use super::shortening::shorten_text;
 use crate::line_diff::LineDiff;
 use jade_protocol::PermissionContent;
 use jade_protocol::ProposedChange;
-use jade_protocol::ProposedText;
 use similar::ChangeTag;
 
 /// The most bytes that the texts of a request take together.
@@ -24,21 +26,14 @@ pub(super) fn shorten(contents: &mut [PermissionContent]) {
 	for content in contents {
 		let taken = match content {
 			PermissionContent::Change(change) => shorten_change(change, room),
-			PermissionContent::Plan(text) | PermissionContent::Arguments(text) => shorten_text(text, room),
+			PermissionContent::Plan(text) | PermissionContent::Arguments(text) => {
+				shorten_text(&mut text.text, &mut text.characters_left_out, room)
+			}
 			PermissionContent::Unknown(_) => 0,
 		};
 
 		room -= taken;
 	}
-}
-
-/// Shortens `text` to `room` bytes, and returns those that it takes.
-fn shorten_text(text: &mut ProposedText, room: usize) -> usize {
-	let end = text.text.floor_char_boundary(room);
-
-	add_left_out(&mut text.characters_left_out, cut(&mut text.text, end));
-
-	return end;
 }
 
 /// Shortens both texts of `change` to `room` bytes together, and returns those
@@ -96,22 +91,6 @@ fn ends(old: &str, new: &str, room: usize) -> (usize, usize) {
 	}
 
 	return (old_end, new_end);
-}
-
-/// Cuts `text` at `end`, and returns how many characters it lost.
-fn cut(text: &mut String, end: usize) -> u64 {
-	let left_out = text[end..].chars().count();
-
-	text.truncate(end);
-
-	return left_out as u64;
-}
-
-/// Adds to what a plugin left out already.
-fn add_left_out(characters_left_out: &mut Option<u64>, more: u64) {
-	if more > 0 {
-		*characters_left_out = Some(characters_left_out.unwrap_or_default().saturating_add(more));
-	}
 }
 
 #[cfg(test)]
