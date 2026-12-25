@@ -380,7 +380,12 @@ impl Sessions {
 		});
 
 		let guard = record.starting.lock().await;
-		self.start(&record, None).await;
+
+		// A client that saw the session in the index can have started its agent meanwhile, and a session has one.
+		if self.inner.run(record.identifier()).is_none() {
+			self.start(&record, None).await;
+		}
+
 		drop(guard);
 
 		return record;
