@@ -71,6 +71,13 @@ struct State {
 	listings: BTreeMap<AgentIdentifier, Listing>,
 }
 
+impl State {
+	/// The agent with this identifier, when the list has it.
+	fn agent(&self, agent: &AgentIdentifier) -> Option<&Agent> {
+		return self.agents.iter().find(|known| return known.identifier == *agent);
+	}
+}
+
 /// A listing of the models of an agent.
 struct Listing {
 	/// Held by the listing that talks with the driver of the agent.
@@ -162,9 +169,7 @@ impl AgentStatuses {
 		return self
 			.inner
 			.lock()
-			.agents
-			.iter()
-			.find(|known| return known.identifier == *agent)
+			.agent(agent)
 			.map_or_default(|known| return known.models.clone());
 	}
 
@@ -175,9 +180,7 @@ impl AgentStatuses {
 		return self
 			.inner
 			.lock()
-			.agents
-			.iter()
-			.find(|known| return known.identifier == *agent)
+			.agent(agent)
 			.is_some_and(|known| return known.modes.iter().any(|offered| return offered.value == mode));
 	}
 
@@ -214,7 +217,13 @@ impl AgentStatuses {
 	///
 	/// Returns the state and the plugin's hint when the version is not supported.
 	pub async fn check_supported(&self, agent: &AgentIdentifier) -> Result<(), AgentNotReady> {
-		if self.state_of(agent) != Some(AgentState::VersionUnsupported) {
+		let shown_as_unsupported = self
+			.inner
+			.lock()
+			.agent(agent)
+			.is_some_and(|known| return known.state == AgentState::VersionUnsupported);
+
+		if !shown_as_unsupported {
 			return Ok(());
 		}
 
@@ -274,16 +283,6 @@ impl AgentStatuses {
 				}
 			});
 		}
-	}
-
-	fn state_of(&self, agent: &AgentIdentifier) -> Option<AgentState> {
-		return self
-			.inner
-			.lock()
-			.agents
-			.iter()
-			.find(|known| return known.identifier == *agent)
-			.map(|known| return known.state.clone());
 	}
 }
 
