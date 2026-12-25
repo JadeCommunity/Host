@@ -2,6 +2,7 @@ mod configuration;
 mod ending;
 mod failures;
 mod images;
+mod loading;
 mod longest;
 mod models;
 mod modes;

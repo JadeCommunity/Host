@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use tokio::sync::SetOnce;
 
 /// The future that a method returns.
 pub type MethodFuture = Pin<Box<dyn Future<Output = Result<Value, ErrorObject>> + Send>>;
@@ -40,6 +41,30 @@ pub struct Router {
 	methods: HashMap<String, Method>,
 	topics: HashMap<String, Topic>,
 	families: Vec<(String, TopicFinder)>,
+
+	/// The rest of what the host serves, once it is there.
+	later: Option<LaterRouter>,
+}
+
+/// The methods and the topics that a host serves once it has loaded what they
+/// need. Clones share them.
+///
+/// A request for one of them waits until they are there, and holds no other
+/// request back.
+#[derive(Clone, Default)]
+pub struct LaterRouter(Arc<SetOnce<Router>>);
+
+impl LaterRouter {
+	#[must_use]
+	pub fn new() -> Self {
+		return Self::default();
+	}
+
+	/// Starts to serve `router`, whose methods and topics are none of those
+	/// that the host serves already. Only the first call does it.
+	pub fn serve(&self, router: Router) {
+		let _ = self.0.set(router);
+	}
 }
 
 impl Router {
@@ -93,8 +118,16 @@ impl Router {
 		return self;
 	}
 
+	/// Adds the methods and the topics that come later.
+	#[must_use]
+	pub fn later(mut self, router: LaterRouter) -> Self {
+		self.later = Some(router);
+
+		return self;
+	}
+
 	pub(super) fn find_method(&self, name: &str) -> Option<&Method> {
-		return self.methods.get(name);
+		return self.methods.get(name).or_else(|| return self.arrived()?.find_method(name));
 	}
 
 	pub(super) fn find_topic(&self, name: &str) -> Option<Topic> {
@@ -102,11 +135,30 @@ impl Router {
 			return Some(topic.clone());
 		}
 
-		return self.families.iter().find_map(|(prefix, find)| {
+		let found = self.families.iter().find_map(|(prefix, find)| {
 			let rest = name.strip_prefix(prefix.as_str()).filter(|rest| return !rest.is_empty())?;
 
 			return find(rest);
 		});
+
+		return found.or_else(|| return self.arrived()?.find_topic(name));
+	}
+
+	/// Whether everything that the host serves is there, so that what is not
+	/// found does not exist.
+	pub(super) fn is_whole(&self) -> bool {
+		return self.later.is_none() || self.arrived().is_some();
+	}
+
+	/// Waits until everything that the host serves is there.
+	pub(super) async fn whole(&self) {
+		if let Some(LaterRouter(later)) = &self.later {
+			later.wait().await;
+		}
+	}
+
+	fn arrived(&self) -> Option<&Self> {
+		return self.later.as_ref()?.0.get();
 	}
 
 	/// Adds a method whose handler also gets the client that calls it.

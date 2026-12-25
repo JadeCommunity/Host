@@ -20,6 +20,7 @@ pub use self::register::MethodFailure;
 pub use self::register::add_method;
 pub use self::register::add_method_with_caller;
 pub(crate) use self::register::encode;
+pub use self::router::LaterRouter;
 pub use self::router::MethodFuture;
 pub use self::router::Router;
 pub use self::server::Server;

@@ -35,7 +35,9 @@ use jade_protocol::UnsubscribeParameters;
 use jade_protocol::error_code;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::pin::pin;
 use std::sync::Arc;
+use tokio::select;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tokio::task::JoinSet;
@@ -58,10 +60,26 @@ where
 		next_subscription: 1,
 		subscriptions: HashMap::new(),
 		tasks: JoinSet::new(),
+		waiting: Vec::new(),
 	};
 
 	loop {
-		match reader.read_frame().await {
+		// Reading a frame cannot be cancelled, so the same read goes on after the
+		// requests that waited are served.
+		let frame = {
+			let mut reading = pin!(reader.read_frame());
+
+			loop {
+				select! {
+					frame = &mut reading => break frame,
+					() = connection.shared.router.whole(), if !connection.waiting.is_empty() => {}
+				}
+
+				connection.handle_waiting().await;
+			}
+		};
+
+		match frame {
 			Ok(Some(frame)) => {
 				if connection.handle_frame(frame).await == Flow::Close {
 					break;
@@ -124,6 +142,9 @@ struct Connection {
 
 	/// The tasks of requests and subscriptions. They end with the connection.
 	tasks: JoinSet<()>,
+
+	/// The requests for what the host does not serve yet, in order.
+	waiting: Vec<Request>,
 }
 
 impl Connection {
@@ -163,6 +184,11 @@ impl Connection {
 			_ if !self.initialized => {
 				Err(ErrorObject::new(error_code::NOT_INITIALIZED, "the first request must be initialize"))
 			}
+			_ if self.has_to_wait(&request) => {
+				self.waiting.push(request);
+
+				Ok(())
+			}
 			SUBSCRIBE_METHOD => self.subscribe(request).await,
 			UNSUBSCRIBE_METHOD => self.unsubscribe(request).await,
 			_ => self.call(request),
@@ -178,6 +204,30 @@ impl Connection {
 		self.outgoing.answer(Response::failure(Some(identifier), failure)).await;
 
 		return flow;
+	}
+
+	/// Whether the request is for something that the host may serve once it has
+	/// loaded the rest.
+	fn has_to_wait(&self, request: &Request) -> bool {
+		let router = &self.shared.router;
+
+		if router.is_whole() {
+			return false;
+		}
+
+		return match request.method.as_str() {
+			SUBSCRIBE_METHOD => decode(request.parameters.clone())
+				.is_ok_and(|parameters: SubscribeParameters| return router.find_topic(&parameters.topic).is_none()),
+			UNSUBSCRIBE_METHOD => false,
+			method => router.find_method(method).is_none(),
+		};
+	}
+
+	/// Serves the requests that waited for the rest of what the host serves.
+	async fn handle_waiting(&mut self) {
+		for request in std::mem::take(&mut self.waiting) {
+			self.handle_request(request).await;
+		}
 	}
 
 	async fn initialize(&mut self, request: Request) -> Result<(), ErrorObject> {
