@@ -8,6 +8,7 @@ use super::sessions::Inner;
 use crate::plugin::CallError;
 use crate::plugin::DriverAction;
 use crate::plugin::DriverCommand;
+use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::session_store::Ask;
 use jade_protocol::Answerer;
@@ -232,6 +233,11 @@ impl Run {
 		self.finish().await;
 	}
 
+	/// The plugin that drives the session, unless it lost the state of it.
+	fn plugin(&self) -> Option<&Plugin> {
+		return self.plugins.plugin(self.record.plugin()).filter(|_| return self.plugin_usable);
+	}
+
 	async fn on_line(&mut self, line: Option<Line>) {
 		let Some(line) = line else {
 			self.output_open = false;
@@ -241,12 +247,11 @@ impl Run {
 
 		self.started = true;
 
-		if !self.plugin_usable || self.ending == Some(Ending::Failed) {
+		if self.ending == Some(Ending::Failed) {
 			return;
 		}
 
-		let plugins = Arc::clone(&self.plugins);
-		let Some(plugin) = plugins.plugin(self.record.plugin()) else {
+		let Some(plugin) = self.plugin() else {
 			return;
 		};
 
@@ -393,12 +398,7 @@ impl Run {
 
 	/// Gives the driver a command of a person, and carries out what it returns.
 	async fn command(&mut self, command: &DriverCommand) {
-		if !self.plugin_usable {
-			return;
-		}
-
-		let plugins = Arc::clone(&self.plugins);
-		let Some(plugin) = plugins.plugin(self.record.plugin()) else {
+		let Some(plugin) = self.plugin() else {
 			return;
 		};
 
@@ -498,18 +498,14 @@ impl Run {
 			_ => None,
 		};
 
-		if self.plugin_usable {
-			let plugins = Arc::clone(&self.plugins);
+		if let Some(plugin) = self.plugin() {
+			let result = plugin
+				.on_exit(self.record.identifier(), status.and_then(|status| return status.code()))
+				.await;
 
-			if let Some(plugin) = plugins.plugin(self.record.plugin()) {
-				let result = plugin
-					.on_exit(self.record.identifier(), status.and_then(|status| return status.code()))
-					.await;
-
-				match result {
-					Ok(actions) => self.carry_out_after_exit(actions),
-					Err(error) => self.plugin_failed(&error),
-				}
+			match result {
+				Ok(actions) => self.carry_out_after_exit(actions),
+				Err(error) => self.plugin_failed(&error),
 			}
 		}
 
