@@ -155,16 +155,39 @@ fn host_process(socket: &Path) -> Pid {
 /// answers, so a turn runs until something ends it, and it ignores the end of
 /// its input, so only a signal ends it.
 fn install_fake_pi(sandbox: &Sandbox) -> PathBuf {
-	let programs = sandbox.directory.path().join("programs");
 	let process_file = sandbox.directory.path().join("agent.process");
+
+	install_pi(sandbox, &format!("echo $$ > '{}'; exec sleep 600", process_file.display()));
+
+	return process_file;
+}
+
+/// Puts a fake `pi` that answers each prompt at once first on the `PATH` of the
+/// agents, and returns the file in which it keeps the prompts. It ends when its
+/// input ends, as Pi does when the host is gone.
+fn install_answering_pi(sandbox: &Sandbox) -> PathBuf {
+	let kept = sandbox.directory.path().join("kept.jsonl");
+
+	let settled = r#"{"type":"agent_settled","aborted":false}"#;
+	let answer = format!("printf '%s\\n' \"$line\" >> '{}'; sleep 0.01; echo '{settled}'", kept.display());
+
+	install_pi(
+		sandbox,
+		&format!("while read -r line; do case \"$line\" in *'\"type\":\"prompt\"'*) {answer} ;; esac; done"),
+	);
+
+	return kept;
+}
+
+/// Puts a `pi` that runs `agent`, in the language of the shell, first on the
+/// `PATH` of the agents.
+fn install_pi(sandbox: &Sandbox, agent: &str) {
+	let programs = sandbox.directory.path().join("programs");
 
 	fs::create_dir_all(&programs).expect("the folder of the programs");
 
 	let program = programs.join("pi");
-	let script = format!(
-		"#!/bin/sh\ncase \"$1\" in\n--version) echo 1.8.0 ;;\n*) echo $$ > '{}'; exec sleep 600 ;;\nesac\n",
-		process_file.display()
-	);
+	let script = format!("#!/bin/sh\ncase \"$1\" in\n--version) echo 1.8.0 ;;\n*) {agent} ;;\nesac\n");
 
 	fs::write(&program, script).expect("the fake pi");
 	fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("the fake pi can run");
@@ -172,8 +195,6 @@ fn install_fake_pi(sandbox: &Sandbox) -> PathBuf {
 	let path = format!("{}:/usr/bin:/bin", programs.display());
 
 	write_configuration(sandbox, &format!("[environment.replace]\nPATH = \"{path}\"\n"));
-
-	return process_file;
 }
 
 /// The process identifier that the fake `pi` wrote to `file`, once it wrote it.
@@ -207,6 +228,14 @@ fn assert_gone(process: Pid) {
 /// Adds a project, creates a session of the fake `pi` in it and sends it a
 /// prompt, so that a turn runs.
 async fn start_a_turn(sandbox: &Sandbox, folder: &Path) -> SessionIdentifier {
+	let session = create_session(sandbox, folder).await;
+
+	send_prompt(sandbox, &session, "Work").await;
+
+	return session;
+}
+
+async fn create_session(sandbox: &Sandbox, folder: &Path) -> SessionIdentifier {
 	let mut client = Client::connect(&sandbox.socket(), "test").await;
 	let project = client.call("project/add", json!({ "folder": folder })).await;
 	let project: Project = serde_json::from_value(project).expect("the project decodes");
@@ -214,8 +243,6 @@ async fn start_a_turn(sandbox: &Sandbox, folder: &Path) -> SessionIdentifier {
 	let session = json!({ "project": project.identifier, "agent": "pi" });
 	let session = client.call("session/create", session).await;
 	let session: Session = serde_json::from_value(session).expect("the session decodes");
-
-	send_prompt(sandbox, &session.identifier, "Work").await;
 
 	return session.identifier;
 }
@@ -225,6 +252,12 @@ async fn send_prompt(sandbox: &Sandbox, session: &SessionIdentifier, text: &str)
 	let prompt = json!({ "session": session, "prompt": [{ "type": "text", "text": text }] });
 
 	client.call("session/prompt", prompt).await;
+}
+
+async fn continue_queue(sandbox: &Sandbox, session: &SessionIdentifier) {
+	let mut client = Client::connect(&sandbox.socket(), "test").await;
+
+	client.call("queue/continue", json!({ "session": session })).await;
 }
 
 /// The state of a session, which the host sends first to a client that follows
@@ -590,6 +623,84 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 	});
 
 	assert_eq!(snapshot.turn, Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) });
+}
+
+/// The host is killed while the agent works through a queue, at another moment
+/// in each round. In the end the agent got every prompt once, except at most one
+/// for each kill: a prompt whose turn had started is in the transcript, and the
+/// host never sends it again.
+#[test]
+fn command_line_a_host_that_is_killed_loses_no_prompt_and_sends_none_twice() {
+	const ROUNDS: usize = 5;
+
+	// The queue holds the prompts of every round, when none of them ran before the host was killed.
+	const PROMPTS: usize = 4;
+
+	let sandbox = Sandbox::new();
+	let kept = install_answering_pi(&sandbox);
+	let runtime = Runtime::new().expect("a Tokio runtime");
+	let mut host = sandbox.start_host();
+	let session = runtime.block_on(create_session(&sandbox, sandbox.directory.path()));
+
+	for round in 0..ROUNDS {
+		runtime.block_on(async {
+			for prompt in 0..PROMPTS {
+				send_prompt(&sandbox, &session, &format!("prompt-{round}-{prompt}.")).await;
+			}
+
+			continue_queue(&sandbox, &session).await;
+		});
+
+		thread::sleep(Duration::from_millis(17 * round as u64));
+		host.child.kill().expect("the host is killed");
+		host.child.wait().expect("the host can be waited for");
+		host = sandbox.start_host();
+	}
+
+	let snapshot = runtime.block_on(async {
+		continue_queue(&sandbox, &session).await;
+
+		let deadline = Instant::now() + LIMIT;
+
+		loop {
+			let snapshot = snapshot_of(&sandbox, &session).await;
+
+			if snapshot.queue.is_empty() && snapshot.turn.state == TurnState::Idle {
+				return snapshot;
+			}
+
+			assert!(Instant::now() < deadline, "the queue still has prompts: {:?}", snapshot.queue);
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	});
+
+	let sent: Vec<&str> = snapshot
+		.transcript
+		.iter()
+		.filter_map(|entry| {
+			return match entry {
+				TranscriptEntry::Message(message) => match message.content.as_slice() {
+					[ContentBlock::Text(text)] => Some(text.text.as_str()),
+					_ => None,
+				},
+				_ => None,
+			};
+		})
+		.collect();
+
+	let read = fs::read_to_string(&kept).expect("the agent kept its prompts");
+
+	for prompt in (0..ROUNDS).flat_map(|round| return (0..PROMPTS).map(move |prompt| return (round, prompt))) {
+		let prompt = format!("prompt-{}-{}.", prompt.0, prompt.1);
+		let in_transcript = sent.iter().filter(|sent| return **sent == prompt).count();
+
+		assert_eq!(in_transcript, 1, "{prompt} is in the transcript once: {sent:?}");
+		assert!(read.matches(&prompt).count() <= 1, "the agent got {prompt} twice: {read}");
+	}
+
+	let missing = ROUNDS * PROMPTS - read.lines().count();
+
+	assert!(missing <= ROUNDS, "{missing} prompts did not reach the agent: {read}");
 }
 
 #[test]
