@@ -40,63 +40,6 @@ use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use wasmtime::Store;
 
-/// What a plugin found out about an agent (`agents.detect` in `wit/host.wit`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentStatus {
-	/// The version of the agent, or nothing when the plugin could not read it.
-	pub version: Option<String>,
-
-	/// Whether the agent is signed in.
-	pub sign_in: SignIn,
-
-	/// Whether the plugin supports the version of the agent (D-0080).
-	pub support: VersionSupport,
-}
-
-/// Whether an agent is signed in, as far as its plugin can tell (D-0080).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SignIn {
-	/// The plugin cannot tell. A session that the agent answers with an
-	/// authentication error says it later (`driver.action.sign-in-required`).
-	Unknown,
-
-	/// The agent is signed in.
-	SignedIn,
-
-	/// The agent needs the person to sign in to it, on the host, with the agent
-	/// itself. `hint` tells the person how.
-	Required { hint: String },
-}
-
-/// Whether a plugin supports the installed version of its agent (D-0080).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VersionSupport {
-	/// The plugin supports the version, or could not read it.
-	Supported,
-
-	/// The plugin does not support the version, so the agent starts no
-	/// session. `hint` tells the person what to do, such as which version the
-	/// plugin needs.
-	Unsupported { hint: String },
-}
-
-impl From<agents::Status> for AgentStatus {
-	fn from(status: agents::Status) -> Self {
-		let support = match status.support {
-			agents::Support::Supported => VersionSupport::Supported,
-			agents::Support::Unsupported(hint) => VersionSupport::Unsupported { hint },
-		};
-
-		let sign_in = match status.sign_in {
-			agents::SignIn::Unknown => SignIn::Unknown,
-			agents::SignIn::SignedIn => SignIn::SignedIn,
-			agents::SignIn::Required(hint) => SignIn::Required { hint },
-		};
-
-		return Self { version: status.version, sign_in, support };
-	}
-}
-
 /// A plugin that loaded: its manifest, and its code when it has any, which is a
 /// component or a `server.js` in the runner (D-0112).
 ///
@@ -269,7 +212,7 @@ impl Plugin {
 	/// Returns an error when the plugin has no code, when its code does not load,
 	/// when the call passes its memory or time limit, or when the plugin throws
 	/// or traps.
-	pub async fn detect(&self, agent: &str) -> Result<AgentStatus, CallError> {
+	pub async fn detect(&self, agent: &str) -> Result<agents::Status, CallError> {
 		let current = self.settings();
 		let settings = interface_settings(&current);
 		let agent_program = current.agent_program(&self.manifest);
@@ -279,10 +222,10 @@ impl Plugin {
 		let mut running = self.take_instance(&mut slot).await?;
 
 		let status = running.detect(agent, &settings, agent_program, &self.limits).await;
-		let status = self.give_back(&mut slot, running, status, "agents.detect")?;
+		let status = self.give_back(&mut slot, running, status, "agents.detect");
 		drop(slot);
 
-		return Ok(AgentStatus::from(status));
+		return status;
 	}
 
 	/// Tells the driver that a session starts or resumes, with the settings of

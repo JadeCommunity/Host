@@ -559,7 +559,7 @@ async fn detection_gets_the_settings() {
 		.expect("the call works");
 
 	assert_eq!(status.version.as_deref(), Some("model=small,effort=3"));
-	assert_eq!(status.support, VersionSupport::Supported);
+	assert!(matches!(status.support, VersionSupport::Supported));
 }
 
 #[tokio::test]
@@ -572,5 +572,9 @@ async fn detection_says_when_the_version_is_not_supported() {
 	let status = within(loaded(&host, "driver").detect("old")).await.expect("the call works");
 
 	assert_eq!(status.version.as_deref(), Some("0.1.0"));
-	assert_eq!(status.support, VersionSupport::Unsupported { hint: "Update the agent to 1.0.0 or later.".to_owned() });
+	assert!(
+		matches!(&status.support, VersionSupport::Unsupported(hint) if hint == "Update the agent to 1.0.0 or later."),
+		"{:?}",
+		status.support
+	);
 }

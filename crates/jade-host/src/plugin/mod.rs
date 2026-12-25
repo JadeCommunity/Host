@@ -6,6 +6,9 @@
 //! executes (D-0112).
 
 pub use self::agent::AgentDeclaration;
+pub use self::bindings::exports::jade::host::agents::SignIn;
+pub use self::bindings::exports::jade::host::agents::Status as AgentStatus;
+pub use self::bindings::exports::jade::host::agents::Support as VersionSupport;
 pub use self::driver::DriverAction;
 pub use self::driver::DriverCommand;
 pub use self::driver::ListingAnswer;
@@ -19,10 +22,7 @@ pub use self::error::PluginHostError;
 pub use self::host::PluginFailure;
 pub use self::host::PluginHost;
 pub use self::limits::PluginLimits;
-pub use self::loaded::AgentStatus;
 pub use self::loaded::Plugin;
-pub use self::loaded::SignIn;
-pub use self::loaded::VersionSupport;
 pub use self::log::PLUGIN_LOG_FILE_NAME;
 pub use self::log::PluginLog;
 pub use self::manifest::Export;

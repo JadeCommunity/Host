@@ -105,8 +105,8 @@ async fn claude_code_shows_as_installed_with_its_version() {
 
 	assert!(matches!(launch.availability(&environment), Availability::Found(path) if path.ends_with("claude")));
 	assert_eq!(status.version.as_deref(), Some("2.1.332"));
-	assert_eq!(status.support, VersionSupport::Supported);
-	assert_eq!(status.sign_in, SignIn::SignedIn);
+	assert!(matches!(status.support, VersionSupport::Supported));
+	assert!(matches!(status.sign_in, SignIn::SignedIn));
 }
 
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn claude_code_that_is_signed_out_needs_a_sign_in_with_the_command_that_do
 
 	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
-	let SignIn::Required { hint } = status.sign_in else {
+	let SignIn::Required(hint) = status.sign_in else {
 		panic!("claude auth status exits with 1 when Claude Code is signed out");
 	};
 
@@ -130,7 +130,7 @@ async fn claude_code_whose_sign_in_command_fails_in_another_way_says_nothing_abo
 
 	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
-	assert_eq!(status.sign_in, SignIn::Unknown);
+	assert!(matches!(status.sign_in, SignIn::Unknown));
 }
 
 #[tokio::test]
@@ -166,7 +166,7 @@ async fn claude_code_older_than_the_oldest_supported_version_needs_an_update() {
 
 	assert_eq!(status.version.as_deref(), Some("2.1.331"));
 
-	let VersionSupport::Unsupported { hint } = status.support else {
+	let VersionSupport::Unsupported(hint) = status.support else {
 		panic!("the plugin does not support this version");
 	};
 
