@@ -213,9 +213,7 @@ impl SessionRecord {
 					agent_session: details.agent_session.clone(),
 					title: details.title.clone().filter(|title| return !is_blank(title)),
 					updated_at: Some(details.updated_at.unwrap_or_else(now)),
-					lines_added: None,
-					lines_removed: None,
-					..self.empty_details()
+					..SessionDetailsUpdate::new(self.identifier.clone())
 				};
 
 				state.cache.publish(&Update::SessionDetails(update));
@@ -258,11 +256,9 @@ impl SessionRecord {
 		state.cache.publish_with_images(&update, &prompt.images);
 
 		if title.is_some() {
-			state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
-				title,
-				updated_at: Some(now()),
-				..self.empty_details()
-			}));
+			state
+				.cache
+				.publish(&Update::SessionDetails(SessionDetailsUpdate { title, ..self.changed_details() }));
 		}
 
 		drop(state);
@@ -391,13 +387,9 @@ impl SessionRecord {
 			return;
 		}
 
-		state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
-			error: Some(error),
-			updated_at: Some(now()),
-			lines_added: None,
-			lines_removed: None,
-			..self.empty_details()
-		}));
+		state
+			.cache
+			.publish(&Update::SessionDetails(SessionDetailsUpdate { error: Some(error), ..self.changed_details() }));
 
 		drop(state);
 	}
@@ -567,10 +559,7 @@ impl SessionRecord {
 		if state.cache.details().waiting_for_person != waiting {
 			state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
 				waiting_for_person: Some(waiting),
-				updated_at: Some(now()),
-				lines_added: None,
-				lines_removed: None,
-				..self.empty_details()
+				..self.changed_details()
 			}));
 		}
 	}
@@ -606,10 +595,7 @@ impl SessionRecord {
 		state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
 			state: Some(session_state),
 			settles_after_turn: marked.then_some(false),
-			updated_at: Some(now()),
-			lines_added: None,
-			lines_removed: None,
-			..self.empty_details()
+			..self.changed_details()
 		}));
 	}
 
@@ -622,24 +608,13 @@ impl SessionRecord {
 
 		state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
 			settles_after_turn: Some(settles),
-			updated_at: Some(now()),
-			..self.empty_details()
+			..self.changed_details()
 		}));
 	}
 
-	fn empty_details(&self) -> SessionDetailsUpdate {
-		return SessionDetailsUpdate {
-			session: self.identifier.clone(),
-			agent_session: None,
-			title: None,
-			state: None,
-			waiting_for_person: None,
-			settles_after_turn: None,
-			error: None,
-			updated_at: None,
-			lines_added: None,
-			lines_removed: None,
-		};
+	/// An update of the details that only says that the session changed now.
+	fn changed_details(&self) -> SessionDetailsUpdate {
+		return SessionDetailsUpdate { updated_at: Some(now()), ..SessionDetailsUpdate::new(self.identifier.clone()) };
 	}
 
 	fn lock(&self) -> MutexGuard<'_, RecordState> {

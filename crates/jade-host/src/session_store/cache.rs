@@ -160,16 +160,9 @@ impl SessionCache {
 		}
 
 		self.publish(&Update::SessionDetails(SessionDetailsUpdate {
-			session: self.details.identifier.clone(),
-			agent_session: None,
-			title: None,
-			state: None,
-			waiting_for_person: None,
-			settles_after_turn: None,
-			error: None,
-			updated_at: None,
 			lines_added: Some(lines.added),
 			lines_removed: Some(lines.removed),
+			..SessionDetailsUpdate::new(self.details.identifier.clone())
 		}));
 	}
 
@@ -321,22 +314,11 @@ impl SessionCache {
 
 		self.store_failed = true;
 
-		let update = SessionDetailsUpdate {
-			session: self.details.identifier.clone(),
-			agent_session: None,
-			title: None,
-			state: None,
-			waiting_for_person: None,
-			settles_after_turn: None,
-			error: Some(Some(SessionError {
-				message: format!("the host could not save the session: {error}"),
-				standard_error: Vec::new(),
-			})),
-			updated_at: None,
-			lines_added: None,
-			lines_removed: None,
-		};
+		let error = SessionError::new(format!("the host could not save the session: {error}"));
 
-		self.publish(&Update::SessionDetails(update));
+		self.publish(&Update::SessionDetails(SessionDetailsUpdate {
+			error: Some(Some(error)),
+			..SessionDetailsUpdate::new(self.details.identifier.clone())
+		}));
 	}
 }
