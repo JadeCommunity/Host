@@ -56,6 +56,33 @@ struct Unsaved {
 	streaming: Option<MessageIdentifier>,
 }
 
+impl Unsaved {
+	fn add(&mut self, change: Change) {
+		match change {
+			Change::Entry(position) => {
+				self.entries.insert(position);
+			}
+			Change::Extras => self.extras = true,
+			// The details and the asks are saved with their update.
+			Change::Details | Change::Request(_) | Change::Nothing => {}
+		}
+	}
+
+	/// The parts of `content` that are not saved, which reflect the updates up to
+	/// `sequence`.
+	fn cache<'content>(&self, content: &'content SessionContent, sequence: u64) -> SavedCache<'content> {
+		return SavedCache {
+			sequence,
+			entries: self
+				.entries
+				.iter()
+				.filter_map(|&position| return Some((position, content.entry(position)?)))
+				.collect(),
+			extras: self.extras.then(|| return content.extras()),
+		};
+	}
+}
+
 impl SessionCache {
 	/// The cache of a session that enters the index now, with no content.
 	/// Adds the session to the store and to the index.
@@ -167,13 +194,7 @@ impl SessionCache {
 	}
 
 	fn save(&mut self, update: &Update, change: Change, sequence: u64, text: &str, images: &[StoredImage]) {
-		match change {
-			Change::Entry(position) => {
-				self.unsaved.entries.insert(position);
-			}
-			Change::Extras => self.unsaved.extras = true,
-			Change::Details | Change::Request(_) | Change::Nothing => {}
-		}
+		self.unsaved.add(change);
 
 		// An ask is saved with its update, so the store keeps it after the log
 		// drops the update.
@@ -198,16 +219,7 @@ impl SessionCache {
 		// A content that is not loaded has nothing unsaved, and the log holds
 		// updates that it does not reflect yet, so its sequence number stays.
 		let cache = match &self.content {
-			Some(content) if !continues => Some(SavedCache {
-				sequence,
-				entries: self
-					.unsaved
-					.entries
-					.iter()
-					.filter_map(|&position| return Some((position, content.entry(position)?)))
-					.collect(),
-				extras: self.unsaved.extras.then(|| return content.extras()),
-			}),
+			Some(content) if !continues => Some(self.unsaved.cache(content, sequence)),
 			_ => None,
 		};
 
@@ -263,32 +275,19 @@ impl SessionCache {
 		let mut changes: Vec<Change> = stored.updates.iter().map(|update| return content.apply(update)).collect();
 		changes.extend(content.interrupt());
 
-		let mut entries = BTreeSet::new();
-		let mut requests = BTreeSet::new();
-		let mut extras = false;
+		if !changes.is_empty() {
+			let mut unsaved = Unsaved::default();
+			let mut requests = BTreeSet::new();
 
-		for change in &changes {
-			match *change {
-				Change::Entry(position) => {
-					entries.insert(position);
-				}
-				Change::Request(position) => {
+			for change in changes {
+				unsaved.add(change);
+
+				if let Change::Request(position) = change {
 					requests.insert(position);
 				}
-				Change::Extras => extras = true,
-				Change::Details | Change::Nothing => {}
 			}
-		}
 
-		if !changes.is_empty() {
-			let cache = SavedCache {
-				sequence: self.topic.latest_sequence(),
-				entries: entries
-					.iter()
-					.filter_map(|&position| return Some((position, content.entry(position)?)))
-					.collect(),
-				extras: extras.then(|| return content.extras()),
-			};
+			let cache = unsaved.cache(&content, self.topic.latest_sequence());
 
 			let requests = requests
 				.iter()
