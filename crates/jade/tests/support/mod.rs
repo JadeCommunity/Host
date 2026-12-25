@@ -2,6 +2,7 @@
 //! own, a host that ends with the test, and a limit on every wait.
 
 use jade_protocol::location::socket_path_in;
+use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::Child;
@@ -41,11 +42,18 @@ impl Sandbox {
 			.tempdir_in("/tmp")
 			.expect("a temporary folder");
 
+		fs::create_dir(directory.path().join("plugins")).expect("the folder of the plugins");
+
 		return Self { directory, executable: PathBuf::from(env!("CARGO_BIN_EXE_jade")), working_directory: None };
 	}
 
 	pub fn state(&self) -> PathBuf {
 		return self.directory.path().join("state");
+	}
+
+	/// The folder of the plugins that a test adds to the default ones.
+	pub fn plugins(&self) -> PathBuf {
+		return self.directory.path().join("plugins");
 	}
 
 	pub fn socket(&self) -> PathBuf {
@@ -60,6 +68,7 @@ impl Sandbox {
 			.arg("--state-directory")
 			.arg(self.state())
 			.env("XDG_CONFIG_HOME", self.directory.path().join("configuration"))
+			.env("JADE_TEST_PLUGINS", self.plugins())
 			.stdin(Stdio::null())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());

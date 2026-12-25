@@ -1,5 +1,6 @@
 //! An agent that starts others with `jade mcp`, on a host that gets killed
-//! (T-0200). It runs the `jade` binary, with a script in the place of Pi.
+//! (T-0200). It runs the `jade` binary, with a script as the agent, which the
+//! plugin of `test-plugins/scripted` drives.
 
 use client::Client;
 use jade_protocol::MessageRole;
@@ -16,6 +17,7 @@ use jade_protocol::Update;
 use serde_json::json;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
@@ -29,21 +31,32 @@ mod support;
 /// How many sessions the agent starts for each prompt of the person.
 const STARTED: usize = 3;
 
-/// An agent in the place of Pi. For a prompt with the word `begin` it starts
-/// sessions through `jade mcp`, as one that a session started it answers after a
-/// moment, and otherwise it only ends its turn. It keeps every prompt, and ends
-/// when its input ends, as Pi does when the host is gone.
-const AGENT: &str = r#"#!/bin/sh
-if [ "$1" = --version ]; then
-	echo 1.10.0
-	exit
-fi
+/// The plugin of the agent, which asks for what `jade mcp` needs.
+const MANIFEST: &str = r#"
+identifier = "scripted"
+name = "Scripted"
+version = "0.1.0"
+host_api_version = "0.7.0"
+exports = ["driver"]
+component = "plugin.wasm"
 
+[[agents]]
+identifier = "scripted"
+name = "Scripted agent"
+program = "scripted-agent"
+session_tools = true
+"#;
+
+/// The agent. For a prompt with the word `begin` it starts sessions through
+/// `jade mcp`, as one that a session started it answers after a moment, and
+/// otherwise it only ends its turn. It keeps every prompt, and ends when its input
+/// ends, as Pi does when the host is gone.
+const AGENT: &str = r#"#!/bin/sh
 call() {
 	printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"start","arguments":{"title":"%s","brief":"answer"}}}\n' "$1" "$2"
 }
 
-number=0
+echo '{"type":"session","identifier":"agent"}'
 
 while read -r line; do
 	case "$line" in
@@ -57,28 +70,32 @@ while read -r line; do
 		for task in STARTED; do call "$task" "task-$round-$task"; done | "$JADE_PROGRAM" mcp >> 'KEPT.answers' 2>&1
 		;;
 	*'started you, with the brief below.'*)
-		number=$((number + 1))
 		sleep "0.0$(($$ % 7 + 2))"
-		message='"role":"assistant","timestamp":'$$$number
-		echo '{"type":"message_start","message":{'"$message"',"content":[]}}'
-		echo '{"type":"message_end","message":{'"$message"',"content":[{"type":"text","text":"the answer"}],"stopReason":"stop"}}'
+		echo '{"type":"text","text":"the answer"}'
 		;;
 	esac
 
-	echo '{"type":"agent_settled","aborted":false}'
+	echo '{"type":"done","reason":"turnEnded"}'
 done
 "#;
 
 fn install_agent(sandbox: &Sandbox) {
 	let programs = sandbox.directory.path().join("programs");
+	let plugin = sandbox.directory.path().join("plugins/scripted");
+	let component = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../target/test-plugins/wasm32-wasip2/debug/jade_test_plugin_scripted.wasm");
 	let configuration = sandbox.directory.path().join("configuration/jade");
 	let kept = sandbox.directory.path().join("kept.jsonl");
 	let tasks: Vec<String> = (0..STARTED).map(|task| return task.to_string()).collect();
 
+	fs::create_dir_all(&plugin).expect("the folder of the plugin");
+	fs::write(plugin.join("plugin.toml"), MANIFEST).expect("the manifest");
+	fs::copy(component, plugin.join("plugin.wasm")).expect("the plugin, which the script of nextest builds");
+
 	fs::create_dir_all(&programs).expect("the folder of the programs");
 	fs::create_dir_all(&configuration).expect("the folder of the configuration");
 
-	let program = programs.join("pi");
+	let program = programs.join("scripted-agent");
 	let script = AGENT
 		.replace("KEPT", &kept.display().to_string())
 		.replace("STARTED", &tasks.join(" "));
@@ -102,7 +119,7 @@ async fn create_session(sandbox: &Sandbox) -> SessionIdentifier {
 	let project = client.call("project/add", json!({ "folder": sandbox.directory.path() })).await;
 	let project: Project = serde_json::from_value(project).expect("the project decodes");
 	let session = client
-		.call("session/create", json!({ "project": project.identifier, "agent": "pi" }))
+		.call("session/create", json!({ "project": project.identifier, "agent": "scripted" }))
 		.await;
 	let session: Session = serde_json::from_value(session).expect("the session decodes");
 
@@ -180,7 +197,6 @@ async fn until_quiet(sandbox: &Sandbox, parent: &SessionIdentifier) {
 /// others, while they work, after they ended and while their parent hears of it.
 /// In the end the parent was told of every session that got its brief, once.
 #[test]
-#[ignore = "the Pi plugin asks for `jade mcp` from release 0.6.0 of Plugins on"]
 fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 	const ROUNDS: u64 = 14;
 
