@@ -1,6 +1,6 @@
 use super::projects::Projects;
 use crate::agent::Sessions;
-use crate::project::ProjectFailure;
+use crate::session_store::RequestFailure;
 use crate::socket::Router;
 use crate::socket::add_method;
 use jade_protocol::PROJECTS_TOPIC;
@@ -34,7 +34,7 @@ pub fn add_project_methods(router: Router, projects: &Arc<Projects>, sessions: &
 	let context = Context { projects: Arc::clone(projects), sessions: sessions.clone() };
 
 	let router = add_method::<ProjectList, _, _, _, _>(router, &context, |context, _: Empty| {
-		return async move { return context.projects.list().map_err(ProjectFailure::<NoError>::from) };
+		return async move { return context.projects.list().map_err(RequestFailure::<NoError>::from) };
 	});
 
 	let router = add_method::<ProjectAdd, _, _, _, _>(router, &context, |context, parameters: ProjectAddParameters| {
@@ -57,7 +57,7 @@ pub fn add_project_methods(router: Router, projects: &Arc<Projects>, sessions: &
 async fn remove(
 	context: &Context,
 	parameters: &ProjectRemoveParameters,
-) -> Result<(), ProjectFailure<ProjectRemoveError>> {
+) -> Result<(), RequestFailure<ProjectRemoveError>> {
 	let project: Project = context.projects.get::<ProjectRemoveError>(&parameters.project)?;
 
 	context.sessions.remove_project_sessions(&project.identifier).await?;

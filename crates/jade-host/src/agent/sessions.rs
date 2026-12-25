@@ -4,7 +4,6 @@ use super::options::SessionOptions;
 use super::process::AgentProcess;
 use super::projects::ProjectFolders;
 use super::prompt::CheckedPrompt;
-use super::read_image::ReadImageFailure;
 use super::record::SessionPick;
 use super::record::SessionRecord;
 use super::record::Storage;
@@ -22,6 +21,7 @@ use crate::plugin::Availability;
 use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::plugin::SessionStart;
+use crate::session_store::RequestFailure;
 use crate::session_store::SessionIndex;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
@@ -58,6 +58,7 @@ use jade_protocol::SessionListResult;
 use jade_protocol::SessionOpenError;
 use jade_protocol::SessionPromptError;
 use jade_protocol::SessionPromptResult;
+use jade_protocol::SessionReadImageError;
 use jade_protocol::SessionReadImageParameters;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::SessionSetConfigurationOptionParameters;
@@ -362,17 +363,19 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the session has no image
 	/// with the identifier, and when the database cannot be read.
-	pub fn read_image(&self, parameters: &SessionReadImageParameters) -> Result<PromptImage, ReadImageFailure> {
+	pub fn read_image(
+		&self,
+		parameters: &SessionReadImageParameters,
+	) -> Result<PromptImage, RequestFailure<SessionReadImageError>> {
 		let SessionReadImageParameters { session, image } = parameters;
 
-		self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		self.inner
+			.record(session)
+			.ok_or_else(|| return RequestFailure::rejected(not_found(session)))?;
 
-		let stored = self
-			.inner
-			.storage
-			.store
-			.image(session, image)?
-			.ok_or_else(|| return ImageNotFound { session: session.clone(), image: image.clone() })?;
+		let stored = self.inner.storage.store.image(session, image)?.ok_or_else(|| {
+			return RequestFailure::rejected(ImageNotFound { session: session.clone(), image: image.clone() });
+		})?;
 
 		return Ok(PromptImage { media_type: stored.media_type, data: BASE64_STANDARD.encode(stored.bytes) });
 	}

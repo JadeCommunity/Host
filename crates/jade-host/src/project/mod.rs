@@ -6,11 +6,9 @@
 //! methods on the socket. It also tells the sessions where a project's folder
 //! is, through [`ProjectFolders`](crate::agent::ProjectFolders).
 
-pub use self::failure::ProjectFailure;
 pub use self::methods::add_project_methods;
 pub use self::projects::Projects;
 
-mod failure;
 mod methods;
 mod projects;
 

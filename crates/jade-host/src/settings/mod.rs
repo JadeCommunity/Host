@@ -8,12 +8,10 @@
 //! [`add_setting_methods`] serves `setting/list`, `setting/set` and the
 //! topic `settings` on the socket.
 
-pub use self::failure::SettingFailure;
 pub use self::methods::add_setting_methods;
 pub use self::profile::ProfileSettings;
 
 mod describe;
-mod failure;
 mod methods;
 mod profile;
 
