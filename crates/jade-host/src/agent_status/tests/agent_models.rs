@@ -163,6 +163,25 @@ async fn agent_models_come_after_the_driver_asked_the_agent_for_more() {
 }
 
 #[tokio::test]
+async fn agent_models_of_a_refresh_do_not_wait_for_a_listing_that_hangs() {
+	let hangs = json!({ "models": [{ "processFile": "listing.pid" }, { "sleep": 3_600_000 }] });
+	let fixture = Fixture::with_listing_limit(&hangs, Duration::from_hours(1));
+	let mut client = fixture.client().await;
+
+	client.subscribe_from("agents", Some(0)).await;
+	fixture.statuses.refresh().await;
+
+	while !fixture.listing_folder().join("listing.pid").is_file() {
+		tokio::time::sleep(Duration::from_millis(10)).await;
+	}
+
+	fixture.write_script(&listing(&models("second"), 0));
+	fixture.statuses.refresh().await;
+
+	until_models(&mut client, "scripted", &models("second")).await;
+}
+
+#[tokio::test]
 async fn agent_models_go_away_when_the_agent_ends_without_listing_them() {
 	let fixture = Fixture::new(&listing(&models("first"), 0));
 	let mut client = fixture.client().await;

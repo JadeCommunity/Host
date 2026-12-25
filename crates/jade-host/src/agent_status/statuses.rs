@@ -1,5 +1,6 @@
 use super::detection::detect_agent;
 use crate::agent::ListingOptions;
+use crate::agent::listing::ListingError;
 use crate::agent::listing::list_models;
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
@@ -22,6 +23,7 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use tokio::sync::oneshot;
 
 /// The agents that the plugins of a host declare, with their status.
 ///
@@ -64,10 +66,18 @@ struct State {
 	/// last refresh.
 	taught: BTreeMap<AgentIdentifier, String>,
 
-	/// The number of the last listing that started for each agent. Only that
-	/// listing stores its offer, so one that a refresh replaced changes
-	/// nothing when it ends.
-	listings: BTreeMap<AgentIdentifier, u64>,
+	/// The last listing that started for each agent.
+	listings: BTreeMap<AgentIdentifier, Listing>,
+}
+
+/// A listing of the models of an agent.
+struct Listing {
+	/// Held by the listing that talks with the driver of the agent.
+	turn: Arc<tokio::sync::Mutex<()>>,
+
+	/// Ends the listing when it is dropped, which happens when another one takes
+	/// its place.
+	_replaced: oneshot::Sender<()>,
 }
 
 impl AgentStatuses {
@@ -235,7 +245,7 @@ impl AgentStatuses {
 		for agent in installed {
 			let identifier = agent.identifier.clone();
 			let plugin = agent.plugin.clone();
-			let number = self.inner.start_listing(&identifier);
+			let (turn, replaced) = self.inner.start_listing(&identifier);
 
 			let inner = Arc::downgrade(&self.inner);
 			let plugins = Arc::clone(&self.inner.plugins);
@@ -247,14 +257,18 @@ impl AgentStatuses {
 					return;
 				};
 
+				let offer = list_models(plugin, identifier.as_str(), &environment, &options, &turn, replaced).await;
+
+				if matches!(offer, Err(ListingError::Replaced)) {
+					return;
+				}
+
 				// A listing that fails leaves the agent with no models and no
 				// modes: a session then starts on the agent's own defaults.
-				let offer = list_models(plugin, identifier.as_str(), &environment, &options)
-					.await
-					.unwrap_or_default();
+				let offer = offer.unwrap_or_default();
 
 				if let Some(inner) = inner.upgrade() {
-					inner.store_offer(&identifier, number, offer);
+					inner.store_offer(&identifier, offer);
 				}
 			});
 		}
@@ -342,27 +356,28 @@ impl Inner {
 		return list;
 	}
 
-	/// Gives `agent` the number of a new listing, which replaces the one
-	/// that runs.
-	fn start_listing(&self, agent: &AgentIdentifier) -> u64 {
+	/// Starts a listing of `agent`, which replaces the one that runs. Returns the
+	/// turn that it has to take before it talks with the driver, and what
+	/// resolves when another listing replaces it.
+	fn start_listing(&self, agent: &AgentIdentifier) -> (Arc<tokio::sync::Mutex<()>>, oneshot::Receiver<()>) {
+		let (sender, replaced) = oneshot::channel();
 		let mut state = self.lock();
-		let number = state.listings.get(agent).map_or(1, |last| return last + 1);
 
-		state.listings.insert(agent.clone(), number);
+		let turn = state.listings.remove(agent).map_or_else(Arc::default, |last| return last.turn);
+
+		state
+			.listings
+			.insert(agent.clone(), Listing { turn: Arc::clone(&turn), _replaced: sender });
 		drop(state);
 
-		return number;
+		return (turn, replaced);
 	}
 
-	/// Stores what the listing `number` of `agent` gave, and tells the
-	/// subscribers when it changed. A listing that another one replaced, and
-	/// the offer of an agent that is no longer installed, change nothing.
-	fn store_offer(&self, agent: &AgentIdentifier, number: u64, offer: AgentOffer) {
+	/// Stores what a listing of `agent` gave, and tells the subscribers when it
+	/// changed. The offer of an agent that is no longer installed changes
+	/// nothing.
+	fn store_offer(&self, agent: &AgentIdentifier, offer: AgentOffer) {
 		let mut state = self.lock();
-
-		if state.listings.get(agent) != Some(&number) {
-			return;
-		}
 
 		let Some(known) = state.agents.iter_mut().find(|known| return known.identifier == *agent) else {
 			return;
