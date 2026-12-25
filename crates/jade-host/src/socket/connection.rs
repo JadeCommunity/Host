@@ -3,6 +3,7 @@ use super::outgoing;
 use super::outgoing::Outgoing;
 use super::outgoing::QueuedFrame;
 use super::outgoing::TooLong;
+use super::register::MethodFailure;
 use super::register::decode;
 use super::register::encode;
 use super::router::MethodKind;
@@ -25,6 +26,7 @@ use jade_protocol::NoCommonVersion;
 use jade_protocol::Request;
 use jade_protocol::Response;
 use jade_protocol::SUBSCRIBE_METHOD;
+use jade_protocol::SubscribeError;
 use jade_protocol::SubscribeParameters;
 use jade_protocol::SubscribeResult;
 use jade_protocol::SubscriptionIdentifier;
@@ -336,14 +338,11 @@ pub(super) async fn forward_updates(
 
 fn start_failure(reason: StartFailure) -> ErrorObject {
 	return match reason {
-		StartFailure::BehindRetention { oldest } => ErrorObject::new(
-			error_code::RESYNCHRONIZATION_REQUIRED,
-			"the host no longer keeps the updates after that sequence number",
-		)
-		.with_data(serde_json::json!({ "oldestSequence": oldest })),
+		StartFailure::BehindRetention { oldest } => {
+			SubscribeError::BehindRetention { oldest_sequence: oldest }.into_error_object()
+		}
 		StartFailure::AheadOfTopic { latest } => {
-			ErrorObject::new(error_code::RESYNCHRONIZATION_REQUIRED, "that sequence number is ahead of the topic")
-				.with_data(serde_json::json!({ "latestSequence": latest }))
+			SubscribeError::AheadOfTopic { latest_sequence: latest }.into_error_object()
 		}
 		StartFailure::Dropped => ErrorObject::new(error_code::UNKNOWN_TOPIC, "the topic no longer exists"),
 	};
