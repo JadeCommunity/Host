@@ -14,4 +14,5 @@ pub(super) use self::action::decode_actions;
 mod action;
 mod command;
 mod listing;
+mod permission;
 mod start;
