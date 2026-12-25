@@ -58,6 +58,11 @@ pub fn generate() -> String {
 	describe::<method::SessionSettle>(&mut generator, &mut methods);
 	describe::<method::SessionBringBack>(&mut generator, &mut methods);
 	describe::<method::SessionDelete>(&mut generator, &mut methods);
+	describe::<method::QueueEdit>(&mut generator, &mut methods);
+	describe::<method::QueueRemove>(&mut generator, &mut methods);
+	describe::<method::QueueMove>(&mut generator, &mut methods);
+	describe::<method::QueueSendNow>(&mut generator, &mut methods);
+	describe::<method::QueueContinue>(&mut generator, &mut methods);
 	describe::<method::PermissionAnswer>(&mut generator, &mut methods);
 	describe::<method::QuestionAnswer>(&mut generator, &mut methods);
 	describe::<method::SettingList>(&mut generator, &mut methods);

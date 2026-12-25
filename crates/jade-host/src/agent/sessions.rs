@@ -374,7 +374,7 @@ impl Sessions {
 
 		let message = answer.await.map_err(|_| return not_open(session))??;
 
-		return Ok(SessionPromptResult { message });
+		return Ok(SessionPromptResult { message, queued: false });
 	}
 
 	/// The bytes of an image of the transcript of a session, which only names it

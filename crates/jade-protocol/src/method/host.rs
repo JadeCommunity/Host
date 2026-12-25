@@ -52,6 +52,9 @@ method_error! {
 
 /// How many sessions have work that ends with the host. A session that waits
 /// for the person does not count as working.
+///
+/// A prompt in a queue is no work. A queue that goes on has a turn before it,
+/// which counts, and a paused one is the same for the next host (T-0021).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostSessions {

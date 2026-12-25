@@ -45,6 +45,11 @@ use crate::QuestionAnswerParameters;
 use crate::QuestionIdentifier;
 use crate::QuestionInput;
 use crate::QuestionStatus;
+use crate::QueueEditParameters;
+use crate::QueueMoveParameters;
+use crate::QueuePause;
+use crate::QueuedContent;
+use crate::QueuedPromptParameters;
 use crate::SUPPORTED_VERSIONS;
 use crate::Session;
 use crate::SessionCreateParameters;
@@ -148,6 +153,7 @@ fn the_samples_hold_every_variant_of_every_union() {
 	assert_covers(samples::prompt().iter().map(PromptContent::tag), PromptContent::KNOWN);
 	assert_covers(samples::permission_contents().iter().map(PermissionContent::tag), PermissionContent::KNOWN);
 	assert_covers(samples::question_answers().iter().map(QuestionAnswer::tag), QuestionAnswer::KNOWN);
+	assert_covers(samples::queued_contents().iter().map(QueuedContent::tag), QueuedContent::KNOWN);
 	assert_covers(snapshot.questions.iter().map(|question| question.input.tag()), QuestionInput::KNOWN);
 	assert_covers(options.iter().map(|option| option.control.tag()), ConfigurationOptionControl::KNOWN);
 
@@ -198,6 +204,7 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 	assert_covers(change_scopes.iter().map(ChangeScope::as_str), ChangeScope::KNOWN);
 	assert_covers(questions.iter().map(|question| question.status.as_str()), QuestionStatus::KNOWN);
 	assert_covers(stop_reasons.iter().map(StopReason::as_str), StopReason::KNOWN);
+	assert_covers(samples::queue_pauses().iter().map(QueuePause::as_str), QueuePause::KNOWN);
 	assert_covers(samples::context_parts().iter().map(|part| part.kind.as_str()), ContextPartKind::KNOWN);
 
 	let settings = samples::plugin_settings().settings;
@@ -218,6 +225,7 @@ fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 	assert_string_enum_round_trip::<PlanEntryPriority>(PlanEntryPriority::KNOWN)?;
 	assert_string_enum_round_trip::<PlanEntryStatus>(PlanEntryStatus::KNOWN)?;
 	assert_string_enum_round_trip::<QuestionStatus>(QuestionStatus::KNOWN)?;
+	assert_string_enum_round_trip::<QueuePause>(QueuePause::KNOWN)?;
 	assert_string_enum_round_trip::<SessionDeleteOutcome>(SessionDeleteOutcome::KNOWN)?;
 	assert_string_enum_round_trip::<SessionState>(SessionState::KNOWN)?;
 	assert_string_enum_round_trip::<SettingSource>(SettingSource::KNOWN)?;
@@ -290,7 +298,24 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 	assert_round_trip(&Session { project: None, ..samples::session() })?;
 	assert_round_trip(&SessionParameters { session: session() })?;
 	assert_round_trip(&SessionPromptParameters { session: session(), prompt: samples::prompt() })?;
-	assert_round_trip(&SessionPromptResult { message: MessageIdentifier::new("message-0") })?;
+
+	for queued in [false, true] {
+		assert_round_trip(&SessionPromptResult { message: MessageIdentifier::new("message-0"), queued })?;
+	}
+
+	assert_round_trip(&QueuedPromptParameters { session: session(), message: MessageIdentifier::new("message-3") })?;
+	assert_round_trip(&QueueEditParameters {
+		session: session(),
+		message: MessageIdentifier::new("message-3"),
+		content: samples::queued_contents(),
+	})?;
+
+	for before in [None, Some(MessageIdentifier::new("message-4"))] {
+		let message = MessageIdentifier::new("message-3");
+
+		assert_round_trip(&QueueMoveParameters { session: session(), message, before })?;
+	}
+
 	assert_round_trip(&SessionReadImageParameters { session: session(), image: ImageIdentifier::new("image-0") })?;
 	assert_round_trip(&samples::prompt_image())?;
 	assert_round_trip(&SessionDeleteResult { outcome: SessionDeleteOutcome::Settled })?;

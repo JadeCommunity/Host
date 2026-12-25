@@ -135,8 +135,8 @@ where
 }
 
 /// Checks that the driver may send `update` for `session`. The turn, the
-/// requests to the person, the state of the session, its images and its
-/// snapshot are the host's: the other actions and the host make them.
+/// requests to the person, the state of the session, its images, its queue and
+/// its snapshot are the host's: the other actions and the host make them.
 fn check_update(update: &Update, session: &SessionIdentifier) -> Result<(), String> {
 	let named = updated_session(update)?;
 
@@ -189,6 +189,8 @@ fn updated_session(update: &Update) -> Result<&SessionIdentifier, String> {
 		Update::SessionTurn(_)
 		| Update::SessionPermissionRequest(_)
 		| Update::SessionQuestion(_)
+		| Update::SessionQueuedPrompt(_)
+		| Update::SessionQueue(_)
 		| Update::SessionSnapshot(_) => Err(format!("the kind {} is the host's", update.tag())),
 		Update::Unknown(unknown) => Err(format!("the kind {} is not one that the host knows", unknown.tag)),
 		Update::IndexSession(_)

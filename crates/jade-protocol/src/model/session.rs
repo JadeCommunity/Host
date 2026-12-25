@@ -52,10 +52,11 @@ pub struct Session {
 	/// Whether a permission request or a question waits for the person.
 	pub waiting_for_person: bool,
 
-	/// Whether the session settles when its turn ends, because the person
-	/// settled it while the turn runs (D-0041). Only a session with a turn has
-	/// it set, and `session/bring_back` takes it away. The host forgets it when
-	/// it stops without ending the turn, and the session is active then.
+	/// Whether the session settles when its turn ends and no prompt of the queue
+	/// follows, because the person settled it while the turn runs (D-0041). Only
+	/// a session with a turn has it set, and `session/bring_back` takes it away.
+	/// The host forgets it when it stops without ending the turn, and the session
+	/// is active then.
 	#[serde(default)]
 	pub settles_after_turn: bool,
 

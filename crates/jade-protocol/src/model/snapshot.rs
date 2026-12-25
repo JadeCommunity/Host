@@ -2,6 +2,7 @@ use crate::ConfigurationOption;
 use crate::Diff;
 use crate::PermissionRequest;
 use crate::Plan;
+use crate::PromptQueue;
 use crate::Question;
 use crate::Session;
 use crate::SlashCommand;
@@ -57,4 +58,8 @@ pub struct SessionSnapshot {
 
 	/// The questions that wait for an answer.
 	pub questions: Vec<Question>,
+
+	/// The prompts that wait for the turn to end. Absent, none does (T-0021).
+	#[serde(default, skip_serializing_if = "PromptQueue::is_empty")]
+	pub queue: PromptQueue,
 }
