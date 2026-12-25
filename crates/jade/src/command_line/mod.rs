@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 pub use self::error::CommandLineError;
 pub use self::error::HostError;
+pub use self::error::McpError;
 pub use self::error::NoStateDirectory;
 pub use self::error::RequestError;
 pub use self::error::RestartError;
@@ -24,6 +25,7 @@ pub use self::state_directory::StateDirectorySource;
 mod error;
 mod host;
 mod host_client;
+mod mcp;
 mod report;
 mod restart;
 mod serve;
@@ -59,6 +61,10 @@ pub enum Command {
 	/// Stop the running host if one runs, unless a session works or waits for you, and start another in the background.
 	#[command(after_help = "Ends with 4 when the host goes on, and no other starts.")]
 	Restart(RestartArguments),
+
+	/// Serve the tools by which an agent starts other sessions, over standard input and output.
+	#[command(after_help = "The agents of a host run it. It does nothing outside of one.")]
+	Mcp,
 }
 
 /// The arguments of `jade serve`.
@@ -157,6 +163,7 @@ impl CommandLine {
 			Command::Status(arguments) => Ok(status::status(&arguments).await?),
 			Command::Stop(arguments) => Ok(stop::stop(&arguments).await?),
 			Command::Restart(arguments) => Ok(restart::restart(&arguments).await?),
+			Command::Mcp => Ok(mcp::mcp().await?),
 		};
 	}
 }

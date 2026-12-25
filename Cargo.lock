@@ -816,6 +816,7 @@ dependencies = [
  "jade-host",
  "jade-protocol",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
