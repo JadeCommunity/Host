@@ -742,6 +742,8 @@ impl Sessions {
 	/// (T-0146). A session that settles when its turn ends stays active then. On
 	/// any other session it changes nothing.
 	///
+	/// A report that came while the session was settled wakes it now.
+	///
 	/// # Errors
 	///
 	/// Fails when no session has the identifier.
@@ -749,6 +751,10 @@ impl Sessions {
 		let record = self.inner.record(session)?;
 
 		record.bring_back();
+
+		if record.look_for_reports() {
+			self.wake(record);
+		}
 
 		return Ok(());
 	}

@@ -375,6 +375,9 @@ impl SessionRecord {
 	pub(super) fn settle(&self) {
 		let mut state = self.lock();
 
+		// One can have ended just now, whose report did not come here yet.
+		self.find_reports(&mut state);
+
 		// Under the lock, so that one that ends now finds the mark.
 		if self.expects_reports(&state) || state.can_take_reports() {
 			self.set_settles_after_turn(&mut state, true);

@@ -101,7 +101,7 @@ impl Sessions {
 	///
 	/// A host that is about to stop starts nothing. The reports are in the database,
 	/// and the next host has them.
-	fn wake(&self, parent: Arc<SessionRecord>) {
+	pub(super) fn wake(&self, parent: Arc<SessionRecord>) {
 		let sessions = self.clone();
 
 		tokio::spawn(async move {
