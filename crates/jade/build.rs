@@ -99,15 +99,24 @@ fn generate() -> Result<(), Box<dyn Error>> {
 fn embed(code: &mut String, plugin: &str, folder: &Path, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
 	let manifest = folder.join(MANIFEST);
 
-	writeln!(code, "\tEmbeddedPlugin::new({plugin:?}, include_str!({:?}), &[", path_text(&manifest)?)?;
+	writeln!(
+		code,
+		"\tEmbeddedPlugin {{ name: {plugin:?}, manifest: include_str!({:?}), files: &[",
+		path_text(&manifest)?
+	)?;
 
 	for file in files.iter().filter(|file| return *file != Path::new(MANIFEST)) {
 		let contents = folder.join(file);
 
-		writeln!(code, "\t\tEmbeddedFile::new({:?}, include_bytes!({:?})),", path_text(file)?, path_text(&contents)?)?;
+		writeln!(
+			code,
+			"\t\tEmbeddedFile {{ path: {:?}, contents: include_bytes!({:?}) }},",
+			path_text(file)?,
+			path_text(&contents)?
+		)?;
 	}
 
-	code.push_str("\t]),\n");
+	code.push_str("\t] },\n");
 
 	return Ok(());
 }
