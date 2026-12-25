@@ -288,7 +288,7 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier.
 	pub fn open(&self, session: &SessionIdentifier) -> Result<Session, SessionOpenError> {
-		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		let record = self.inner.record(session)?;
 
 		return Ok(record.details());
 	}
@@ -300,7 +300,7 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier.
 	pub async fn close(&self, session: &SessionIdentifier) -> Result<(), SessionCloseError> {
-		self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		self.inner.record(session)?;
 
 		if let Some(mut run) = self.inner.run(session) {
 			let _ = run.send(Request::Close);
@@ -333,7 +333,7 @@ impl Sessions {
 		prompt: Vec<PromptContent>,
 	) -> Result<SessionPromptResult, SessionPromptError> {
 		let _start = self.inner.starts.begin()?;
-		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		let record = self.inner.record(session)?;
 
 		let prompt = CheckedPrompt::check(prompt, || {
 			return record.images_taken(&self.inner.statuses.models(&record.details().agent));
@@ -363,9 +363,7 @@ impl Sessions {
 	) -> Result<PromptImage, RequestFailure<SessionReadImageError>> {
 		let SessionReadImageParameters { session, image } = parameters;
 
-		self.inner
-			.record(session)
-			.ok_or_else(|| return RequestFailure::rejected(not_found(session)))?;
+		self.inner.record(session).map_err(RequestFailure::rejected)?;
 
 		let stored = self.inner.storage.store.image(session, image)?.ok_or_else(|| {
 			return RequestFailure::rejected(ImageNotFound { session: session.clone(), image: image.clone() });
@@ -432,10 +430,7 @@ impl Sessions {
 		parameters: PermissionAnswerParameters,
 		by: Answerer,
 	) -> Result<(), PermissionAnswerError> {
-		let record = self
-			.inner
-			.record(&parameters.session)
-			.ok_or_else(|| return not_found(&parameters.session))?;
+		let record = self.inner.record(&parameters.session)?;
 
 		if let Some(run) = self.inner.run(&parameters.session) {
 			let (reply, result) = oneshot::channel();
@@ -466,10 +461,7 @@ impl Sessions {
 		parameters: QuestionAnswerParameters,
 		by: Answerer,
 	) -> Result<(), QuestionAnswerError> {
-		let record = self
-			.inner
-			.record(&parameters.session)
-			.ok_or_else(|| return not_found(&parameters.session))?;
+		let record = self.inner.record(&parameters.session)?;
 
 		if let Some(run) = self.inner.run(&parameters.session) {
 			let (reply, result) = oneshot::channel();
@@ -495,7 +487,7 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier.
 	pub fn settle(&self, session: &SessionIdentifier) -> Result<(), SessionSettleError> {
-		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		let record = self.inner.record(session)?;
 
 		record.settle();
 
@@ -510,7 +502,7 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier.
 	pub fn bring_back(&self, session: &SessionIdentifier) -> Result<(), SessionBringBackError> {
-		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		let record = self.inner.record(session)?;
 
 		record.bring_back();
 
@@ -588,7 +580,7 @@ impl Sessions {
 	/// `session/<identifier>`.
 	#[must_use]
 	pub fn topic(&self, session: &SessionIdentifier) -> Option<Topic> {
-		return self.inner.record(session).map(|record| return record.topic().clone());
+		return self.inner.record(session).ok().map(|record| return record.topic().clone());
 	}
 
 	/// The work that ends with the host (T-0158).
@@ -644,7 +636,7 @@ impl Sessions {
 	where
 		E: From<SessionNotFound> + From<SessionNotOpen> + From<ProjectFolderMissing> + From<AgentNotReady>,
 	{
-		let record = self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		let record = self.inner.record(session)?;
 
 		let guard = record.starting.lock().await;
 
@@ -679,7 +671,7 @@ impl Sessions {
 	where
 		E: From<SessionNotFound> + From<SessionNotOpen>,
 	{
-		self.inner.record(session).ok_or_else(|| return not_found(session))?;
+		self.inner.record(session)?;
 
 		return self.inner.run(session).ok_or_else(|| return not_open(session).into());
 	}
@@ -832,8 +824,12 @@ impl Inner {
 		return taken;
 	}
 
-	fn record(&self, session: &SessionIdentifier) -> Option<Arc<SessionRecord>> {
-		return self.lock_records().get(session).cloned();
+	fn record(&self, session: &SessionIdentifier) -> Result<Arc<SessionRecord>, SessionNotFound> {
+		return self
+			.lock_records()
+			.get(session)
+			.cloned()
+			.ok_or_else(|| return SessionNotFound { session: session.clone() });
 	}
 
 	/// The agent that runs a session, when one still runs.
@@ -886,10 +882,6 @@ impl Inner {
 /// half changed.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	return mutex.lock().unwrap_or_else(PoisonError::into_inner);
-}
-
-fn not_found(session: &SessionIdentifier) -> SessionNotFound {
-	return SessionNotFound { session: session.clone() };
 }
 
 fn not_open(session: &SessionIdentifier) -> SessionNotOpen {
