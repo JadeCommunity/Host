@@ -46,6 +46,7 @@ use std::future::pending;
 use std::io;
 use std::path;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::select;
 use tokio::signal::unix::Signal;
@@ -109,6 +110,9 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let host_settings = HostSettings::new(&configuration.sessions, &store.plugin_settings(HOST_SETTINGS)?);
 	let log = PluginLog::open(&state.logs().join(PLUGIN_LOG_FILE_NAME)).map_err(ServeError::PluginLog)?;
 
+	// The agents run in other folders, so the path cannot be relative.
+	let agent_files = path::absolute(state.agent_files()).map_err(ServeError::AgentFiles)?;
+
 	let sessions = Sessions::load(
 		state.session_folders(DEFAULT_PROFILE)?,
 		session_options,
@@ -124,7 +128,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let socket = listener.path().to_path_buf();
 
 	let load_agents = async {
-		let loading = spawn_blocking(move || return load(&configuration, &stored_settings, log));
+		let loading = spawn_blocking(move || return load(&configuration, &stored_settings, log, agent_files));
 		let (environment, plugins) = loading.await??;
 
 		let status = host_status(&StatusSources {
@@ -179,16 +183,18 @@ pub(super) fn agent_access(socket: &Path) -> io::Result<AgentAccess> {
 
 /// Captures the environment and loads the plugins, which write to `log`. They
 /// get their settings from `configuration` and from `stored_settings`, the values
-/// that the profile keeps.
+/// that the profile keeps. The files that their agents read go to `agent_files`.
 fn load(
 	configuration: &Configuration,
 	stored_settings: &StoredSettings,
 	log: PluginLog,
+	agent_files: PathBuf,
 ) -> Result<(HostEnvironment, PluginHost), ServeError> {
 	let environment = HostEnvironment::capture(&CaptureOptions::default(), &configuration.environment);
 
 	let options = PluginOptions::new(PluginLimits::default(), environment.clone())
 		.with_runner(RUNNER)
+		.with_agent_files(agent_files)
 		.with_log(log);
 
 	let mut plugins = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, options)?;

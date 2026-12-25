@@ -150,3 +150,74 @@ fn folder_plugin_cannot_take_the_identifier_of_a_default_plugin() {
 			.is_some_and(|plugin| return matches!(plugin.origin(), PluginOrigin::Embedded(_)))
 	);
 }
+
+const AGENT_WITH_FILES: &str = r#"
+identifier = "agents"
+name = "Agents"
+version = "0.1.0"
+host_api_version = "0.7.0"
+
+[[agents]]
+identifier = "claude-code"
+name = "Claude Code"
+program = "claude"
+arguments = ["--extension", "{files}/extension/jade.js"]
+files = ["extension/jade.js"]
+"#;
+
+/// The arguments of the one agent of `host`.
+fn arguments(host: &PluginHost) -> Vec<String> {
+	let (_, agent) = host.agents().next().expect("the agent");
+
+	return agent.arguments.clone();
+}
+
+#[test]
+fn an_agent_reads_the_files_of_a_default_plugin_from_a_folder_of_the_host() {
+	let directory = tempfile::tempdir().expect("a temporary folder");
+	let folder = directory.path().join("agent-files");
+	let file = folder.join("agents/extension/jade.js");
+
+	for contents in [b"first".as_slice(), b"second"] {
+		let files = [EmbeddedFile { path: "extension/jade.js", contents }];
+
+		let host = PluginHost::load_with_defaults(
+			&[EmbeddedPlugin { name: "agents", manifest: AGENT_WITH_FILES, files: &files }],
+			None,
+			PluginOptions::new(PluginLimits::default(), environment()).with_agent_files(folder.clone()),
+		)
+		.expect("the plugin host loads");
+
+		assert_eq!(arguments(&host), ["--extension".to_owned(), file.display().to_string()]);
+		assert_eq!(fs::read(&file).expect("the file is there"), contents, "an update replaces it");
+	}
+}
+
+#[test]
+fn an_agent_reads_the_files_of_a_plugin_in_a_folder_where_they_are() {
+	let plugins = Plugins::new();
+	let path = plugins.add("agents", AGENT_WITH_FILES);
+
+	let missing = plugins.load();
+
+	assert!(matches!(
+		missing.failures().first().map(|failure| return &failure.error),
+		Some(LoadError::AgentFile { path: missing, .. }) if *missing == path.join("extension/jade.js")
+	));
+
+	fs::create_dir_all(path.join("extension")).expect("the folder");
+	fs::write(path.join("extension/jade.js"), "here").expect("the file");
+
+	assert_eq!(arguments(&plugins.load())[1], path.join("extension/jade.js").display().to_string());
+}
+
+#[test]
+fn a_default_plugin_with_files_does_not_load_without_a_folder_for_them() {
+	let files = [EmbeddedFile { path: "extension/jade.js", contents: b"" }];
+	let host = load(&[EmbeddedPlugin { name: "agents", manifest: AGENT_WITH_FILES, files: &files }]);
+
+	assert!(matches!(
+		host.failures().first().map(|failure| return &failure.error),
+		Some(LoadError::NoFolderForAgentFiles)
+	));
+}
