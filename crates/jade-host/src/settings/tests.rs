@@ -271,7 +271,9 @@ async fn settings_that_a_client_sets_survive_a_restart_and_reach_the_next_start_
 	let plugin = fixture.plugins.plugin(PLUGIN).expect("the plugin");
 	let launch = within(plugin.start_session(&start())).await;
 	let launch = launch.expect("the driver starts the session");
-	let agent = plugin.session_launch("test", &launch).expect("the agent");
+	let agent = plugin
+		.driver_launch("test", &launch.arguments, &launch.environment)
+		.expect("the agent");
 
 	assert_eq!(setting(&listed, "model").source, SettingSource::Profile);
 	assert_eq!(text(setting(&listed, "model")), "large");

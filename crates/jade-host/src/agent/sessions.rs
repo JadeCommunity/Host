@@ -745,7 +745,8 @@ impl Sessions {
 			}
 		};
 
-		let Some(agent_launch) = plugin.session_launch(details.agent.as_str(), &launch) else {
+		let Some(agent_launch) = plugin.driver_launch(details.agent.as_str(), &launch.arguments, &launch.environment)
+		else {
 			return;
 		};
 
