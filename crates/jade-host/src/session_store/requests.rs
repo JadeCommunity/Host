@@ -114,7 +114,10 @@ impl Ask {
 
 	fn cancel(&mut self) {
 		match self {
-			Self::Permission(request) => request.status = PermissionRequestStatus::Cancelled,
+			Self::Permission(request) => {
+				request.status = PermissionRequestStatus::Cancelled;
+				request.content = Vec::new();
+			}
 			Self::Question(question) => question.status = QuestionStatus::Cancelled,
 		}
 	}
@@ -174,7 +177,8 @@ impl Requests {
 
 	/// The update that answers the permission request of `parameters` with
 	/// its option, as the client `by` did. Only a request that waits takes an
-	/// answer, so the first answer wins.
+	/// answer, so the first answer wins. The answer takes the content away,
+	/// because nobody can tell from it whether a change happened.
 	///
 	/// # Errors
 	///
@@ -209,6 +213,7 @@ impl Requests {
 			status: PermissionRequestStatus::Answered,
 			selected_option: Some(option.clone()),
 			answered_by: Some(by),
+			content: Vec::new(),
 			..found.clone()
 		};
 

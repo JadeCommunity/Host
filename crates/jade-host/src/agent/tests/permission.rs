@@ -178,9 +178,11 @@ async fn every_client_sees_the_change_that_a_request_approves_and_no_diff_of_it(
 		.await
 		.expect("the first answer wins");
 
+	let answered = permission_request(&mut second, PermissionRequestStatus::Answered).await;
 	let updates = second.updates_until(ends_turn).await;
 	let details = fixture.sessions.open(&session.identifier).expect("the session exists");
 
+	assert_eq!(answered.content, []);
 	assert!(!updates.iter().any(|update| return matches!(update, Update::SessionDiff(_))), "{updates:?}");
 	assert_eq!((details.lines_added, details.lines_removed), (0, 0));
 }
