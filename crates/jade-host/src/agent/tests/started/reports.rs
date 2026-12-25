@@ -360,6 +360,40 @@ async fn nobody_reports_to_a_deleted_session_or_writes_to_it() {
 	assert!(host.snapshot(&parent).await.queue.is_default());
 }
 
+/// A message of the parent waited in a paused queue when both settled. The person
+/// lets it go on, and nobody hears of it until the parent is back.
+#[tokio::test]
+async fn a_report_to_a_settled_session_wakes_it_when_the_person_brings_it_back() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let parent = host.parent.clone();
+
+	host.prompt(&parent, "Lead").await;
+
+	let started = host.start("Task").await;
+
+	assert!(host.message(&started, "And this").await);
+	host.call("session/cancel", &started).await;
+	host.wait_until("the stop", |host| return host.details(&started).state == SessionState::Active)
+		.await;
+
+	host.finish(&parent).await;
+	host.until_reported(1).await;
+	host.finish(&parent).await;
+	host.call("session/settle", &parent).await;
+
+	assert_eq!(host.details(&parent).state, SessionState::Settled);
+
+	host.call("queue/continue", &started).await;
+	host.finish(&started).await;
+	host.wait_until("the rest", |host| return host.fixture.sessions.work().is_idle())
+		.await;
+
+	assert_eq!(host.reports().len(), 1, "nobody reads what a settled session gets");
+
+	host.call("session/bring_back", &parent).await;
+	host.until_reported(2).await;
+}
+
 #[tokio::test]
 async fn a_report_starts_the_agent_of_a_parent_that_has_none() {
 	let mut host = ToolHost::new(&working_script()).await;

@@ -99,6 +99,8 @@ impl SessionRecord {
 	pub(in crate::agent) fn settle_when_done(&self) -> bool {
 		let mut state = self.lock();
 
+		self.find_reports(&mut state);
+
 		let settles =
 			state.cache.details().state == SessionState::Active && self.may_settle(&state) && !state.can_take_reports();
 
