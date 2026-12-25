@@ -59,7 +59,7 @@ impl HostSettings {
 	}
 
 	/// Takes the values that the profile keeps now.
-	pub(super) fn update(&self, stored: &BTreeMap<String, toml::Value>) {
+	pub(crate) fn update(&self, stored: &BTreeMap<String, toml::Value>) {
 		let settings = Arc::new(resolve(&self.file, stored));
 
 		*self.current.write().unwrap_or_else(PoisonError::into_inner) = settings;

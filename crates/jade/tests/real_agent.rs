@@ -25,12 +25,14 @@
 use client::Client;
 use jade::default_plugins::DEFAULT_PLUGINS;
 use jade::default_plugins::RUNNER;
+use jade_host::agent::AgentRuntime;
 use jade_host::agent::ListingOptions;
 use jade_host::agent::SessionOptions;
 use jade_host::agent::Sessions;
 use jade_host::agent::add_session_methods;
 use jade_host::agent_status::AgentStatuses;
 use jade_host::configuration::EnvironmentChanges;
+use jade_host::configuration::SessionsConfiguration;
 use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
 use jade_host::plugin::PluginHost;
@@ -39,6 +41,7 @@ use jade_host::plugin::PluginOptions;
 use jade_host::session_store::DATABASE_FILE_NAME;
 use jade_host::session_store::SessionStore;
 use jade_host::session_store::StoredProject;
+use jade_host::settings::HostSettings;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
@@ -64,6 +67,7 @@ use jade_protocol::TurnState;
 use jade_protocol::Update;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -806,11 +810,10 @@ impl Host {
 		let statuses = AgentStatuses::detect(Arc::clone(&plugins), Arc::clone(&environment), listing).await;
 
 		let sessions = Sessions::new(
-			plugins,
-			environment,
-			statuses.clone(),
+			AgentRuntime { plugins, environment, statuses: statuses.clone(), access: None },
 			state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
 			SessionOptions::default(),
+			HostSettings::new(&SessionsConfiguration::default(), &BTreeMap::new()),
 			Arc::new(store),
 		)
 		.expect("the sessions load");

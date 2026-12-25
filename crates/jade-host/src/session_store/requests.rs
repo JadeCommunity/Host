@@ -49,6 +49,22 @@ impl Ask {
 		};
 	}
 
+	/// What the agent asks, in a few words.
+	pub fn title(&self) -> &str {
+		return match self {
+			Self::Permission(request) => &request.title,
+			Self::Question(question) => &question.title,
+		};
+	}
+
+	/// What the agent says besides the title.
+	pub fn detail(&self) -> Option<&str> {
+		return match self {
+			Self::Permission(request) => request.detail.as_deref(),
+			Self::Question(question) => question.detail.as_deref(),
+		};
+	}
+
 	/// Whether the ask waits for an answer.
 	pub fn is_pending(&self) -> bool {
 		return match self {

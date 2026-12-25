@@ -69,6 +69,12 @@ fn the_schema_names_every_method_and_every_type() -> Result<(), serde_json::Erro
 		"queue/move",
 		"queue/send_now",
 		"queue/continue",
+		"agent_tool/introduce",
+		"agent_tool/start",
+		"agent_tool/message",
+		"agent_tool/list",
+		"agent_tool/read",
+		"agent_tool/stop",
 		"permission/answer",
 		"question/answer",
 	];

@@ -64,6 +64,12 @@ pub fn generate() -> String {
 	describe::<method::QueueMove>(&mut generator, &mut methods);
 	describe::<method::QueueSendNow>(&mut generator, &mut methods);
 	describe::<method::QueueContinue>(&mut generator, &mut methods);
+	describe::<method::AgentToolIntroduce>(&mut generator, &mut methods);
+	describe::<method::AgentToolList>(&mut generator, &mut methods);
+	describe::<method::AgentToolMessage>(&mut generator, &mut methods);
+	describe::<method::AgentToolRead>(&mut generator, &mut methods);
+	describe::<method::AgentToolStart>(&mut generator, &mut methods);
+	describe::<method::AgentToolStop>(&mut generator, &mut methods);
 	describe::<method::PermissionAnswer>(&mut generator, &mut methods);
 	describe::<method::QuestionAnswer>(&mut generator, &mut methods);
 	describe::<method::SettingList>(&mut generator, &mut methods);

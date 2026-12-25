@@ -6,6 +6,7 @@ use super::support::details;
 use super::support::messages;
 use super::support::snapshot_of;
 use super::support::turn;
+use crate::session_store::ReportMarks;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
@@ -181,6 +182,7 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		plugin: "scripted".to_owned(),
 		folder: "/tmp".into(),
 		sequence: 0,
+		report_marks: ReportMarks::default(),
 	};
 
 	store.insert(&without).expect("the session is written");

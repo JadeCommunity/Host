@@ -1,3 +1,5 @@
+use crate::agent::AgentAccess;
+use crate::agent::AgentRuntime;
 use crate::agent::DEFAULT_LISTING_LIMIT;
 use crate::agent::ListingOptions;
 use crate::agent::SessionOptions;
@@ -5,6 +7,7 @@ use crate::agent::Sessions;
 use crate::agent::add_session_methods;
 use crate::agent_status::AgentStatuses;
 use crate::agent_status::add_agent_methods;
+use crate::configuration::SessionsConfiguration;
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
@@ -14,6 +17,7 @@ use crate::project::add_project_methods;
 use crate::session_store::DATABASE_FILE_NAME;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredProject;
+use crate::settings::HostSettings;
 use crate::socket::Router;
 use crate::socket::Server;
 use crate::socket::UnixSocketListener;
@@ -28,6 +32,7 @@ use jade_protocol::Capabilities;
 use jade_protocol::ClientInformation;
 use jade_protocol::ErrorObject;
 use jade_protocol::Frame;
+use jade_protocol::HOST_SETTINGS;
 use jade_protocol::INITIALIZE_METHOD;
 use jade_protocol::InitializeParameters;
 use jade_protocol::Message;
@@ -52,6 +57,7 @@ use jade_protocol::write_frame;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
@@ -113,6 +119,16 @@ pub struct Fixture {
 	socket: PathBuf,
 	pub sessions: Sessions,
 	pub statuses: AgentStatuses,
+	settings: Arc<HostSettings>,
+	server: JoinHandle<()>,
+}
+
+/// What [`serve`] starts.
+struct Served {
+	sessions: Sessions,
+	statuses: AgentStatuses,
+	settings: Arc<HostSettings>,
+	socket: PathBuf,
 	server: JoinHandle<()>,
 }
 
@@ -157,6 +173,15 @@ impl Fixture {
 		return build_fixture(script, SessionOptions::default(), DEFAULT_LISTING_LIMIT, limits, None, &code);
 	}
 
+	/// Lets this many started sessions work at the same time, until the host
+	/// restarts.
+	pub fn set_started_at_once(&self, sessions: i64) {
+		let limit = toml::Value::Integer(sessions);
+
+		self.settings
+			.update(&BTreeMap::from([("sessions.started_at_once".to_owned(), limit)]));
+	}
+
 	/// Gives the scripted agent `script` from its next start on.
 	pub fn write_script(&self, script: &Value) {
 		fs::write(self.directory.path().join(SCRIPT), script.to_string()).expect("the script");
@@ -182,16 +207,7 @@ impl Fixture {
 	/// another one on the same state directory, with the same plugins.
 	pub async fn restart(&mut self) {
 		self.sessions.shutdown().await;
-		self.server.abort();
-		let _ = (&mut self.server).await;
-
-		let (sessions, statuses, socket, server) =
-			serve(self.directory.path(), self.options, self.listing.clone(), self.limits);
-
-		self.sessions = sessions;
-		self.statuses = statuses;
-		self.socket = socket;
-		self.server = server;
+		self.serve_again().await;
 	}
 
 	/// Starts another host on the same state directory, as one that crashed
@@ -199,17 +215,23 @@ impl Fixture {
 	/// turns nor save anything more. Returns those sessions, whose agents run
 	/// until the caller drops them.
 	pub async fn crash_and_restart(&mut self) -> Sessions {
+		return self.serve_again().await;
+	}
+
+	/// Stops serving, and serves from another host on the same state directory.
+	/// Returns the sessions of the one before.
+	async fn serve_again(&mut self) -> Sessions {
 		self.server.abort();
 		let _ = (&mut self.server).await;
 
-		let (sessions, statuses, socket, server) =
-			serve(self.directory.path(), self.options, self.listing.clone(), self.limits);
+		let served = serve(self.directory.path(), self.options, self.listing.clone(), self.limits);
 
-		self.statuses = statuses;
-		self.socket = socket;
-		self.server = server;
+		self.statuses = served.statuses;
+		self.settings = served.settings;
+		self.socket = served.socket;
+		self.server = served.server;
 
-		return std::mem::replace(&mut self.sessions, sessions);
+		return std::mem::replace(&mut self.sessions, served.sessions);
 	}
 
 	/// The folder of a project, where its agents run.
@@ -301,9 +323,9 @@ fn build_fixture(
 	fs::create_dir_all(root.join(BIN)).expect("the folder of programs");
 
 	let listing = ListingOptions { folder: root.join("listing"), limit: listing_limit };
-	let (sessions, statuses, socket, server) = serve(root, options, listing.clone(), limits);
+	let Served { sessions, statuses, settings, socket, server } = serve(root, options, listing.clone(), limits);
 
-	return Fixture { directory, options, listing, limits, socket, sessions, statuses, server };
+	return Fixture { directory, options, listing, limits, socket, sessions, statuses, settings, server };
 }
 
 /// The projects of a fixture, each with a folder of its name.
@@ -311,12 +333,7 @@ const PROJECTS: [&str; 2] = ["first", "second"];
 
 /// Loads the plugins of `root`, opens its state directory and session store,
 /// and serves the sessions on its socket.
-fn serve(
-	root: &Path,
-	options: SessionOptions,
-	listing: ListingOptions,
-	limits: PluginLimits,
-) -> (Sessions, AgentStatuses, PathBuf, JoinHandle<()>) {
+fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: PluginLimits) -> Served {
 	let environment = environment_with_folder(&root.join(BIN));
 
 	let plugin_options = PluginOptions::new(limits, environment.clone()).with_runner(runner_component());
@@ -353,18 +370,25 @@ fn serve(
 	let environment: Arc<HostEnvironment> = Arc::new(environment);
 	let statuses = AgentStatuses::new(Arc::clone(&plugins), Arc::clone(&environment), listing);
 
+	let listener = UnixSocketListener::bind_in(&state).expect("the socket");
+	let socket = listener.path().to_path_buf();
+
+	let settings = HostSettings::new(
+		&SessionsConfiguration::default(),
+		&store.plugin_settings(HOST_SETTINGS).expect("the stored settings read"),
+	);
+
+	let access = AgentAccess { program: PathBuf::from("/nonexistent/jade"), socket: socket.clone() };
+
 	let sessions = Sessions::new(
-		plugins,
-		environment,
-		statuses.clone(),
+		AgentRuntime { plugins, environment, statuses: statuses.clone(), access: Some(access) },
 		state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
 		options,
+		Arc::clone(&settings),
 		store,
 	)
 	.expect("the sessions load");
 
-	let listener = UnixSocketListener::bind_in(&state).expect("the socket");
-	let socket = listener.path().to_path_buf();
 	let router = add_session_methods(add_agent_methods(Router::new(), &statuses), &sessions);
 	let server = Server::new(add_project_methods(router, &projects, &sessions));
 
@@ -372,7 +396,7 @@ fn serve(
 		let _ = server.serve(listener).await;
 	});
 
-	return (sessions, statuses, socket, server);
+	return Served { sessions, statuses, settings, socket, server };
 }
 
 fn manifest(agent: &Path, script: &Path, extra_agent: Option<&str>) -> String {
@@ -404,6 +428,7 @@ identifier = "{AGENT}"
 name = "Scripted agent"
 program = "{program}"
 arguments = ["--script", "{script}"]
+session_tools = true
 
 [[agents]]
 identifier = "old"

@@ -3,6 +3,10 @@ use crate::open::open_enum;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
+use std::fmt;
+
+/// The smallest amount that two digits after the point show.
+const SMALLEST_SHOWN: f64 = 0.01;
 
 /// An amount of money.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -12,6 +16,24 @@ pub struct Cost {
 
 	/// The code of the currency, as in ISO 4217, such as `USD`.
 	pub currency: String,
+}
+
+/// Such as `$4.10`, `less than $0.01` or `4.10 EUR`, as an agent reads it.
+impl fmt::Display for Cost {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let is_tiny = self.amount > 0.0 && self.amount < SMALLEST_SHOWN;
+		let amount = if is_tiny { SMALLEST_SHOWN } else { self.amount };
+
+		if is_tiny {
+			formatter.write_str("less than ")?;
+		}
+
+		if self.currency == "USD" {
+			return write!(formatter, "${amount:.2}");
+		}
+
+		return write!(formatter, "{amount:.2} {}", self.currency);
+	}
 }
 
 open_enum! {

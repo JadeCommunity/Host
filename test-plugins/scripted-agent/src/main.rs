@@ -13,6 +13,8 @@
 //!   `{"type":"text","text":<line>}`;
 //! - `{"keep": <path>}` adds the line it read to the end of the file, which
 //!   outlives the agent;
+//! - `{"variable": {"name": <name>, "output": "reply" | "standardError"}}` writes a
+//!   variable of its environment as the text of the reply, or to the standard error;
 //! - `{"sleep": <milliseconds>}` waits;
 //! - `{"exit": <code>}` ends the agent;
 //! - `{"processFile": <path>}` writes the agent's process identifier to the file;
@@ -45,10 +47,25 @@ enum Step {
 	Echo,
 	Keep(String),
 	StandardError(String),
+	Variable {
+		name: String,
+		output: Output,
+	},
 	Sleep(u64),
 	Exit(i32),
 	ProcessFile(String),
 	Background(String),
+
+	/// Leaves a process behind that holds the output open for as many milliseconds.
+	HoldOutput(u64),
+}
+
+/// Where a step writes to.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Output {
+	Reply,
+	StandardError,
 }
 
 /// A line that the agent reads. Only its type matters.
@@ -102,16 +119,31 @@ fn take(step: &Step, input: &str) -> Result<(), Box<dyn std::error::Error>> {
 		Step::Echo => print(&json!({ "type": "text", "text": input }).to_string())?,
 		Step::Keep(path) => {
 			let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-			writeln!(file, "{input}")?;
+
+			// In one write, so that the lines of agents that keep them in one file do not mix.
+			file.write_all(format!("{input}\n").as_bytes())?;
 		}
-		Step::StandardError(text) => {
-			let mut standard_error = io::stderr().lock();
-			writeln!(standard_error, "{text}")?;
-			standard_error.flush()?;
+		Step::StandardError(text) => complain(text)?,
+		Step::Variable { name, output } => {
+			let value = env::var(name).unwrap_or_else(|_| return format!("no {name}"));
+
+			match output {
+				Output::Reply => print(&json!({ "type": "text", "text": value }).to_string())?,
+				Output::StandardError => complain(&value)?,
+			}
 		}
 		Step::Sleep(milliseconds) => thread::sleep(Duration::from_millis(*milliseconds)),
 		Step::Exit(code) => process::exit(*code),
 		Step::ProcessFile(path) => fs::write(path, process::id().to_string())?,
+		Step::HoldOutput(milliseconds) => {
+			let seconds = Duration::from_millis(*milliseconds).as_secs_f64();
+
+			Command::new("sleep")
+				.arg(seconds.to_string())
+				.stdin(Stdio::null())
+				.stderr(Stdio::null())
+				.spawn()?;
+		}
 		Step::Background(path) => {
 			let child = Command::new("sleep")
 				.arg("60")
@@ -125,6 +157,13 @@ fn take(step: &Step, input: &str) -> Result<(), Box<dyn std::error::Error>> {
 	}
 
 	return Ok(());
+}
+
+fn complain(text: &str) -> io::Result<()> {
+	let mut standard_error = io::stderr().lock();
+	writeln!(standard_error, "{text}")?;
+
+	return standard_error.flush();
 }
 
 fn print(text: &str) -> io::Result<()> {

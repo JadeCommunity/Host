@@ -35,6 +35,12 @@ pub struct AgentDeclaration {
 
 	/// Shown when the program is missing.
 	pub install_hint: Option<String>,
+
+	/// Whether the agent gets the variables that `jade mcp` needs, with which it
+	/// starts other sessions (D-0160). They have a secret, so only a plugin asks for
+	/// them that keeps them from the commands that its agent runs.
+	#[serde(default)]
+	pub session_tools: bool,
 }
 
 impl AgentDeclaration {

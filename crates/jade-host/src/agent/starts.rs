@@ -75,6 +75,11 @@ impl Starts {
 		return Ok(());
 	}
 
+	/// Refuses every later request, whatever runs, because the host stops now.
+	pub(super) fn close_now(&self) {
+		self.lock().closed = true;
+	}
+
 	fn lock(&self) -> MutexGuard<'_, State> {
 		// Each change under the lock is one assignment, so a panic leaves the
 		// state usable.

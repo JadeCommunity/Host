@@ -14,6 +14,7 @@ use crate::agent::tests::pictures::image;
 use crate::agent::tests::pictures::png;
 use crate::agent::tests::script::done;
 use crate::agent::tests::script::print;
+use crate::agent::tests::write_ahead_log::after_each_write;
 use crate::session_store::DATABASE_FILE_NAME;
 use crate::session_store::SessionStore;
 use jade_protocol::ContentBlock;
@@ -28,30 +29,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
-
-/// The length of the header of a write-ahead log, and of the header of each of
-/// its frames (<https://sqlite.org/fileformat2.html#walformat>).
-const LOG_HEADER: usize = 32;
-const FRAME_HEADER: usize = 24;
-
-fn number_at(bytes: &[u8], position: usize) -> u32 {
-	return u32::from_be_bytes(bytes[position..position + 4].try_into().expect("four bytes"));
-}
-
-/// Where each transaction ends in a write-ahead log. A frame that ends one has
-/// the size of the database in its header.
-fn ends_of_transactions(log: &[u8]) -> Vec<usize> {
-	let page = usize::try_from(number_at(log, 8)).expect("the size of a page");
-	let frame = FRAME_HEADER + page;
-
-	return (LOG_HEADER..log.len())
-		.step_by(frame)
-		.filter(|start| return number_at(log, start + 4) != 0)
-		.map(|start| return start + frame)
-		.collect();
-}
 
 /// The prompts of the person in a session, as a database has them.
 struct Kept {
@@ -163,22 +141,13 @@ async fn a_crash_after_any_write_leaves_each_prompt_in_the_queue_or_in_the_trans
 	queue.until_rest().await;
 
 	let database = queue.fixture.session_folders().with_file_name(DATABASE_FILE_NAME);
-	let log = fs::read(database.with_extension("sqlite-wal")).expect("the write-ahead log reads");
-	let ends = ends_of_transactions(&log);
-
 	let mut found: BTreeSet<MessageIdentifier> = BTreeSet::new();
 	let mut sent_before = Vec::new();
 	let mut takes = 0;
 
-	for end in &ends {
-		let folder = tempfile::tempdir().expect("a temporary folder");
-		let copy = folder.path().join(DATABASE_FILE_NAME);
-
-		fs::copy(&database, &copy).expect("the database is copied");
-		fs::write(copy.with_extension("sqlite-wal"), &log[..*end]).expect("the log is copied");
-
-		let Some(kept) = kept(folder.path()) else {
-			continue;
+	let writes = after_each_write(&database, |folder| {
+		let Some(kept) = kept(folder) else {
+			return;
 		};
 
 		assert!(kept.sent.starts_with(&sent_before), "a prompt that was sent stays so");
@@ -203,9 +172,9 @@ async fn a_crash_after_any_write_leaves_each_prompt_in_the_queue_or_in_the_trans
 
 		found.extend(kept.waiting.into_iter().chain(kept.sent.iter().cloned()));
 		sent_before = kept.sent;
-	}
+	});
 
-	assert!(ends.len() > 30, "the log has every write: {}", ends.len());
+	assert!(writes > 30, "the log has every write: {writes}");
 	assert_eq!(takes, 5);
 	assert_eq!(found, messages.iter().cloned().collect());
 	assert_eq!(&sent_before, &[first, moved, urgent, pictured, edited].map(Clone::clone));

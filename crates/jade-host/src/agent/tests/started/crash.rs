@@ -1,0 +1,185 @@
+//! A host that crashes. No report is lost, and none comes twice.
+
+use super::support::ToolHost;
+use super::support::letters;
+use super::support::working_script;
+use crate::agent::tests::write_ahead_log::after_each_write;
+use crate::session_store::DATABASE_FILE_NAME;
+use crate::session_store::SessionStore;
+use jade_protocol::QueuePause;
+use jade_protocol::SessionIdentifier;
+use jade_protocol::SessionState;
+use jade_protocol::TranscriptEntry;
+
+impl ToolHost {
+	/// Another host takes the place of this one, which ended without a word. Returns
+	/// how many reports the transcript of the parent has.
+	pub(super) async fn crash(&mut self) -> usize {
+		let crashed = self.fixture.crash_and_restart().await;
+
+		self.client = self.fixture.client().await;
+		self.crashed.push(crashed);
+
+		return letters(&self.snapshot(&self.parent.clone()).await).len();
+	}
+
+	/// The sessions whose reports wait, and why.
+	pub(super) async fn waiting(&self) -> (Vec<SessionIdentifier>, Option<QueuePause>) {
+		let queue = self.snapshot(&self.parent).await.queue;
+
+		return (queue.reports, queue.paused);
+	}
+}
+
+#[tokio::test]
+async fn a_report_that_waits_when_the_host_crashes_comes_once_after_it() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let parent = host.parent.clone();
+
+	host.prompt(&parent, "Lead").await;
+
+	let started = host.start("Task").await;
+	host.finish(&started).await;
+
+	assert_eq!(host.crash().await, 0);
+	assert!(host.details(&parent).queue_paused, "the index says it before anything reads the queue");
+	assert_eq!(host.waiting().await, (vec![started.clone()], Some(QueuePause::HostStopped)));
+
+	host.call("queue/continue", &parent).await;
+
+	let [report] = host.until_reported(1).await.try_into().expect("one report");
+
+	assert!(report.contains(". It finished after ") && report.ends_with("\n\n> the answer"), "{report}");
+
+	// The parent got it, and the host crashes in the turn that it started.
+	assert_eq!(host.crash().await, 1);
+	assert_eq!(host.waiting().await, (Vec::new(), None));
+	assert_eq!(host.reports().len(), 1);
+}
+
+#[tokio::test]
+async fn a_session_that_a_crash_cuts_short_is_reported_as_interrupted() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let parent = host.parent.clone();
+
+	host.prompt(&parent, "Lead").await;
+
+	let first = host.start("First").await;
+	let second = host.start("Second").await;
+
+	assert_eq!(host.crash().await, 0);
+	assert_eq!(host.waiting().await.0, [first.clone(), second]);
+
+	host.call("queue/continue", &parent).await;
+	host.until_reported(1).await;
+
+	let snapshot = host.snapshot(&parent).await;
+	let (_, texts) = letters(&snapshot).remove(0);
+
+	assert_eq!(texts.len(), 2);
+	assert!(
+		texts
+			.iter()
+			.all(|text| return text.contains(". It was interrupted, because the host stopped. It wrote nothing."))
+	);
+
+	// The session goes on with the next message, and reports again.
+	assert!(!host.message(&first, "Try again").await);
+	host.client.subscribe(&first).await;
+	host.finish(&first).await;
+	host.client.subscribe(&parent).await;
+	host.finish(&parent).await;
+
+	let reports = host.until_reported(2).await;
+
+	assert!(reports[1].contains("\"First\"") && reports[1].contains(". It finished after "), "{reports:?}");
+}
+
+/// A host that ends in order writes how each turn ended, and its reports wait as
+/// after a crash.
+#[tokio::test]
+async fn a_host_that_stops_wakes_nobody_and_the_next_one_has_the_reports() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let parent = host.parent.clone();
+	let started = host.start("Task").await;
+
+	host.fixture.restart().await;
+	host.client = host.fixture.client().await;
+
+	assert_eq!(host.waiting().await, (vec![started.clone()], Some(QueuePause::HostStopped)));
+	assert_eq!(host.details(&started).state, SessionState::Active);
+	assert!(!host.fixture.sessions.has_agent(&parent));
+
+	host.call("queue/continue", &parent).await;
+
+	let reports = host.until_reported(1).await;
+
+	assert!(reports[0].contains(". It was interrupted, because the host stopped after "), "{reports:?}");
+}
+
+/// Looks at the database after each of its writes, as a crash would leave it. A
+/// turn that ended is a report still to come, or in the transcript of the parent.
+#[tokio::test]
+async fn a_crash_after_any_write_leaves_each_report_to_come_or_told() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let parent = host.parent.clone();
+
+	host.prompt(&parent, "Lead").await;
+
+	let first = host.start("First").await;
+	let second = host.start("Second").await;
+
+	host.message(&first, "And this").await;
+	host.finish(&first).await;
+	host.wait_until("the second turn", |host| return host.read_by_agents().len() == 4)
+		.await;
+	host.finish(&second).await;
+	host.finish(&parent).await;
+	host.until_reported(1).await;
+	host.finish(&first).await;
+	host.finish(&parent).await;
+	host.until_reported(2).await;
+
+	let database = host.fixture.session_folders().with_file_name(DATABASE_FILE_NAME);
+	let mut states = Vec::new();
+
+	after_each_write(&database, |folder| {
+		let store = SessionStore::open(&folder.join(DATABASE_FILE_NAME)).expect("the store opens");
+		let sessions = store.sessions().expect("the sessions read");
+
+		if !sessions.iter().any(|session| return session.details.identifier == parent) {
+			return;
+		}
+
+		let cache = store.cache(&parent).expect("the cache reads");
+
+		// The turns that the transcript of the parent tells about.
+		let told = cache
+			.transcript
+			.iter()
+			.filter_map(|entry| {
+				return match entry {
+					TranscriptEntry::Message(message) => Some(message.senders.len()),
+					_ => None,
+				};
+			})
+			.sum::<usize>();
+
+		// Every turn has ended when a host finds it, and only the last mark of a session is stored.
+		let asked: Vec<_> = sessions
+			.iter()
+			.filter(|session| return session.report_marks.asked.is_some())
+			.map(|session| return session.details.identifier.clone())
+			.collect();
+
+		let open = cache.reports.len();
+
+		assert!(cache.reports.iter().all(|session| return asked.contains(session)));
+		states.push((asked.len(), open, told));
+	});
+
+	states.dedup();
+
+	// Both start. The report of the first turn of one and that of the other go together, and then that of the last turn.
+	assert_eq!(states, [(0, 0, 0), (1, 1, 0), (2, 2, 0), (2, 1, 2), (2, 0, 3)]);
+}

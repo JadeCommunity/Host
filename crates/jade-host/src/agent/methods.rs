@@ -7,6 +7,12 @@ use jade_protocol::Answerer;
 use jade_protocol::INDEX_TOPIC;
 use jade_protocol::SESSION_TOPIC_PREFIX;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::method::AgentToolIntroduce;
+use jade_protocol::method::AgentToolList;
+use jade_protocol::method::AgentToolMessage;
+use jade_protocol::method::AgentToolRead;
+use jade_protocol::method::AgentToolStart;
+use jade_protocol::method::AgentToolStop;
 use jade_protocol::method::NoError;
 use jade_protocol::method::PermissionAnswer;
 use jade_protocol::method::QuestionAnswer;
@@ -36,7 +42,7 @@ use jade_protocol::method::SessionSettle;
 /// `session/cancel_started`, `session/set_config_option`, `session/settle`,
 /// `session/bring_back`, `session/delete`, `queue/edit`, `queue/remove`,
 /// `queue/move`, `queue/send_now`, `queue/continue`, `permission/answer` and
-/// `question/answer`. The topic of a session is `session/<identifier>`, and the
+/// `question/answer`, and those of the agents, which start with `agent_tool/`. The topic of a session is `session/<identifier>`, and the
 /// topic of the index is `index`.
 #[must_use]
 pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
@@ -62,7 +68,7 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 		return async move { return sessions.prompt(&parameters.session, parameters.prompt).await };
 	});
 
-	let router = add_queue_methods(router, sessions);
+	let router = add_agent_tool_methods(add_queue_methods(router, sessions), sessions);
 
 	let router = add_method::<SessionReadImage, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.read_image(&parameters) };
@@ -129,6 +135,33 @@ fn add_queue_methods(router: Router, sessions: &Sessions) -> Router {
 
 	return add_method::<QueueContinue, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.continue_queue(&parameters.session).await };
+	});
+}
+
+/// Adds the methods that `jade mcp` calls for the agent of a session (T-0200).
+fn add_agent_tool_methods(router: Router, sessions: &Sessions) -> Router {
+	let router = add_method::<AgentToolIntroduce, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.introduce(&parameters) };
+	});
+
+	let router = add_method::<AgentToolStart, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.start_session(parameters).await };
+	});
+
+	let router = add_method::<AgentToolMessage, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.write_message(parameters).await };
+	});
+
+	let router = add_method::<AgentToolList, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.list_started(&parameters) };
+	});
+
+	let router = add_method::<AgentToolRead, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.read_started(&parameters) };
+	});
+
+	return add_method::<AgentToolStop, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.stop_started(&parameters).await };
 	});
 }
 

@@ -3,6 +3,7 @@ use serde::de::DeserializeOwned;
 use std::error::Error;
 use std::fmt::Debug;
 
+mod agent_tool;
 #[cfg(feature = "framing")]
 mod framing;
 mod image;

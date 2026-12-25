@@ -7,11 +7,16 @@ use super::queue::SENDERS_MIGRATION;
 use super::queue::SavedQueue;
 use super::queue::decode_prompt;
 use super::queue::read_queue;
+use super::reports::REPORTS_MIGRATION;
+use super::reports::ReportMarks;
+use super::reports::read_reports;
+use super::reports::write_marks;
 use super::requests::Ask;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
 use jade_protocol::ContentBlock;
+use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::QueuedPrompt;
@@ -42,7 +47,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
 /// runs the ones it lacks, and a new database runs all of them.
-const MIGRATIONS: [&str; 10] = [
+const MIGRATIONS: [&str; 11] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -53,6 +58,7 @@ const MIGRATIONS: [&str; 10] = [
 	QUEUE_SCHEMA,
 	PARENT_MIGRATION,
 	SENDERS_MIGRATION,
+	REPORTS_MIGRATION,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -183,6 +189,9 @@ pub struct StoredSession {
 
 	/// The sequence number of the newest update of the session's topic, or 0.
 	pub sequence: u64,
+
+	/// What the parent of the session heard of it.
+	pub report_marks: ReportMarks,
 }
 
 /// The cache of a session as the store keeps it.
@@ -196,6 +205,9 @@ pub struct StoredCache {
 
 	/// The prompts that wait, in the order they run.
 	pub queue: Vec<QueuedPrompt>,
+
+	/// The started sessions whose reports wait.
+	pub reports: Vec<SessionIdentifier>,
 
 	/// The updates of the log that came after what the transcript and the
 	/// extras reflect, oldest first.
@@ -224,6 +236,13 @@ pub struct StoreChange<'a> {
 
 	/// The queue of the session, when it changed.
 	pub queue: Option<SavedQueue<'a>>,
+
+	/// The turn that starts because the parent asked for it, by its prompt.
+	pub asked_turn: Option<&'a MessageIdentifier>,
+
+	/// The sessions whose parent heard about a turn, each with its prompt. They
+	/// are others than the session of the write, which is mostly their parent.
+	pub reported_turns: &'a [(SessionIdentifier, MessageIdentifier)],
 }
 
 /// The parts of a cache that changed since it was saved, and the sequence
@@ -291,8 +310,12 @@ impl SessionStore {
 			.prepare(
 				"SELECT
 					identifier, agent, agent_session, project, parent, plugin, folder, title, state, error,
-					created_at, updated_at, lines_added, lines_removed,
-					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier) AS has_queue,
+					created_at, updated_at, lines_added, lines_removed, asked_turn, reported_turn,
+					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier)
+						OR EXISTS (
+							SELECT 1 FROM sessions AS started
+							WHERE started.parent = sessions.identifier AND started.asked_turn IS NOT started.reported_turn
+						) AS has_queue,
 					max(
 						coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
 						coalesce((SELECT sequence FROM caches WHERE caches.session = sessions.identifier), 0)
@@ -402,6 +425,7 @@ impl SessionStore {
 			.collect::<Result<_, _>>()?;
 
 		let queue = read_queue(&connection, session)?;
+		let reports = read_reports(&connection, session)?;
 
 		// The JSON of a transcript can take a while, and the other sessions can use the connection meanwhile.
 		drop(connection);
@@ -417,6 +441,7 @@ impl SessionStore {
 				.map(|(kind, ask)| return decode_ask(kind, ask))
 				.collect::<Result<_, _>>()?,
 			queue: queue.into_iter().map(decode_prompt).collect::<Result<_, _>>()?,
+			reports,
 			updates: updates
 				.iter()
 				.map(|payload| return serde_json::from_str(payload))
@@ -552,6 +577,8 @@ impl SessionStore {
 			queue.write(&transaction, session)?;
 		}
 
+		write_marks(&transaction, session, change.asked_turn, change.reported_turns)?;
+
 		if let Some((sequence, _)) = change.updates.last() {
 			let retention = u64::try_from(self.retention).unwrap_or(u64::MAX);
 
@@ -638,7 +665,7 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 		waiting_for_person: false,
 		// Only a session with a turn, or with started sessions that work, settles later.
 		settles_after_turn: false,
-		// Every queue is paused when the host starts.
+		// Every queue is paused when the host starts, also one that has only reports.
 		queue_paused: row.get("has_queue")?,
 		error: error.as_deref().map(serde_json::from_str).transpose()?,
 		created_at: Timestamp(row.get("created_at")?),
@@ -652,5 +679,9 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 		plugin: row.get("plugin")?,
 		folder: PathBuf::from(OsStr::from_bytes(&folder)),
 		sequence: row.get("sequence")?,
+		report_marks: ReportMarks {
+			asked: row.get::<_, Option<String>>("asked_turn")?.map(MessageIdentifier),
+			reported: row.get::<_, Option<String>>("reported_turn")?.map(MessageIdentifier),
+		},
 	});
 }
