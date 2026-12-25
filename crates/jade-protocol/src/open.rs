@@ -10,15 +10,20 @@
 //! a tagged union: a JSON object whose tag member says which variant it is.
 
 use schemars::Schema;
-use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serializer;
-use serde::de::DeserializeOwned;
+use serde::de::DeserializeSeed;
 use serde::de::Error as _;
+use serde::de::IntoDeserializer as _;
+use serde::de::MapAccess;
+use serde::de::Visitor;
 use serde::ser::SerializeMap as _;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
+use serde_json::map::IntoIter;
+use std::fmt;
+use std::marker::PhantomData;
 
 /// A variant of a tagged union that this version does not know, kept as it
 /// came.
@@ -52,37 +57,107 @@ impl UnknownVariant {
 	}
 }
 
-/// Reads a tagged union. Returns the known variant when the tag is one of
-/// `known`, and an [`UnknownVariant`] otherwise.
+/// A tagged union that [`open_union!`] makes.
+pub trait TaggedUnion: Sized {
+	/// Reads the variant with this tag from the other members of its object, or
+	/// the variant `Unknown` for a tag that this version does not know.
+	///
+	/// A known tag whose object does not decode is an error. It does not become
+	/// an unknown variant, so a sender that writes a known kind wrongly is
+	/// caught.
+	fn read<'de, A>(tag: String, members: A) -> Result<Self, A::Error>
+	where
+		A: MapAccess<'de>;
+}
+
+/// Reads a tagged union whose tag is the member `tag_name`.
 ///
-/// A known tag whose object does not decode is an error. It does not become an
-/// unknown variant, so a sender that writes a known kind wrongly is caught.
-pub fn deserialize_union<'de, D, Known>(
-	deserializer: D,
-	tag_name: &str,
-	known: &[&str],
-) -> Result<Result<Known, UnknownVariant>, D::Error>
+/// The tag of what the host writes comes first, so the members after it go
+/// straight into the variant. A transcript has several unions inside each
+/// other, and reading each of them as a JSON value first took most of the time
+/// of opening a long session (T-0173).
+pub fn deserialize_union<'de, D, Union>(deserializer: D, tag_name: &'static str) -> Result<Union, D::Error>
 where
 	D: Deserializer<'de>,
-	Known: DeserializeOwned,
+	Union: TaggedUnion,
 {
-	let mut fields = Map::deserialize(deserializer)?;
+	return deserializer.deserialize_map(UnionVisitor { tag_name, union: PhantomData });
+}
 
-	let is_known = match fields.get(tag_name) {
-		Some(Value::String(tag)) => known.contains(&tag.as_str()),
-		Some(_) => return Err(D::Error::custom(format_args!("the member {tag_name} is not a string"))),
-		None => return Err(D::Error::missing_field("the tag")),
-	};
+struct UnionVisitor<Union> {
+	tag_name: &'static str,
+	union: PhantomData<Union>,
+}
 
-	if is_known {
-		return Known::deserialize(Value::Object(fields)).map(Ok).map_err(D::Error::custom);
+impl<'de, Union> Visitor<'de> for UnionVisitor<Union>
+where
+	Union: TaggedUnion,
+{
+	type Value = Union;
+
+	fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		return write!(formatter, "an object with the member {}", self.tag_name);
 	}
 
-	let Some(Value::String(tag)) = fields.remove(tag_name) else {
-		return Err(D::Error::custom("the tag disappeared while it was read"));
-	};
+	fn visit_map<A>(self, mut members: A) -> Result<Self::Value, A::Error>
+	where
+		A: MapAccess<'de>,
+	{
+		let mut earlier = Map::new();
 
-	return Ok(Err(UnknownVariant { tag, fields }));
+		while let Some(name) = members.next_key::<String>()? {
+			if name == self.tag_name {
+				let tag = members.next_value()?;
+
+				return Union::read(tag, Members { earlier: earlier.into_iter(), value: None, later: members });
+			}
+
+			earlier.insert(name, members.next_value()?);
+		}
+
+		return Err(A::Error::missing_field(self.tag_name));
+	}
+}
+
+/// The members of an object without its tag: those that came before the tag,
+/// and then the others, which are still to be read.
+struct Members<A> {
+	earlier: IntoIter,
+
+	/// The value of the last name that `earlier` gave.
+	value: Option<Value>,
+
+	later: A,
+}
+
+impl<'de, A> MapAccess<'de> for Members<A>
+where
+	A: MapAccess<'de>,
+{
+	type Error = A::Error;
+
+	fn next_key_seed<K>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error>
+	where
+		K: DeserializeSeed<'de>,
+	{
+		let Some((name, value)) = self.earlier.next() else {
+			return self.later.next_key_seed(seed);
+		};
+
+		self.value = Some(value);
+
+		return seed.deserialize(name.into_deserializer()).map(Some);
+	}
+
+	fn next_value_seed<V>(&mut self, seed: V) -> Result<V::Value, Self::Error>
+	where
+		V: DeserializeSeed<'de>,
+	{
+		return match self.value.take() {
+			Some(value) => seed.deserialize(value).map_err(A::Error::custom),
+			None => self.later.next_value_seed(seed),
+		};
+	}
 }
 
 /// Joins the lines of a documentation comment into the description of a
@@ -328,15 +403,6 @@ macro_rules! open_union {
 				)+
 			}
 
-			#[derive(serde::Deserialize)]
-			#[serde(tag = $tag)]
-			enum Owned {
-				$(
-					#[serde(rename = $value)]
-					$variant($inner),
-				)+
-			}
-
 			impl serde::Serialize for $name {
 				fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
 				where
@@ -349,17 +415,27 @@ macro_rules! open_union {
 				}
 			}
 
+			impl $crate::open::TaggedUnion for $name {
+				fn read<'de, A>(tag: String, members: A) -> Result<Self, A::Error>
+				where
+					A: serde::de::MapAccess<'de>,
+				{
+					let members = serde::de::value::MapAccessDeserializer::new(members);
+
+					return match tag.as_str() {
+						$($value => serde::Deserialize::deserialize(members).map(Self::$variant),)+
+						_ => serde::Deserialize::deserialize(members)
+							.map(|fields| return Self::Unknown($crate::open::UnknownVariant { tag, fields })),
+					};
+				}
+			}
+
 			impl<'de> serde::Deserialize<'de> for $name {
 				fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
 				where
 					D: serde::Deserializer<'de>,
 				{
-					let union = $crate::open::deserialize_union::<D, Owned>(deserializer, $tag, Self::KNOWN)?;
-
-					return Ok(match union {
-						$(Ok(Owned::$variant(inner)) => Self::$variant(inner),)+
-						Err(unknown) => Self::Unknown(unknown),
-					});
+					return $crate::open::deserialize_union(deserializer, $tag);
 				}
 			}
 		};

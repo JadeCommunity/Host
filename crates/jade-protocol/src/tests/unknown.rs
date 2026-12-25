@@ -11,6 +11,7 @@ use crate::ContextPart;
 use crate::ContextPartKind;
 use crate::HostStatusResult;
 use crate::Message;
+use crate::MessageIdentifier;
 use crate::MessageRole;
 use crate::PermissionRequest;
 use crate::PlanEntry;
@@ -24,6 +25,8 @@ use crate::SubscriptionUpdate;
 use crate::TextContent;
 use crate::ThinkingContent;
 use crate::ToolCall;
+use crate::TranscriptEntry;
+use crate::TranscriptMessage;
 use crate::TurnState;
 use crate::TurnUpdate;
 use crate::Update;
@@ -316,4 +319,29 @@ fn an_update_without_a_kind_is_an_error() {
 	let result = serde_json::from_value::<Update>(json!({ "session": "s1" }));
 
 	assert!(result.is_err());
+}
+
+#[test]
+fn a_union_decodes_wherever_its_tag_is() -> TestResult {
+	let known = "{ \"content\": [{ \"text\": \"Hi\", \"type\": \"text\" }], \"identifier\": \"m1\", \"type\": \"message\", \"role\": \"user\" }";
+	let entry: TranscriptEntry = serde_json::from_str(known)?;
+
+	let expected = TranscriptEntry::Message(TranscriptMessage {
+		identifier: MessageIdentifier::new("m1"),
+		role: MessageRole::User,
+		content: vec![ContentBlock::Text(TextContent::new("Hi"))],
+	});
+
+	let unknown = "{ \"first\": { \"deep\": [1, 2] }, \"type\": \"terminal\", \"last\": 1.5 }";
+	let other: TranscriptEntry = serde_json::from_str(unknown)?;
+
+	assert_eq!(entry, expected);
+	assert_eq!(serde_json::to_value(&other)?, serde_json::from_str::<serde_json::Value>(unknown)?);
+
+	return Ok(());
+}
+
+#[test]
+fn a_tag_that_is_not_a_string_is_an_error() {
+	assert!(serde_json::from_value::<Update>(json!({ "kind": 1, "session": "s1" })).is_err());
 }
