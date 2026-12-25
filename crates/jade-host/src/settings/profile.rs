@@ -1,17 +1,18 @@
 use super::describe::describe;
 use super::describe::to_toml;
-use super::failure::SettingFailure;
 use crate::agent_status::AgentStatuses;
 use crate::configuration::PluginConfiguration;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginSettings;
 use crate::plugin::SettingSource;
+use crate::session_store::RequestFailure;
 use crate::session_store::SessionStore;
 use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::SettingListResult;
+use jade_protocol::SettingSetError;
 use jade_protocol::SettingSetParameters;
 use jade_protocol::SettingsSnapshot;
 use jade_protocol::Update;
@@ -107,13 +108,16 @@ impl ProfileSettings {
 	/// setting with the key, when the configuration file sets the setting,
 	/// when the value does not pass the setting's check, and when the database
 	/// cannot be written.
-	pub fn set(&self, parameters: &SettingSetParameters) -> Result<jade_protocol::PluginSettings, SettingFailure> {
+	pub fn set(
+		&self,
+		parameters: &SettingSetParameters,
+	) -> Result<jade_protocol::PluginSettings, RequestFailure<SettingSetError>> {
 		let SettingSetParameters { plugin: identifier, key, value } = parameters;
 
 		let plugin = self
 			.plugins
 			.plugin(identifier.as_str())
-			.ok_or_else(|| return SettingFailure::Rejected(PluginNotFound { plugin: identifier.clone() }.into()))?;
+			.ok_or_else(|| return RequestFailure::rejected(PluginNotFound { plugin: identifier.clone() }))?;
 
 		let current = plugin.settings();
 
@@ -122,15 +126,11 @@ impl ProfileSettings {
 			.iter()
 			.find(|entry| return entry.setting.key == *key)
 			.ok_or_else(|| {
-				return SettingFailure::Rejected(
-					SettingNotFound { plugin: identifier.clone(), key: key.clone() }.into(),
-				);
+				return RequestFailure::rejected(SettingNotFound { plugin: identifier.clone(), key: key.clone() });
 			})?;
 
 		if entry.source == SettingSource::File {
-			return Err(SettingFailure::Rejected(
-				SettingSetInFile { plugin: identifier.clone(), key: key.clone() }.into(),
-			));
+			return Err(RequestFailure::rejected(SettingSetInFile { plugin: identifier.clone(), key: key.clone() }));
 		}
 
 		let value = value
@@ -143,9 +143,11 @@ impl ProfileSettings {
 			})
 			.transpose()
 			.map_err(|problem| {
-				return SettingFailure::Rejected(
-					SettingValueInvalid { plugin: identifier.clone(), key: key.clone(), problem }.into(),
-				);
+				return RequestFailure::rejected(SettingValueInvalid {
+					plugin: identifier.clone(),
+					key: key.clone(),
+					problem,
+				});
 			})?;
 
 		drop(current);

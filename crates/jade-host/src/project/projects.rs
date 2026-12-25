@@ -1,7 +1,7 @@
-use super::failure::ProjectFailure;
 use crate::agent::ProjectFolders;
 use crate::agent::identifier::now;
 use crate::agent::identifier::random_identifier;
+use crate::session_store::RequestFailure;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::session_store::StoredProject;
@@ -99,7 +99,7 @@ impl Projects {
 	///
 	/// Fails when no project has the identifier, and when the database cannot
 	/// be read.
-	pub fn get<E>(&self, identifier: &ProjectIdentifier) -> Result<Project, ProjectFailure<E>>
+	pub fn get<E>(&self, identifier: &ProjectIdentifier) -> Result<Project, RequestFailure<E>>
 	where
 		E: MethodError + From<ProjectNotFound>,
 	{
@@ -108,7 +108,7 @@ impl Projects {
 		return project
 			.as_ref()
 			.map(to_project)
-			.ok_or_else(|| return ProjectFailure::Rejected(ProjectNotFound { project: identifier.clone() }.into()));
+			.ok_or_else(|| return RequestFailure::rejected(ProjectNotFound { project: identifier.clone() }));
 	}
 
 	/// Adds the folder as a project, named after the folder unless the
@@ -122,7 +122,7 @@ impl Projects {
 	///
 	/// Fails when the name is empty, when the path is not an absolute path to
 	/// a folder on the host, and when the database cannot be written.
-	pub fn add(&self, parameters: &ProjectAddParameters) -> Result<Project, ProjectFailure<ProjectAddError>> {
+	pub fn add(&self, parameters: &ProjectAddParameters) -> Result<Project, RequestFailure<ProjectAddError>> {
 		let name = parameters.name.as_deref().map(clean_name).transpose()?;
 		let folder = resolve_folder(&parameters.folder)?;
 
@@ -158,13 +158,13 @@ impl Projects {
 		&self,
 		identifier: &ProjectIdentifier,
 		name: &str,
-	) -> Result<Project, ProjectFailure<ProjectRenameError>> {
+	) -> Result<Project, RequestFailure<ProjectRenameError>> {
 		let name = clean_name(name)?;
 
 		let changes = self.lock();
 
 		if !self.store.rename_project(identifier, &name)? {
-			return Err(ProjectFailure::Rejected(ProjectNotFound { project: identifier.clone() }.into()));
+			return Err(RequestFailure::rejected(ProjectNotFound { project: identifier.clone() }));
 		}
 
 		let project = self.get::<ProjectRenameError>(identifier)?;
@@ -182,11 +182,11 @@ impl Projects {
 	///
 	/// Fails when no project has the identifier, and when the database cannot
 	/// be written.
-	pub fn remove(&self, identifier: &ProjectIdentifier) -> Result<(), ProjectFailure<ProjectRemoveError>> {
+	pub fn remove(&self, identifier: &ProjectIdentifier) -> Result<(), RequestFailure<ProjectRemoveError>> {
 		let changes = self.lock();
 
 		if !self.store.remove_project(identifier)? {
-			return Err(ProjectFailure::Rejected(ProjectNotFound { project: identifier.clone() }.into()));
+			return Err(RequestFailure::rejected(ProjectNotFound { project: identifier.clone() }));
 		}
 
 		self.topic
@@ -226,25 +226,25 @@ fn to_project(project: &StoredProject) -> Project {
 }
 
 /// The name without the white space around it.
-fn clean_name<E>(name: &str) -> Result<String, ProjectFailure<E>>
+fn clean_name<E>(name: &str) -> Result<String, RequestFailure<E>>
 where
 	E: MethodError + From<NameEmpty>,
 {
 	let name = name.trim();
 
 	if name.is_empty() {
-		return Err(ProjectFailure::Rejected(NameEmpty {}.into()));
+		return Err(RequestFailure::rejected(NameEmpty {}));
 	}
 
 	return Ok(name.to_owned());
 }
 
 /// The folder as the host reaches it, with symbolic links followed.
-fn resolve_folder<E>(folder: &str) -> Result<PathBuf, ProjectFailure<E>>
+fn resolve_folder<E>(folder: &str) -> Result<PathBuf, RequestFailure<E>>
 where
 	E: MethodError + From<FolderNotFound>,
 {
-	let not_found = || return ProjectFailure::Rejected(FolderNotFound { folder: folder.to_owned() }.into());
+	let not_found = || return RequestFailure::rejected(FolderNotFound { folder: folder.to_owned() });
 	let path = Path::new(folder);
 
 	if !path.is_absolute() {
