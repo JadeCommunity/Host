@@ -4,6 +4,7 @@
 
 use super::script::done;
 use super::script::ends_turn;
+use super::script::error_of;
 use super::script::print;
 use super::script::sets_message;
 use super::script::texts_of;
@@ -185,6 +186,73 @@ async fn every_client_sees_the_change_that_a_request_approves_and_no_diff_of_it(
 	assert_eq!(answered.content, []);
 	assert!(!updates.iter().any(|update| return matches!(update, Update::SessionDiff(_))), "{updates:?}");
 	assert_eq!((details.lines_added, details.lines_removed), (0, 0));
+}
+
+/// The names lose their ends, and each answer is still the one that the agent
+/// offered (T-0206).
+#[tokio::test]
+async fn an_answer_whose_name_is_too_long_reaches_the_agent_as_the_one_it_offered() {
+	let long = "a".repeat(5000);
+
+	let options = json!([
+		{ "identifier": "always", "name": long, "kind": "allowAlways" },
+		{ "identifier": "reject", "name": long, "kind": "rejectOnce" },
+	]);
+
+	let fixture = Fixture::new(&json!({
+		"prompt": [print(&json!({ "type": "ask", "detail": "b".repeat(200_000), "options": options }))],
+		"answer": ["echo", done("turnEnded")],
+	}));
+
+	let mut client = fixture.client_named("A").await;
+	let session = client.create("first").await;
+
+	client.prompt(&session.identifier, "Run it").await.expect("the prompt is sent");
+
+	let asked = permission_request(&mut client, PermissionRequestStatus::Pending).await;
+	let names = asked
+		.options
+		.iter()
+		.map(|option| return (option.identifier.as_str(), option.name.ends_with('…'), option.characters_left_out))
+		.collect::<Vec<_>>();
+
+	assert_eq!(names, [("always", true, Some(907)), ("reject", true, Some(907))]);
+	assert_eq!(asked.characters_left_out, Some(67_907));
+
+	client
+		.call("permission/answer", &permission_answer(&session.identifier, "reject"))
+		.await
+		.expect("the request takes the answer");
+
+	let updates = client.updates_until(ends_turn).await;
+
+	assert_eq!(received(&updates), Some(json!({ "type": "answer", "request": "request", "option": "reject" })));
+}
+
+/// Without some of the answers the person would choose among others than the
+/// agent offered, so the session says why it ended instead (T-0206).
+#[tokio::test]
+async fn a_request_with_too_many_answers_ends_the_agent_with_an_error() {
+	let options = (0..101)
+		.map(|index| return json!({ "identifier": index.to_string(), "name": "Allow", "kind": "allowOnce" }))
+		.collect::<Vec<_>>();
+
+	let fixture = Fixture::new(&json!({ "prompt": [print(&json!({ "type": "ask", "options": options }))] }));
+	let mut client = fixture.client_named("A").await;
+	let session = client.create("first").await;
+
+	client.prompt(&session.identifier, "Run it").await.expect("the prompt is sent");
+
+	let updates = client.updates_until(ends_turn).await;
+	let error = updates.iter().find_map(error_of).expect("the session shows an error");
+
+	assert!(error.message.contains("offers 101 answers, and a request takes at most 100"), "{}", error.message);
+	assert!(
+		!updates
+			.iter()
+			.any(|update| return matches!(update, Update::SessionPermissionRequest(_))),
+		"{updates:?}"
+	);
 }
 
 #[tokio::test]

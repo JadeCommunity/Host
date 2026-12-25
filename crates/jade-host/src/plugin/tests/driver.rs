@@ -35,6 +35,7 @@ use jade_protocol::StopReason;
 use jade_protocol::TextAnswer;
 use jade_protocol::TextContent;
 use jade_protocol::ToolCallCommand;
+use jade_protocol::ToolCallUpdate;
 use jade_protocol::Update;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -314,16 +315,16 @@ async fn details_that_the_driver_owns_pass() {
 	assert_eq!(update.title.as_deref(), Some("A title"));
 }
 
-/// The command that the host takes from a driver that gives `text` as that of a
-/// tool call.
-async fn command_taken(text: &str) -> ToolCallCommand {
+/// The tool call that the host takes from a driver that gives it these texts.
+async fn tool_call_taken(title: &str, command: &str) -> ToolCallUpdate {
 	let host = load_driver();
 
 	let update = json!({
 		"kind": "session/toolCall",
 		"session": "session-1",
 		"toolCall": "run",
-		"command": { "text": text, "description": "Count" },
+		"title": title,
+		"command": { "text": command, "description": "Count" },
 	});
 
 	let actions = output(&host, &format!("raw {update}")).await.expect("the call works");
@@ -336,7 +337,24 @@ async fn command_taken(text: &str) -> ToolCallCommand {
 		panic!("an update of a tool call: {update:?}");
 	};
 
-	return tool_call.command.clone().expect("the tool call has its command");
+	return tool_call.clone();
+}
+
+#[tokio::test]
+async fn a_title_of_a_tool_call_over_4_kib_ends_with_an_ellipsis_and_the_command_stays_whole() {
+	let limit = 4 * 1024;
+	let whole = "a".repeat(limit);
+	let long = "a".repeat(limit + 1);
+
+	let kept = tool_call_taken(&whole, "ls").await;
+	let shortened = tool_call_taken(&long, &long).await;
+
+	assert_eq!(kept.title, Some(whole));
+	assert_eq!(shortened.title, Some(format!("{}…", "a".repeat(limit - 3))));
+
+	let command = shortened.command.expect("the tool call has its command");
+
+	assert_eq!((command.text, command.characters_left_out), (long, None));
 }
 
 #[tokio::test]
@@ -352,8 +370,8 @@ async fn a_command_over_128_kib_says_how_many_characters_are_missing() {
 		return ToolCallCommand { text, description: Some("Count".to_owned()), characters_left_out };
 	};
 
-	assert_eq!(command_taken(&whole).await, command(whole, None));
-	assert_eq!(command_taken(&long).await, command(kept, Some(limit as u64 / 2 + 1)));
+	assert_eq!(tool_call_taken("Count", &whole).await.command, Some(command(whole, None)));
+	assert_eq!(tool_call_taken("Count", &long).await.command, Some(command(kept, Some(limit as u64 / 2 + 1))));
 }
 
 #[tokio::test]

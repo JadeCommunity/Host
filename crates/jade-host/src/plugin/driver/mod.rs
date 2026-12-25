@@ -15,5 +15,6 @@ mod action;
 mod command;
 mod listing;
 mod permission;
+mod question;
 mod shortening;
 mod start;
