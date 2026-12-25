@@ -237,12 +237,12 @@ fn a_database_of_a_newer_host_is_refused() {
 	let path = directory.path().join("sessions.sqlite");
 
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-	connection.pragma_update(None, "user_version", 8).expect("the version is set");
+	connection.pragma_update(None, "user_version", 9).expect("the version is set");
 	drop(connection);
 
 	let error = SessionStore::open(&path).err().expect("the store refuses the file");
 
-	assert!(error.to_string().contains("version 8"), "{error}");
+	assert!(error.to_string().contains("version 9"), "{error}");
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn a_database_of_version_4_gains_the_settings() {
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
 
 	connection
-		.execute_batch("DROP TABLE settings; DROP TABLE images; PRAGMA user_version = 4;")
+		.execute_batch("DROP TABLE settings; DROP TABLE images; DROP TABLE queued_prompts; PRAGMA user_version = 4;")
 		.expect("the database goes back to version 4");
 
 	drop(connection);

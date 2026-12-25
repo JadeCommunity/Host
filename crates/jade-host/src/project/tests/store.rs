@@ -23,7 +23,9 @@ fn a_database_from_before_the_projects_gets_their_table() {
 	// Make the file what a host of T-0056 left: the sessions with line counts, at version 2.
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
 	connection
-		.execute_batch("DROP TABLE projects; DROP TABLE requests; DROP TABLE settings; DROP TABLE images;")
+		.execute_batch(
+			"DROP TABLE projects; DROP TABLE requests; DROP TABLE settings; DROP TABLE images; DROP TABLE queued_prompts;",
+		)
 		.expect("the tables are dropped");
 
 	connection.pragma_update(None, "user_version", 2).expect("the version is set");
@@ -39,7 +41,7 @@ fn a_database_from_before_the_projects_gets_their_table() {
 		.pragma_query_value(None, "user_version", |row| return row.get(0))
 		.expect("the version reads");
 
-	assert_eq!(version, 7);
+	assert_eq!(version, 8);
 }
 
 #[test]

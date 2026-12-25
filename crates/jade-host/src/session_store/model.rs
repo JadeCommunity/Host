@@ -12,6 +12,8 @@ use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageUpdate;
 use jade_protocol::Plan;
 use jade_protocol::PromptQueue;
+use jade_protocol::QueuePause;
+use jade_protocol::QueuedPrompt;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionSnapshot;
@@ -69,6 +71,12 @@ pub enum Change {
 	/// The ask of the agent at this position of the asks of the session.
 	Request(usize),
 
+	/// The queue of the session.
+	Queue,
+
+	/// A prompt of the queue became the entry of the transcript at this position.
+	Taken(usize),
+
 	/// Nothing, as for an update of another topic or of a kind that this host
 	/// does not know.
 	Nothing,
@@ -94,15 +102,16 @@ impl EntryKey {
 }
 
 /// A session's state besides its details, in the host's session model
-/// (D-0040): the transcript, the parts that an update replaces whole, and the
-/// asks of the agent. The updates of the session's topic build it, as they
-/// build a client's copy.
+/// (D-0040): the transcript, the parts that an update replaces whole, the asks
+/// of the agent, and the prompts that wait. The updates of the session's topic
+/// build it, as they build a client's copy.
 #[derive(Debug, Clone, Default)]
 pub struct SessionContent {
 	transcript: Vec<TranscriptEntry>,
 	positions: HashMap<EntryKey, usize>,
 	extras: Extras,
 	requests: Requests,
+	queue: PromptQueue,
 
 	/// The lines of each diff, so that a diff that replaces another counts
 	/// once, and their sum.
@@ -111,9 +120,9 @@ pub struct SessionContent {
 }
 
 impl SessionContent {
-	/// The content that the store kept: a transcript, its extras and the asks
-	/// of the agent.
-	pub fn new(transcript: Vec<TranscriptEntry>, extras: Extras, asks: Vec<Ask>) -> Self {
+	/// The content that the store kept: a transcript, its extras, the asks of the
+	/// agent and the prompts that wait.
+	pub fn new(transcript: Vec<TranscriptEntry>, extras: Extras, asks: Vec<Ask>, prompts: Vec<QueuedPrompt>) -> Self {
 		let positions = transcript
 			.iter()
 			.enumerate()
@@ -138,7 +147,15 @@ impl SessionContent {
 			lines += count;
 		}
 
-		return Self { transcript, positions, extras, requests: Requests::new(asks), diff_lines, lines };
+		return Self {
+			transcript,
+			positions,
+			extras,
+			requests: Requests::new(asks),
+			queue: PromptQueue { prompts, paused: None },
+			diff_lines,
+			lines,
+		};
 	}
 
 	/// The lines that the diffs of the session added and removed.
@@ -175,6 +192,11 @@ impl SessionContent {
 		return &self.requests;
 	}
 
+	/// The prompts that wait for the turn to end.
+	pub const fn queue(&self) -> &PromptQueue {
+		return &self.queue;
+	}
+
 	/// The snapshot of the session as an update, with `details` as the index
 	/// has them. It lists the asks that wait, and leaves out those that were
 	/// answered or cancelled.
@@ -204,7 +226,7 @@ impl SessionContent {
 			turn_times: self.extras.turn_times.clone(),
 			permission_requests,
 			questions,
-			queue: PromptQueue::default(),
+			queue: self.queue.clone(),
 		}));
 
 		let written = Payload::new(&update);
@@ -221,7 +243,8 @@ impl SessionContent {
 	/// and what waited for an answer is cancelled. Returns what changed.
 	///
 	/// The times of the turn keep no end, because the host does not know when
-	/// it stopped.
+	/// it stopped. A queue is paused, which the store does not keep, so it is no
+	/// change.
 	pub fn interrupt(&mut self) -> Vec<Change> {
 		let mut changes: Vec<Change> = self.requests.cancel_pending().into_iter().map(Change::Request).collect();
 
@@ -230,14 +253,24 @@ impl SessionContent {
 			changes.push(Change::Extras);
 		}
 
+		if !self.queue.is_empty() {
+			self.queue.paused = Some(QueuePause::HostStopped);
+		}
+
 		return changes;
 	}
 
 	/// Applies an update of the session's topic, except one of its details,
 	/// which [`apply_details`] applies.
 	pub fn apply(&mut self, update: &Update) -> Change {
+		let queue_changed = self.queue.apply(update);
+
 		return match update {
-			Update::SessionMessage(message) => self.upsert_message(message),
+			Update::SessionMessage(message) => match (self.upsert_message(message), queue_changed) {
+				(Change::Entry(position), true) => Change::Taken(position),
+				(change, _) => change,
+			},
+			Update::SessionQueuedPrompt(_) | Update::SessionQueue(_) if queue_changed => Change::Queue,
 			Update::SessionMessageChunk(chunk) => self.append_chunk(chunk),
 			Update::SessionToolCall(tool_call) => self.upsert_tool_call(tool_call),
 			Update::SessionDiff(diff) => self.upsert_diff(diff),

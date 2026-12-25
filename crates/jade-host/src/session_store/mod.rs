@@ -14,7 +14,8 @@
 //! the cache merges them into their message.
 //!
 //! The images of the prompts are in the same database, and a client reads each
-//! one by itself (T-0022).
+//! one by itself (T-0022). So are the prompts that wait in the queue of a session
+//! (T-0021).
 //!
 //! The projects of the profile (D-0045) are in the same database, with
 //! methods of [`SessionStore`] in `projects`, and so are the values of plugin
@@ -45,6 +46,7 @@ mod index;
 mod lines;
 mod model;
 mod projects;
+mod queue;
 mod requests;
 mod settings;
 

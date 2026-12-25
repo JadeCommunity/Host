@@ -1,0 +1,118 @@
+use super::error::StoreError;
+use jade_protocol::ContentBlock;
+use jade_protocol::ImageIdentifier;
+use jade_protocol::MessageIdentifier;
+use jade_protocol::PromptQueue;
+use jade_protocol::QueuedPrompt;
+use jade_protocol::SessionIdentifier;
+use rusqlite::Connection;
+use rusqlite::Transaction;
+use rusqlite::params;
+use std::collections::BTreeSet;
+
+/// The prompts that wait in the queue of each session (T-0021), apart from the
+/// transcripts, because a prompt is in one or the other. `content` holds the
+/// JSON of its blocks, and the images that they name are in `images`.
+///
+/// Nothing says whether a queue is paused. Every queue is, when the host starts
+/// (D-0042).
+pub(super) const QUEUE_SCHEMA: &str = "
+CREATE TABLE queued_prompts (
+	session TEXT NOT NULL REFERENCES sessions (identifier) ON DELETE CASCADE,
+	message TEXT NOT NULL,
+	position INTEGER NOT NULL,
+	content TEXT NOT NULL,
+	PRIMARY KEY (session, message)
+) STRICT;
+";
+
+/// The position of a row whose prompt may have left the queue, while a write
+/// goes over the prompts that wait.
+const NOT_WAITING: i64 = -1;
+
+/// The queue of a session, for a write that makes the store hold the same.
+#[derive(Debug)]
+pub struct SavedQueue<'a> {
+	pub queue: &'a PromptQueue,
+
+	/// The prompts whose content the store does not have as it is.
+	pub changed: &'a BTreeSet<MessageIdentifier>,
+
+	/// The images of prompts that the person removed.
+	pub dropped_images: &'a BTreeSet<ImageIdentifier>,
+}
+
+impl SavedQueue<'_> {
+	pub(super) fn write(&self, transaction: &Transaction<'_>, session: &SessionIdentifier) -> Result<(), StoreError> {
+		let session = session.as_str();
+
+		transaction
+			.prepare_cached("UPDATE queued_prompts SET position = ?2 WHERE session = ?1")?
+			.execute(params![session, NOT_WAITING])?;
+
+		for (position, prompt) in self.queue.prompts.iter().enumerate() {
+			let message = prompt.message.as_str();
+
+			if self.changed.contains(&prompt.message) {
+				transaction
+					.prepare_cached(
+						"INSERT OR REPLACE INTO queued_prompts (session, message, position, content)
+						VALUES (?1, ?2, ?3, ?4)",
+					)?
+					.execute(params![session, message, position, serde_json::to_string(&prompt.content)?])?;
+
+				continue;
+			}
+
+			transaction
+				.prepare_cached("UPDATE queued_prompts SET position = ?3 WHERE session = ?1 AND message = ?2")?
+				.execute(params![session, message, position])?;
+		}
+
+		transaction
+			.prepare_cached("DELETE FROM queued_prompts WHERE session = ?1 AND position = ?2")?
+			.execute(params![session, NOT_WAITING])?;
+
+		for image in self.dropped_images {
+			transaction
+				.prepare_cached("DELETE FROM images WHERE session = ?1 AND identifier = ?2")?
+				.execute([session, image.as_str()])?;
+		}
+
+		return Ok(());
+	}
+}
+
+/// The prompts that wait in `session`, each with the JSON of its content, in
+/// the order they run.
+pub(super) fn read_queue(
+	connection: &Connection,
+	session: &SessionIdentifier,
+) -> Result<Vec<(String, String)>, StoreError> {
+	let rows = connection
+		.prepare_cached("SELECT message, content FROM queued_prompts WHERE session = ?1 ORDER BY position")?
+		.query_map([session.as_str()], |row| return Ok((row.get(0)?, row.get(1)?)))?
+		.collect::<Result<_, _>>()?;
+
+	return Ok(rows);
+}
+
+/// The prompt that a row of [`read_queue`] holds.
+pub(super) fn decode_prompt((message, content): (String, String)) -> Result<QueuedPrompt, StoreError> {
+	return Ok(QueuedPrompt { message: MessageIdentifier(message), content: serde_json::from_str(&content)? });
+}
+
+/// The images that the prompts of `queue` name.
+pub(super) fn images_of(queue: &PromptQueue) -> BTreeSet<ImageIdentifier> {
+	return queue
+		.prompts
+		.iter()
+		.flat_map(|prompt| return &prompt.content)
+		.filter_map(|block| {
+			return match block {
+				ContentBlock::Image(image) => Some(image.image.clone()),
+				_ => None,
+			};
+		})
+		.collect();
+}
