@@ -5,11 +5,8 @@ use crate::socket::Router;
 use crate::socket::add_method;
 use jade_protocol::PROJECTS_TOPIC;
 use jade_protocol::Project;
-use jade_protocol::ProjectAddParameters;
 use jade_protocol::ProjectRemoveError;
 use jade_protocol::ProjectRemoveParameters;
-use jade_protocol::ProjectRenameParameters;
-use jade_protocol::method::Empty;
 use jade_protocol::method::NoError;
 use jade_protocol::method::ProjectAdd;
 use jade_protocol::method::ProjectList;
@@ -33,23 +30,21 @@ struct Context {
 pub fn add_project_methods(router: Router, projects: &Arc<Projects>, sessions: &Sessions) -> Router {
 	let context = Context { projects: Arc::clone(projects), sessions: sessions.clone() };
 
-	let router = add_method::<ProjectList, _, _, _, _>(router, &context, |context, _: Empty| {
+	let router = add_method::<ProjectList, _, _, _, _>(router, &context, |context, _| {
 		return async move { return context.projects.list().map_err(RequestFailure::<NoError>::from) };
 	});
 
-	let router = add_method::<ProjectAdd, _, _, _, _>(router, &context, |context, parameters: ProjectAddParameters| {
+	let router = add_method::<ProjectAdd, _, _, _, _>(router, &context, |context, parameters| {
 		return async move { return context.projects.add(&parameters) };
 	});
 
-	let router =
-		add_method::<ProjectRename, _, _, _, _>(router, &context, |context, parameters: ProjectRenameParameters| {
-			return async move { return context.projects.rename(&parameters.project, &parameters.name) };
-		});
+	let router = add_method::<ProjectRename, _, _, _, _>(router, &context, |context, parameters| {
+		return async move { return context.projects.rename(&parameters.project, &parameters.name) };
+	});
 
-	let router =
-		add_method::<ProjectRemove, _, _, _, _>(router, &context, |context, parameters: ProjectRemoveParameters| {
-			return async move { return remove(&context, &parameters).await };
-		});
+	let router = add_method::<ProjectRemove, _, _, _, _>(router, &context, |context, parameters| {
+		return async move { return remove(&context, &parameters).await };
+	});
 
 	return router.topic(PROJECTS_TOPIC, projects.topic().clone());
 }

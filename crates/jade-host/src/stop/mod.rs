@@ -7,7 +7,6 @@ use crate::agent::Sessions;
 use crate::socket::Router;
 use crate::socket::add_method;
 use jade_protocol::HostStopError;
-use jade_protocol::method::Empty;
 use jade_protocol::method::HostStop;
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,7 +38,7 @@ impl StopRequest {
 pub fn add_host_stop(router: Router, sessions: &Sessions, request: &StopRequest) -> Router {
 	let state = (sessions.clone(), request.clone());
 
-	return add_method::<HostStop, _, _, _, _>(router, &state, |(sessions, request), _: Empty| {
+	return add_method::<HostStop, _, _, _, _>(router, &state, |(sessions, request), _| {
 		return async move {
 			sessions.close_when_idle()?;
 			request.notify.notify_one();

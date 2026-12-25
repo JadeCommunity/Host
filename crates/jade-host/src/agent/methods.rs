@@ -5,16 +5,8 @@ use crate::socket::add_method;
 use crate::socket::add_method_with_caller;
 use jade_protocol::Answerer;
 use jade_protocol::INDEX_TOPIC;
-use jade_protocol::PermissionAnswerParameters;
-use jade_protocol::QuestionAnswerParameters;
 use jade_protocol::SESSION_TOPIC_PREFIX;
-use jade_protocol::SessionCreateParameters;
 use jade_protocol::SessionIdentifier;
-use jade_protocol::SessionParameters;
-use jade_protocol::SessionPromptParameters;
-use jade_protocol::SessionReadImageParameters;
-use jade_protocol::SessionSetConfigurationOptionParameters;
-use jade_protocol::method::Empty;
 use jade_protocol::method::NoError;
 use jade_protocol::method::PermissionAnswer;
 use jade_protocol::method::QuestionAnswer;
@@ -42,79 +34,59 @@ use jade_protocol::method::SessionSettle;
 pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	let topics = sessions.clone();
 
-	let router = add_method::<SessionList, _, _, _, _>(router, sessions, |sessions, _: Empty| {
+	let router = add_method::<SessionList, _, _, _, _>(router, sessions, |sessions, _| {
 		return async move { return Ok::<_, NoError>(sessions.list()) };
 	});
 
-	let router =
-		add_method::<SessionCreate, _, _, _, _>(router, sessions, |sessions, parameters: SessionCreateParameters| {
-			return async move { return sessions.create(&parameters).await };
-		});
+	let router = add_method::<SessionCreate, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.create(&parameters).await };
+	});
 
-	let router = add_method::<SessionOpen, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
+	let router = add_method::<SessionOpen, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.open(&parameters.session) };
 	});
 
-	let router = add_method::<SessionClose, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
+	let router = add_method::<SessionClose, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.close(&parameters.session).await };
 	});
 
-	let router =
-		add_method::<SessionPrompt, _, _, _, _>(router, sessions, |sessions, parameters: SessionPromptParameters| {
-			return async move { return sessions.prompt(&parameters.session, parameters.prompt).await };
-		});
+	let router = add_method::<SessionPrompt, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.prompt(&parameters.session, parameters.prompt).await };
+	});
 
-	let router = add_method::<SessionReadImage, _, _, _, _>(
-		router,
-		sessions,
-		|sessions, parameters: SessionReadImageParameters| {
-			return async move { return sessions.read_image(&parameters) };
-		},
-	);
+	let router = add_method::<SessionReadImage, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.read_image(&parameters) };
+	});
 
-	let router =
-		add_method::<SessionCancel, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
-			return async move { return sessions.cancel(&parameters.session).await };
-		});
+	let router = add_method::<SessionCancel, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.cancel(&parameters.session).await };
+	});
 
-	let router = add_method::<SessionSetConfigurationOption, _, _, _, _>(
-		router,
-		sessions,
-		|sessions, parameters: SessionSetConfigurationOptionParameters| {
-			return async move { return sessions.set_configuration_option(parameters).await };
-		},
-	);
+	let router = add_method::<SessionSetConfigurationOption, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.set_configuration_option(parameters).await };
+	});
 
-	let router =
-		add_method::<SessionSettle, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
-			return async move { return sessions.settle(&parameters.session) };
-		});
+	let router = add_method::<SessionSettle, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.settle(&parameters.session) };
+	});
+
+	let router = add_method::<SessionBringBack, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.bring_back(&parameters.session) };
+	});
+
+	let router = add_method::<SessionDelete, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.delete(&parameters.session) };
+	});
 
 	let router =
-		add_method::<SessionBringBack, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
-			return async move { return sessions.bring_back(&parameters.session) };
-		});
-
-	let router =
-		add_method::<SessionDelete, _, _, _, _>(router, sessions, |sessions, parameters: SessionParameters| {
-			return async move { return sessions.delete(&parameters.session) };
-		});
-
-	let router = add_method_with_caller::<PermissionAnswer, _, _, _, _>(
-		router,
-		sessions,
-		|sessions, parameters: PermissionAnswerParameters, caller: Caller| {
+		add_method_with_caller::<PermissionAnswer, _, _, _, _>(router, sessions, |sessions, parameters, caller| {
 			return async move { return sessions.answer_permission(parameters, answerer(&caller)).await };
-		},
-	);
+		});
 
-	let router = add_method_with_caller::<QuestionAnswer, _, _, _, _>(
-		router,
-		sessions,
-		|sessions, parameters: QuestionAnswerParameters, caller: Caller| {
+	let router =
+		add_method_with_caller::<QuestionAnswer, _, _, _, _>(router, sessions, |sessions, parameters, caller| {
 			return async move { return sessions.answer_question(parameters, answerer(&caller)).await };
-		},
-	);
+		});
 
 	return router
 		.topic(INDEX_TOPIC, sessions.index_topic())
