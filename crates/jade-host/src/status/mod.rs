@@ -6,14 +6,13 @@
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
 use crate::socket::Router;
+use crate::socket::encode;
 use crate::state::StateDirectory;
-use jade_protocol::ErrorObject;
 use jade_protocol::FailedPlugin;
 use jade_protocol::HostSessions;
 use jade_protocol::HostStatusResult;
 use jade_protocol::LoadedPlugin;
 use jade_protocol::PluginIdentifier;
-use jade_protocol::error_code;
 use jade_protocol::method::HostStatus;
 use jade_protocol::method::Method;
 use std::path::Path;
@@ -99,11 +98,7 @@ pub fn add_host_status(
 	return router.query(HostStatus::NAME, move |_parameters| {
 		let status = HostStatusResult { sessions: Some(sessions()), ..status.clone() };
 
-		return async move {
-			return serde_json::to_value(status).map_err(|error| {
-				return ErrorObject::new(error_code::INTERNAL_ERROR, format!("the status cannot be written: {error}"));
-			});
-		};
+		return async move { return encode(&status) };
 	});
 }
 

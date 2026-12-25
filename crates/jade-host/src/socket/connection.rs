@@ -3,6 +3,7 @@ use super::outgoing;
 use super::outgoing::Outgoing;
 use super::outgoing::QueuedFrame;
 use super::outgoing::TooLong;
+use super::register::decode;
 use super::router::MethodKind;
 use super::router::run_handler;
 use super::server::Shared;
@@ -30,7 +31,6 @@ use jade_protocol::UNSUBSCRIBE_METHOD;
 use jade_protocol::UnsubscribeParameters;
 use jade_protocol::error_code;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -181,7 +181,7 @@ impl Connection {
 			return Flow::Continue;
 		}
 
-		let parameters: InitializeParameters = match parse_parameters(request.parameters) {
+		let parameters: InitializeParameters = match decode(request.parameters) {
 			Ok(parameters) => parameters,
 			Err(failure) => {
 				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
@@ -219,7 +219,7 @@ impl Connection {
 	}
 
 	async fn subscribe(&mut self, request: Request) {
-		let parameters: SubscribeParameters = match parse_parameters(request.parameters) {
+		let parameters: SubscribeParameters = match decode(request.parameters) {
 			Ok(parameters) => parameters,
 			Err(failure) => {
 				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
@@ -271,7 +271,7 @@ impl Connection {
 	}
 
 	async fn unsubscribe(&mut self, request: Request) {
-		let parameters: UnsubscribeParameters = match parse_parameters(request.parameters) {
+		let parameters: UnsubscribeParameters = match decode(request.parameters) {
 			Ok(parameters) => parameters,
 			Err(failure) => {
 				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
@@ -383,17 +383,6 @@ pub(super) async fn forward_updates(
 			Err(EndReason::Dropped) => return,
 		}
 	}
-}
-
-fn parse_parameters<T>(parameters: Option<Value>) -> Result<T, ErrorObject>
-where
-	T: DeserializeOwned,
-{
-	let invalid = |message: String| return ErrorObject::new(error_code::INVALID_PARAMS, message);
-
-	let parameters = parameters.ok_or_else(|| invalid("the method needs parameters".to_owned()))?;
-
-	return serde_json::from_value(parameters).map_err(|error| invalid(error.to_string()));
 }
 
 fn start_failure(reason: StartFailure) -> ErrorObject {

@@ -6,6 +6,8 @@ use jade_protocol::ErrorObject;
 use jade_protocol::error_code;
 use jade_protocol::method::Method;
 use jade_protocol::method::MethodError;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::future::Future;
 
@@ -71,9 +73,7 @@ where
 				.await
 				.map_err(MethodFailure::into_error_object)?;
 
-			return serde_json::to_value(result).map_err(|error| {
-				return ErrorObject::new(error_code::INTERNAL_ERROR, format!("the result cannot be written: {error}"));
-			});
+			return encode(&result);
 		});
 	};
 
@@ -84,12 +84,20 @@ where
 	return router.method(M::NAME.to_owned(), MethodKind::Query, handler);
 }
 
-fn decode<T>(parameters: Option<Value>) -> Result<T, ErrorObject>
+/// Reads the parameters of a request.
+pub(super) fn decode<T>(parameters: Option<Value>) -> Result<T, ErrorObject>
 where
-	T: serde::de::DeserializeOwned,
+	T: DeserializeOwned,
 {
 	let invalid = |message: String| return ErrorObject::new(error_code::INVALID_PARAMS, message);
 	let parameters = parameters.ok_or_else(|| return invalid("the method needs parameters".to_owned()))?;
 
 	return serde_json::from_value(parameters).map_err(|error| return invalid(error.to_string()));
+}
+
+/// Writes the result of a method.
+pub fn encode(result: &impl Serialize) -> Result<Value, ErrorObject> {
+	return serde_json::to_value(result).map_err(|error| {
+		return ErrorObject::new(error_code::INTERNAL_ERROR, format!("the result cannot be written: {error}"));
+	});
 }
