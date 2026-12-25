@@ -1,3 +1,4 @@
+use jade_protocol::Update;
 use serde::Serialize;
 use serde::Serializer;
 use serde_json::Value;
@@ -28,6 +29,14 @@ impl Payload {
 	#[must_use]
 	pub fn text(&self) -> &str {
 		return self.0.get();
+	}
+}
+
+impl From<&Update> for Payload {
+	fn from(update: &Update) -> Self {
+		// An update holds strings, numbers, booleans, lists and objects with
+		// string keys, which serde_json always encodes.
+		return Self::new(update).expect("an update encodes as JSON");
 	}
 }
 

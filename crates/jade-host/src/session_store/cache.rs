@@ -8,7 +8,7 @@ use super::index::SessionIndex;
 use super::model::Change;
 use super::model::SessionContent;
 use super::model::apply_details;
-use super::model::encode;
+use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::MessageIdentifier;
@@ -127,7 +127,7 @@ impl SessionCache {
 			_ => self.load().apply(update),
 		};
 
-		let payload = encode(update);
+		let payload = Payload::from(update);
 		let sequence = self.topic.publish(payload.clone());
 
 		self.save(update, change, sequence, payload.text(), images);

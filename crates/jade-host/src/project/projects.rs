@@ -142,7 +142,7 @@ impl Projects {
 		self.store.insert_project(&project)?;
 
 		let project = to_project(&project);
-		self.topic.publish(encode(&Update::Project(project.clone())));
+		self.topic.publish(&Update::Project(project.clone()));
 		drop(changes);
 
 		return Ok(project);
@@ -168,7 +168,7 @@ impl Projects {
 		}
 
 		let project = self.get::<ProjectRenameError>(identifier)?;
-		self.topic.publish(encode(&Update::Project(project.clone())));
+		self.topic.publish(&Update::Project(project.clone()));
 		drop(changes);
 
 		return Ok(project);
@@ -190,7 +190,7 @@ impl Projects {
 		}
 
 		self.topic
-			.publish(encode(&Update::ProjectRemoved(ProjectRemoved { project: identifier.clone() })));
+			.publish(&Update::ProjectRemoved(ProjectRemoved { project: identifier.clone() }));
 		drop(changes);
 
 		return Ok(());
@@ -203,7 +203,10 @@ impl Projects {
 		let sequence = self.topic.latest_sequence();
 		drop(changes);
 
-		return Ok(Snapshot { sequence, payload: encode(&Update::ProjectsSnapshot(ProjectsSnapshot { projects })) });
+		return Ok(Snapshot {
+			sequence,
+			payload: Payload::from(&Update::ProjectsSnapshot(ProjectsSnapshot { projects })),
+		});
 	}
 
 	fn lock(&self) -> MutexGuard<'_, ()> {
@@ -270,10 +273,4 @@ fn folder_name(folder: &Path) -> String {
 		.file_name()
 		.map_or_else(|| return folder.to_string_lossy(), |name| return name.to_string_lossy())
 		.into_owned();
-}
-
-fn encode(update: &Update) -> Payload {
-	// The updates hold strings, numbers and booleans, which serde_json always
-	// encodes.
-	return Payload::new(update).expect("an update of the projects encodes as JSON");
 }

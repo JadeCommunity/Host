@@ -1,5 +1,5 @@
-use super::model::encode;
 use crate::socket::DEFAULT_RETENTION;
+use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::HostSessions;
@@ -83,7 +83,7 @@ impl SessionIndex {
 			None => sessions.push(session.clone()),
 		}
 
-		self.topic.publish(encode(&Update::IndexSession(session.clone())));
+		self.topic.publish(&Update::IndexSession(session.clone()));
 		drop(sessions);
 	}
 
@@ -97,7 +97,7 @@ impl SessionIndex {
 
 		if sessions.len() < before {
 			self.topic
-				.publish(encode(&Update::IndexSessionRemoved(SessionRemoved { session: session.clone() })));
+				.publish(&Update::IndexSessionRemoved(SessionRemoved { session: session.clone() }));
 		}
 
 		drop(sessions);
@@ -106,7 +106,7 @@ impl SessionIndex {
 	fn snapshot(&self) -> Snapshot {
 		let sessions = self.lock();
 
-		let payload = encode(&Update::IndexSnapshot(IndexSnapshot { sessions: sessions.clone() }));
+		let payload = Payload::from(&Update::IndexSnapshot(IndexSnapshot { sessions: sessions.clone() }));
 		let sequence = self.topic.latest_sequence();
 		drop(sessions);
 

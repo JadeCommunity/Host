@@ -195,9 +195,7 @@ impl AgentStatuses {
 			return;
 		}
 
-		let update = Update::Agent(known.clone());
-
-		self.inner.topic.publish(encode(&update));
+		self.inner.topic.publish(&Update::Agent(known.clone()));
 		drop(state);
 	}
 
@@ -347,7 +345,7 @@ impl Inner {
 				None => state.agents.push(agent.clone()),
 			}
 
-			self.topic.publish(encode(&Update::Agent(agent)));
+			self.topic.publish(&Update::Agent(agent));
 		}
 
 		let list = AgentListResult { agents: state.agents.clone(), sequence: self.topic.latest_sequence() };
@@ -394,9 +392,7 @@ impl Inner {
 		known.modes = modes;
 		known.default_mode = default_mode;
 
-		let update = Update::Agent(known.clone());
-
-		self.topic.publish(encode(&update));
+		self.topic.publish(&Update::Agent(known.clone()));
 		drop(state);
 	}
 
@@ -411,7 +407,7 @@ impl Inner {
 	fn snapshot(&self) -> Snapshot {
 		let state = self.lock();
 
-		let payload = encode(&Update::AgentsSnapshot(AgentsSnapshot { agents: state.agents.clone() }));
+		let payload = Payload::from(&Update::AgentsSnapshot(AgentsSnapshot { agents: state.agents.clone() }));
 		let sequence = self.topic.latest_sequence();
 		drop(state);
 
@@ -439,10 +435,4 @@ fn teach(agent: &mut Agent, hint: &str) -> bool {
 	agent.hint = Some(hint.to_owned());
 
 	return true;
-}
-
-fn encode(update: &Update) -> Payload {
-	// The updates of the agents hold strings, lists and objects with string
-	// keys, which serde_json always encodes.
-	return Payload::new(update).expect("an update of the agents encodes as JSON");
 }
