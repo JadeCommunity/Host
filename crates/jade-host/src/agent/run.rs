@@ -35,6 +35,9 @@ use jade_protocol::TurnState;
 use jade_protocol::method::reason::SessionNotOpen;
 use std::process::ExitStatus;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
 use std::sync::Weak;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -76,6 +79,10 @@ pub(super) enum Request {
 	/// Ends the agent, as `session/close` asks.
 	Close,
 
+	/// The person settled the session. Its agent leaves, unless a prompt came
+	/// meanwhile.
+	Settled,
+
 	/// Ends the agent because the host stops (D-0042).
 	HostStopping,
 
@@ -96,6 +103,11 @@ pub(super) struct RunHandle {
 	requests: mpsc::UnboundedSender<Request>,
 	ended: watch::Receiver<bool>,
 
+	/// Whether the agent leaves because the session needs it no longer. Held while
+	/// a request is sent and while the task decides it, so the task refuses no
+	/// request that was sent before.
+	leaving: Arc<Mutex<bool>>,
+
 	/// The plugin that drives the session.
 	pub plugin: String,
 
@@ -109,9 +121,25 @@ impl RunHandle {
 		return !*self.ended.borrow();
 	}
 
-	/// Sends `request` to the task. Gives it back when the task ended.
+	/// Whether the agent ends because the session needs it no longer. Another one
+	/// can start for the session once this one ended.
+	pub(super) fn is_leaving(&self) -> bool {
+		return *lock(&self.leaving);
+	}
+
+	/// Sends `request` to the task. Gives it back when the task ended, and when
+	/// the agent leaves.
 	pub(super) fn send(&self, request: Request) -> Result<(), Request> {
-		return self.requests.send(request).map_err(|error| return error.0);
+		let leaving = lock(&self.leaving);
+
+		if *leaving {
+			return Err(request);
+		}
+
+		let sent = self.requests.send(request).map_err(|error| return error.0);
+		drop(leaving);
+
+		return sent;
 	}
 
 	/// Waits until the task ends.
@@ -154,6 +182,7 @@ pub(super) struct Run {
 	process: AgentProcess,
 	requests: mpsc::UnboundedReceiver<Request>,
 	ended: watch::Sender<bool>,
+	leaving: Arc<Mutex<bool>>,
 
 	output_open: bool,
 	exit: Option<Exit>,
@@ -175,8 +204,15 @@ impl Run {
 	) -> (Self, RunHandle) {
 		let (requests, receiver) = mpsc::unbounded_channel();
 		let (ended, watcher) = watch::channel(false);
+		let leaving = Arc::new(Mutex::new(false));
 
-		let handle = RunHandle { requests, ended: watcher, plugin: record.plugin().to_owned(), plugin_failures };
+		let handle = RunHandle {
+			requests,
+			ended: watcher,
+			leaving: Arc::clone(&leaving),
+			plugin: record.plugin().to_owned(),
+			plugin_failures,
+		};
 
 		let run = Self {
 			agent: record.details().agent,
@@ -187,6 +223,7 @@ impl Run {
 			process,
 			requests: receiver,
 			ended,
+			leaving,
 			output_open: true,
 			exit: None,
 			started: false,
@@ -228,6 +265,10 @@ impl Run {
 				self.command(&DriverCommand::Prompt(prompt)).await;
 
 				continue;
+			}
+
+			if self.ending.is_none() && self.record.releases_agent() {
+				self.leave();
 			}
 
 			let kill_at = self.kill_at;
@@ -337,12 +378,16 @@ impl Run {
 					return;
 				}
 
+				self.record.hold_agent();
+
 				self.command(&DriverCommand::ChangeConfiguration { option, value }).await;
 
 				let _ = reply.send(Ok(()));
 			}
 			Request::Answer { answer, by } => self.answer(*answer, by).await,
 			Request::Close => self.end(Ending::Requested),
+			// The loop looks at the session after each request.
+			Request::Settled => {}
 			Request::HostStopping => {
 				self.record.end_turn(Some(StopReason::HostStopped));
 				self.end(Ending::HostStopping);
@@ -584,6 +629,21 @@ impl Run {
 		self.record.set_error(Some(SessionError::new(message)));
 	}
 
+	/// Ends the agent because the session needs it no longer. A request that waits
+	/// goes first, because it can be a prompt.
+	fn leave(&mut self) {
+		let mut leaving = lock(&self.leaving);
+
+		if !self.requests.is_empty() {
+			return;
+		}
+
+		*leaving = true;
+		drop(leaving);
+
+		self.end(Ending::Requested);
+	}
+
 	/// Ends the agent's process: at once after a failure, and after the grace
 	/// of the options otherwise. The first reason stays.
 	fn end(&mut self, ending: Ending) {
@@ -673,6 +733,11 @@ fn reply_then<E>(
 	let _ = reply.send(result);
 
 	return accepted.then_some(command);
+}
+
+/// Locks a flag. Each change is one assignment, so a panic leaves it usable.
+fn lock(flag: &Mutex<bool>) -> MutexGuard<'_, bool> {
+	return flag.lock().unwrap_or_else(PoisonError::into_inner);
 }
 
 fn describe_exit(status: Option<ExitStatus>) -> String {

@@ -143,7 +143,14 @@ async fn deleting_a_session_whose_agent_keeps_its_history_settles_it() {
 	assert_eq!(deleted.outcome, SessionDeleteOutcome::Settled, "Jade says the agent keeps its history");
 	assert_eq!(state, SessionState::Settled);
 	assert_eq!(snapshot.details.state, SessionState::Settled);
-	assert_eq!(messages(&snapshot.transcript).len(), 2, "the cache stays");
+
+	let texts: Vec<_> = messages(&snapshot.transcript)
+		.into_iter()
+		.map(|(_, text)| return text)
+		.collect();
+
+	// The agent ends, and the scripted plugin can have added that it did.
+	assert!(texts.starts_with(&["Say hello".to_owned(), "Hello".to_owned()]), "the cache stays: {texts:?}");
 }
 
 #[tokio::test]
