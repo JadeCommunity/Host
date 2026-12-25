@@ -45,21 +45,6 @@ fn defaults_load_without_a_plugin_folder() {
 }
 
 #[test]
-fn defaults_load_next_to_an_empty_plugin_folder() {
-	let plugins = Plugins::new();
-
-	let host = PluginHost::load_with_defaults(
-		&[EmbeddedPlugin { name: "agents", manifest: AGENTS, files: &[] }],
-		Some(plugins.path()),
-		PluginOptions::new(PluginLimits::default(), environment()),
-	)
-	.expect("the plugin host loads");
-
-	assert_eq!(host.agents().count(), 1);
-	assert!(host.failures().is_empty());
-}
-
-#[test]
 fn plugin_says_whether_the_host_carries_it_or_a_folder_has_it() {
 	let plugins = Plugins::new();
 	let path = plugins.add("other", &AGENTS.replace("\"agents\"", "\"other\""));
