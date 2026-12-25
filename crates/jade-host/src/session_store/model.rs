@@ -426,13 +426,6 @@ pub fn apply_details(details: &mut Session, update: &SessionDetailsUpdate) {
 	}
 }
 
-/// The JSON of an update of the session model.
-pub fn encode(update: &Update) -> Payload {
-	// The updates of the session model hold strings, numbers, lists and
-	// objects with string keys, which serde_json always encodes.
-	return Payload::new(update).expect("an update of the session model encodes as JSON");
-}
-
 /// Replaces the times of the turn that `times.prompt` started, or adds them
 /// for a turn that starts.
 fn upsert_turn_times(list: &mut Vec<TurnTimes>, times: &TurnTimes) {

@@ -163,7 +163,7 @@ impl ProfileSettings {
 		plugin.set_settings(PluginSettings::resolve(plugin.manifest(), file, Some(&stored)));
 
 		let described = describe(plugin);
-		self.topic.publish(encode(&Update::SettingsPlugin(described.clone())));
+		self.topic.publish(&Update::SettingsPlugin(described.clone()));
 		drop(changes);
 
 		// Detection follows the program and the settings, so the agents may show another state.
@@ -183,7 +183,7 @@ impl ProfileSettings {
 		let sequence = self.topic.latest_sequence();
 		drop(changes);
 
-		return Snapshot { sequence, payload: encode(&Update::SettingsSnapshot(SettingsSnapshot { plugins })) };
+		return Snapshot { sequence, payload: Payload::from(&Update::SettingsSnapshot(SettingsSnapshot { plugins })) };
 	}
 
 	fn lock(&self) -> MutexGuard<'_, ()> {
@@ -191,11 +191,4 @@ impl ProfileSettings {
 		// publications.
 		return self.changes.lock().unwrap_or_else(PoisonError::into_inner);
 	}
-}
-
-fn encode(update: &Update) -> Payload {
-	// The numbers of the settings are finite, since `check` refuses the others,
-	// and the rest are strings, booleans, lists and objects with string keys,
-	// which serde_json always encodes.
-	return Payload::new(update).expect("an update of the settings encodes as JSON");
 }
