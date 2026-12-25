@@ -211,6 +211,13 @@ impl SessionCache {
 		if updates.iter().any(|update| return matches!(update, Update::SessionDiff(_))) {
 			self.publish_line_counts();
 		}
+
+		if published
+			.iter()
+			.any(|published| return matches!(published.change, Change::Queue | Change::Taken(_)))
+		{
+			self.publish_queue_pause();
+		}
 	}
 
 	/// The whole state of the session, and the sequence number of the newest
@@ -260,6 +267,21 @@ impl SessionCache {
 		self.publish(&Update::SessionDetails(SessionDetailsUpdate {
 			lines_added: Some(lines.added),
 			lines_removed: Some(lines.removed),
+			..SessionDetailsUpdate::new(self.details.identifier.clone())
+		}));
+	}
+
+	/// Publishes whether the queue is paused, when that differs from what the
+	/// details say.
+	fn publish_queue_pause(&mut self) {
+		let is_paused = self.load().queue().paused.is_some();
+
+		if is_paused == self.details.queue_paused {
+			return;
+		}
+
+		self.publish(&Update::SessionDetails(SessionDetailsUpdate {
+			queue_paused: Some(is_paused),
 			..SessionDetailsUpdate::new(self.details.identifier.clone())
 		}));
 	}

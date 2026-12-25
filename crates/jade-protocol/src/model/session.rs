@@ -60,6 +60,11 @@ pub struct Session {
 	#[serde(default)]
 	pub settles_after_turn: bool,
 
+	/// Whether the queue of the session is paused, so that its prompts wait for
+	/// the person (T-0021). The queue itself says why.
+	#[serde(default)]
+	pub queue_paused: bool,
+
 	/// What stopped the agent of the session, until the agent starts again.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub error: Option<SessionError>,
@@ -124,6 +129,9 @@ pub struct SessionDetailsUpdate {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub settles_after_turn: Option<bool>,
 
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub queue_paused: Option<bool>,
+
 	/// The error of the session. `null` clears it, as when the agent starts
 	/// again.
 	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::nullable::deserialize")]
@@ -153,6 +161,7 @@ impl SessionDetailsUpdate {
 			state: None,
 			waiting_for_person: None,
 			settles_after_turn: None,
+			queue_paused: None,
 			error: None,
 			updated_at: None,
 			lines_added: None,

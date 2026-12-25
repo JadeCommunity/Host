@@ -293,6 +293,7 @@ impl Sessions {
 			state: SessionState::Active,
 			waiting_for_person: false,
 			settles_after_turn: false,
+			queue_paused: false,
 			error: None,
 			created_at,
 			updated_at: created_at,

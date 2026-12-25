@@ -212,6 +212,7 @@ async fn the_index_keeps_the_details_of_a_session() {
 		state: Some(SessionState::Settled),
 		waiting_for_person: Some(true),
 		settles_after_turn: Some(true),
+		queue_paused: None,
 		error: None,
 		updated_at: Some(jade_protocol::Timestamp(5)),
 		lines_added: None,
