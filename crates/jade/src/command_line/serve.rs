@@ -79,7 +79,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	// Installed first, so that a signal during the start still removes the socket.
 	let mut shutdown = Shutdown::install().map_err(ServeError::Signals)?;
 
-	let path = arguments.state.resolve().ok_or(ServeError::NoStateDirectory)?.path;
+	let path = arguments.state.resolve()?.path;
 
 	// The lock comes before everything else that touches the directory, and it
 	// is declared before the listener, so it is released after the socket file

@@ -1,11 +1,9 @@
 use super::HostError;
 use super::RequestError;
 use super::StatusArguments;
-use super::StatusError;
 use super::StatusReport;
 use super::host;
 use super::host::Host;
-use super::host::PATIENCE;
 use super::host_client::HostClient;
 use jade_protocol::HostStatusResult;
 use jade_protocol::location::socket_path_in;
@@ -15,30 +13,25 @@ use std::io;
 use std::io::Write;
 use std::path::Path;
 use tokio::net::UnixStream;
-use tokio::time::timeout;
 
 /// Asks the host of a state directory what it is doing, and prints the answer.
-pub(super) async fn status(arguments: &StatusArguments) -> Result<(), StatusError> {
-	let state_directory = arguments.state.resolve().ok_or(StatusError::NoStateDirectory)?.path;
-	let socket = socket_path_in(&state_directory);
-
-	let status = timeout(PATIENCE, fetch(&state_directory))
-		.await
-		.map_err(|_| HostError::TimedOut { socket: socket.clone(), seconds: PATIENCE.as_secs() })??;
+pub(super) async fn status(arguments: &StatusArguments) -> Result<(), HostError> {
+	let state_directory = arguments.state.resolve()?.path;
+	let status = host::in_time(&state_directory, fetch(&state_directory)).await??;
 
 	let report = render(&status, arguments)?;
 
 	return io::stdout()
 		.lock()
 		.write_all(report.as_bytes())
-		.map_err(|source| HostError::Connection { socket, source }.into());
+		.map_err(|source| HostError::Connection { socket: socket_path_in(&state_directory), source });
 }
 
 /// Finds the host of the state directory and asks it what it is doing. A host
 /// that is starting is waited for.
-async fn fetch(state_directory: &Path) -> Result<HostStatusResult, StatusError> {
+async fn fetch(state_directory: &Path) -> Result<HostStatusResult, HostError> {
 	let Host::Serving { connection, .. } = host::find(state_directory).await? else {
-		return Err(StatusError::NoHost {
+		return Err(HostError::NoHost {
 			state_directory: state_directory.to_path_buf(),
 			socket: socket_path_in(state_directory),
 		});

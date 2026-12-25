@@ -2,11 +2,9 @@ use super::HostError;
 use super::RestartArguments;
 use super::RestartError;
 use super::ServeArguments;
-use super::StatusError;
 use super::StatusReport;
 use super::host;
 use super::host::Host;
-use super::host::PATIENCE;
 use super::host::RETRY_INTERVAL;
 use super::status;
 use jade_protocol::HostStatusResult;
@@ -31,7 +29,6 @@ use std::process::Command;
 use std::process::ExitStatus;
 use std::process::Stdio;
 use tokio::time::sleep;
-use tokio::time::timeout;
 
 /// The mode of the folders of the log, which are private to the person, as the
 /// state directory is.
@@ -51,12 +48,9 @@ const FILE_MODE: u32 = 0o600;
 /// While a session has work and nothing says to end it, the host goes on and
 /// no other starts (T-0158).
 pub(super) async fn restart(arguments: &RestartArguments) -> Result<(), RestartError> {
-	let chosen = arguments.serve.state.resolve().ok_or(RestartError::NoStateDirectory)?;
+	let chosen = arguments.serve.state.resolve().map_err(HostError::from)?;
 	let state_directory = &chosen.path;
-	let socket = socket_path_in(state_directory);
-	let timed_out = |_| return HostError::TimedOut { socket: socket.clone(), seconds: PATIENCE.as_secs() };
-
-	let found = timeout(PATIENCE, host::find(state_directory)).await.map_err(timed_out)??;
+	let found = host::in_time(state_directory, host::find(state_directory)).await??;
 
 	if let Host::Serving { connection, process } = found {
 		host::stop(&chosen, connection, process, arguments.ending).await?;
@@ -65,9 +59,7 @@ pub(super) async fn restart(arguments: &RestartArguments) -> Result<(), RestartE
 	let log = Log::open(state_directory)?;
 	let mut child = start(&arguments.serve, state_directory, &log)?;
 
-	let status = timeout(PATIENCE, answer(state_directory, &mut child, &log))
-		.await
-		.map_err(timed_out)??;
+	let status = host::in_time(state_directory, answer(state_directory, &mut child, &log)).await??;
 
 	// The new host runs, which a failed write of its report does not change.
 	let _ = io::stdout().lock().write_all(StatusReport(&status).to_string().as_bytes());
@@ -124,7 +116,7 @@ async fn answer(state_directory: &Path, child: &mut Child, log: &Log) -> Result<
 		sleep(RETRY_INTERVAL).await;
 	};
 
-	return Ok(status::ask(connection).await.map_err(StatusError::from)?);
+	return Ok(status::ask(connection).await.map_err(HostError::from)?);
 }
 
 /// The log of the state directory, open for the host that this command starts.

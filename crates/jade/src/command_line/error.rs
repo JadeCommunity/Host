@@ -17,11 +17,9 @@ pub enum CommandLineError {
 	#[error(transparent)]
 	Serve(#[from] ServeError),
 
+	/// `jade status` or `jade stop` failed.
 	#[error(transparent)]
-	Status(#[from] StatusError),
-
-	#[error(transparent)]
-	Stop(#[from] StopError),
+	Host(#[from] HostError),
 
 	#[error(transparent)]
 	Restart(#[from] RestartError),
@@ -39,10 +37,8 @@ impl CommandLineError {
 	/// the arguments.
 	pub fn exit_code(&self) -> ExitCode {
 		return match self {
-			Self::Status(StatusError::NoHost { .. }) | Self::Stop(StopError::NoHost { .. }) => {
-				ExitCode::from(Self::NO_HOST)
-			}
-			Self::Stop(StopError::Host(error)) | Self::Restart(RestartError::Host(error)) if error.left_running() => {
+			Self::Host(HostError::NoHost { .. }) => ExitCode::from(Self::NO_HOST),
+			Self::Host(error) | Self::Restart(RestartError::Host(error)) if error.left_running() => {
 				ExitCode::from(Self::HOST_GOES_ON)
 			}
 			_ => ExitCode::FAILURE,
@@ -50,12 +46,16 @@ impl CommandLineError {
 	}
 }
 
+/// No state directory was given, and the default one cannot be found.
+#[derive(Debug, Error)]
+#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
+pub struct NoStateDirectory;
+
 /// Why `jade serve` stopped before it ran, or while it ran.
 #[derive(Debug, Error)]
 pub enum ServeError {
-	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
-	NoStateDirectory,
+	#[error(transparent)]
+	NoStateDirectory(#[from] NoStateDirectory),
 
 	#[error("the configuration: {0}")]
 	Configuration(#[from] ConfigurationError),
@@ -89,9 +89,20 @@ pub enum ServeError {
 	Accept(#[source] io::Error),
 }
 
-/// Why a command could not reach the host of a state directory, or stop it.
+/// Why a command could not reach the host of a state directory, ask it
+/// something, or stop it.
 #[derive(Debug, Error)]
 pub enum HostError {
+	#[error(transparent)]
+	NoStateDirectory(#[from] NoStateDirectory),
+
+	/// Nothing listens on the socket of the state directory.
+	#[error("no host runs for the state directory {} (nothing listens on {})", state_directory.display(), socket.display())]
+	NoHost { state_directory: PathBuf, socket: PathBuf },
+
+	#[error(transparent)]
+	Request(#[from] RequestError),
+
 	#[error("the state directory: {0}")]
 	State(#[from] StateError),
 
@@ -154,46 +165,9 @@ pub enum RequestError {
 	Refused(ErrorObject),
 }
 
-/// Why `jade status` could not say what the host is doing.
-#[derive(Debug, Error)]
-pub enum StatusError {
-	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
-	NoStateDirectory,
-
-	/// Nothing listens on the socket of the state directory.
-	#[error("no host runs for the state directory {} (nothing listens on {})", state_directory.display(), socket.display())]
-	NoHost { state_directory: PathBuf, socket: PathBuf },
-
-	#[error(transparent)]
-	Host(#[from] HostError),
-
-	#[error(transparent)]
-	Request(#[from] RequestError),
-}
-
-/// Why `jade stop` did not stop the host.
-#[derive(Debug, Error)]
-pub enum StopError {
-	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
-	NoStateDirectory,
-
-	/// Nothing listens on the socket of the state directory.
-	#[error("no host runs for the state directory {} (nothing listens on {})", state_directory.display(), socket.display())]
-	NoHost { state_directory: PathBuf, socket: PathBuf },
-
-	#[error(transparent)]
-	Host(#[from] HostError),
-}
-
 /// Why `jade restart` did not leave a host that answers.
 #[derive(Debug, Error)]
 pub enum RestartError {
-	/// No state directory was given, and the default one cannot be found.
-	#[error("no state directory: set --state-directory, JADE_STATE_DIRECTORY, XDG_STATE_HOME or HOME")]
-	NoStateDirectory,
-
 	#[error(transparent)]
 	Host(#[from] HostError),
 
@@ -220,8 +194,4 @@ pub enum RestartError {
 	/// The host that the command started ended, and no other host answers.
 	#[error("the new host did not start (log: {}):\n{reason}", log.display())]
 	NotStarted { reason: String, log: PathBuf },
-
-	/// The new host did not answer `host/status`.
-	#[error(transparent)]
-	Status(#[from] StatusError),
 }
