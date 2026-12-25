@@ -96,4 +96,9 @@ pub struct TurnTimes {
 	/// turn that the host did not see end, as when it crashed.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub ended_at: Option<Timestamp>,
+
+	/// Why the turn ended, as in `Turn`. The state of the session says it only of
+	/// the last turn (T-0200). A turn of a host from before has none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub stop_reason: Option<StopReason>,
 }

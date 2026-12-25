@@ -188,7 +188,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What takes each migration back that added something, the newest first, with the
 /// version that it made.
-const UNDONE_MIGRATIONS: [(i64, &str); 6] = [
+const UNDONE_MIGRATIONS: [(i64, &str); 7] = [
+	(10, "ALTER TABLE queued_prompts DROP COLUMN senders;"),
 	(9, "ALTER TABLE sessions DROP COLUMN parent;"),
 	(8, "DROP TABLE queued_prompts;"),
 	(7, "DROP TABLE images;"),
@@ -242,6 +243,7 @@ pub fn message(session: &str, message: &str, text: &str) -> Update {
 		message: MessageIdentifier::new(message),
 		role: MessageRole::Assistant,
 		content: Some(vec![ContentBlock::Text(TextContent::new(text))]),
+		senders: Vec::new(),
 	});
 }
 

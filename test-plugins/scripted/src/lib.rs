@@ -372,6 +372,7 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 				width: 1,
 				height: 1,
 			})]),
+			senders: Vec::new(),
 		}))],
 		Output::Ask(asked) => vec![Action::AskPermission(to_json(&permission_request(asked)))],
 		Output::Question(asked) => vec![Action::AskQuestion(to_json(&question(&asked)))],
@@ -405,6 +406,7 @@ fn message(session: &str, message: &str, text: &str) -> Action {
 		message: MessageIdentifier::new(message),
 		role: MessageRole::Assistant,
 		content: Some(vec![ContentBlock::Text(TextContent::new(text))]),
+		senders: Vec::new(),
 	}));
 }
 

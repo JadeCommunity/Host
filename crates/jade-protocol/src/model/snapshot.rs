@@ -59,7 +59,8 @@ pub struct SessionSnapshot {
 	/// The questions that wait for an answer.
 	pub questions: Vec<Question>,
 
-	/// The prompts that wait for the turn to end. Absent, none does (T-0021).
-	#[serde(default, skip_serializing_if = "PromptQueue::is_empty")]
+	/// The prompts and reports that wait for the turn to end. Absent, none does
+	/// (T-0021).
+	#[serde(default, skip_serializing_if = "PromptQueue::is_default")]
 	pub queue: PromptQueue,
 }

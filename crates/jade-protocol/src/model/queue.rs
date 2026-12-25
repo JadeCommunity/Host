@@ -1,5 +1,8 @@
 use crate::ContentBlock;
 use crate::MessageIdentifier;
+use crate::MessageSender;
+use crate::MessageUpdate;
+use crate::SenderPurpose;
 use crate::SessionIdentifier;
 use crate::Update;
 use crate::open::open_enum;
@@ -7,7 +10,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// The most prompts that wait in the queue of a session (T-0021).
+/// The most prompts that wait in the queue of a session (T-0021). Those of the
+/// person and those of other sessions (T-0200) have as many places each, so that
+/// no agent takes the ones of the person.
 pub const MAXIMUM_QUEUED_PROMPTS: usize = 20;
 
 open_enum! {
@@ -43,28 +48,54 @@ pub struct QueuedPrompt {
 	/// The blocks of the prompt, as its message will have them. An image is only
 	/// named, and `session/read_image` gives its bytes.
 	pub content: Vec<ContentBlock>,
+
+	/// The sessions that wrote the blocks, as in `TranscriptMessage`, when no
+	/// person did (T-0200).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub senders: Vec<MessageSender>,
 }
 
 /// The prompts of a session that wait for its turn to end (D-0041, T-0021).
 ///
 /// The host sends the first one when a turn finishes. A paused queue sends
 /// nothing by itself, also when a later turn finishes.
+///
+/// A new prompt of the person goes after their others and before those that other
+/// sessions wrote (T-0200), and any other prompt goes to the end.
+///
+/// The reports of the sessions that this one started wait here too (T-0200).
+/// They go after the prompts, all together as one message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptQueue {
 	/// The prompts, in the order they run.
 	pub prompts: Vec<QueuedPrompt>,
 
+	/// The started sessions whose reports wait, each one once. They have a room of
+	/// their own beside the prompts.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub reports: Vec<SessionIdentifier>,
+
 	/// Why the queue waits for the person. Absent, it goes on by itself. An empty
-	/// queue is never paused.
+	/// queue is paused only while a session that this one started works, whose
+	/// report then waits too. The next prompt of the person ends such a pause, and
+	/// one that holds back reports alone.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub paused: Option<QueuePause>,
 }
 
 impl PromptQueue {
+	/// Whether nothing waits, neither a prompt nor a report.
 	#[must_use]
 	pub const fn is_empty(&self) -> bool {
-		return self.prompts.is_empty();
+		return self.prompts.is_empty() && self.reports.is_empty();
+	}
+
+	/// Whether the queue is as that of a new session: nothing waits, and nothing
+	/// would.
+	#[must_use]
+	pub const fn is_default(&self) -> bool {
+		return self.is_empty() && self.paused.is_none();
 	}
 
 	/// The place of the prompt `message` in the queue, from 0.
@@ -77,21 +108,35 @@ impl PromptQueue {
 	/// changed the queue. The host and a client both do it with this.
 	///
 	/// Three kinds change it. `session/queuedPrompt` adds a prompt or replaces its
-	/// content, and `session/queue` gives the order and the pause. A
-	/// `session/message` with the identifier of a prompt takes it out, because
-	/// it is in the transcript from then on.
+	/// content, and `session/queue` gives the order, the reports and the pause. A
+	/// `session/message` with the identifier of a prompt takes it out, because it is
+	/// in the transcript from then on, and one with reports takes those out. The
+	/// pause ends when it leaves nothing.
 	pub fn apply(&mut self, update: &Update) -> bool {
-		let changed = match update {
+		return match update {
 			Update::SessionQueuedPrompt(update) => self.put(update),
 			Update::SessionQueue(update) => self.arrange(update),
-			Update::SessionMessage(update) => self
-				.position(&update.message)
-				.map(|position| return self.prompts.remove(position))
-				.is_some(),
+			Update::SessionMessage(update) => self.take(update),
 			_ => false,
 		};
+	}
 
-		if self.is_empty() {
+	/// Takes out what the agent gets with a message.
+	fn take(&mut self, update: &MessageUpdate) -> bool {
+		let before = self.prompts.len() + self.reports.len();
+
+		self.prompts.retain(|prompt| return prompt.message != update.message);
+
+		self.reports.retain(|session| {
+			return !update
+				.senders
+				.iter()
+				.any(|sender| return sender.purpose == SenderPurpose::Report && sender.session == *session);
+		});
+
+		let changed = self.prompts.len() + self.reports.len() < before;
+
+		if changed && self.is_empty() {
 			self.paused = None;
 		}
 
@@ -99,11 +144,14 @@ impl PromptQueue {
 	}
 
 	fn put(&mut self, update: &QueuedPromptUpdate) -> bool {
-		let QueuedPromptUpdate { message, content, .. } = update;
+		let QueuedPromptUpdate { message, content, senders, .. } = update;
 
 		let Some(position) = self.position(message) else {
-			self.prompts
-				.push(QueuedPrompt { message: message.clone(), content: content.clone() });
+			self.prompts.push(QueuedPrompt {
+				message: message.clone(),
+				content: content.clone(),
+				senders: senders.clone(),
+			});
 
 			return true;
 		};
@@ -129,7 +177,10 @@ impl PromptQueue {
 			self.prompts.push(before.remove(position));
 		}
 
-		let changed = moved || self.prompts.len() < count || self.paused != update.paused;
+		let changed =
+			moved || self.prompts.len() < count || self.reports != update.reports || self.paused != update.paused;
+
+		self.reports.clone_from(&update.reports);
 		self.paused.clone_from(&update.paused);
 
 		return changed;
@@ -152,10 +203,15 @@ pub struct QueuedPromptUpdate {
 
 	/// The whole content of the prompt.
 	pub content: Vec<ContentBlock>,
+
+	/// Who wrote a new prompt, as in `QueuedPrompt`. Those of a prompt do not
+	/// change.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub senders: Vec<MessageSender>,
 }
 
 /// The update of kind `session/queue`: a prompt was removed, the order changed,
-/// or the queue paused or goes on.
+/// a report waits, or the queue paused or goes on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueUpdate {
@@ -164,6 +220,10 @@ pub struct QueueUpdate {
 	/// Every prompt that waits, in the order they run. A prompt that is not here
 	/// left the queue, and nobody sent it.
 	pub prompts: Vec<MessageIdentifier>,
+
+	/// Every started session whose report waits.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub reports: Vec<SessionIdentifier>,
 
 	/// Why the queue waits for the person. Absent, it goes on by itself.
 	#[serde(default, skip_serializing_if = "Option::is_none")]

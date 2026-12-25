@@ -44,6 +44,7 @@ use crate::IntegerSettingValue;
 use crate::MessageChunk;
 use crate::MessageIdentifier;
 use crate::MessageRole;
+use crate::MessageSender;
 use crate::MessageUpdate;
 use crate::NumberSettingControl;
 use crate::NumberSettingValue;
@@ -88,6 +89,7 @@ use crate::QueuedPrompt;
 use crate::QueuedPromptUpdate;
 use crate::SelectControl;
 use crate::SelectValue;
+use crate::SenderPurpose;
 use crate::Session;
 use crate::SessionDetailsUpdate;
 use crate::SessionError;
@@ -196,11 +198,29 @@ pub fn queue_pauses() -> Vec<QueuePause> {
 }
 
 pub fn prompt_queue() -> PromptQueue {
-	let prompts = ["message-3", "message-4"].map(|message| {
-		return QueuedPrompt { message: MessageIdentifier::new(message), content: content_blocks() };
+	let prompts = [("message-3", Vec::new()), ("message-4", message_senders())].map(|(message, senders)| {
+		return QueuedPrompt { message: MessageIdentifier::new(message), content: content_blocks(), senders };
 	});
 
-	return PromptQueue { prompts: prompts.into(), paused: Some(QueuePause::TurnNotFinished) };
+	return PromptQueue {
+		prompts: prompts.into(),
+		reports: vec![SessionIdentifier::new("01JADE0STARTED")],
+		paused: Some(QueuePause::TurnNotFinished),
+	};
+}
+
+pub fn message_senders() -> Vec<MessageSender> {
+	let purposes = [
+		SenderPurpose::Brief,
+		SenderPurpose::Message,
+		SenderPurpose::Report,
+		SenderPurpose::Unknown("addedLater".to_owned()),
+	];
+
+	return purposes
+		.into_iter()
+		.map(|purpose| return MessageSender { session: SessionIdentifier::new("01JADE0STARTED"), purpose })
+		.collect();
 }
 
 /// The new content of a prompt that waits.
@@ -272,6 +292,7 @@ pub fn message() -> TranscriptMessage {
 		identifier: MessageIdentifier::new("message-1"),
 		role: MessageRole::Assistant,
 		content: content_blocks(),
+		senders: message_senders(),
 	};
 }
 
@@ -486,11 +507,13 @@ pub fn turn_times() -> Vec<TurnTimes> {
 			prompt: MessageIdentifier::new("message-0"),
 			started_at: Timestamp(1_797_552_000_000),
 			ended_at: Some(Timestamp(1_797_552_072_000)),
+			stop_reason: Some(StopReason::TurnEnded),
 		},
 		TurnTimes {
 			prompt: MessageIdentifier::new("message-2"),
 			started_at: Timestamp(1_797_552_080_000),
 			ended_at: None,
+			stop_reason: None,
 		},
 	];
 }
@@ -907,12 +930,14 @@ fn session_part_updates() -> Vec<Update> {
 			message: MessageIdentifier::new("message-0"),
 			role: MessageRole::User,
 			content: Some(vec![ContentBlock::Text(TextContent::new("List the files"))]),
+			senders: message_senders(),
 		}),
 		Update::SessionMessage(MessageUpdate {
 			session: session(),
 			message: MessageIdentifier::new("message-0"),
 			role: MessageRole::Unknown("system".to_owned()),
 			content: None,
+			senders: Vec::new(),
 		}),
 		Update::SessionMessageChunk(MessageChunk {
 			session: session(),
@@ -1021,13 +1046,16 @@ pub fn updates() -> Vec<Update> {
 			session: session(),
 			message: prompt.message,
 			content: prompt.content,
+			senders: prompt.senders,
 		});
 	}));
 
 	updates.extend(queue_pauses().into_iter().map(Some).chain([None]).map(|paused| {
 		let prompts = vec![MessageIdentifier::new("message-4"), MessageIdentifier::new("message-3")];
 
-		return Update::SessionQueue(QueueUpdate { session: session(), prompts, paused });
+		let reports = vec![SessionIdentifier::new("01JADE0STARTED")];
+
+		return Update::SessionQueue(QueueUpdate { session: session(), prompts, reports, paused });
 	}));
 
 	updates.extend([
