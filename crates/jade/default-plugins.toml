@@ -5,12 +5,12 @@
 #
 # The release also has jade-themes. It gets an entry here once the host loads themes (T-0121).
 
-version = "0.4.0"
+version = "0.4.1"
 
 [[plugin]]
 identifier = "claude-code"
-sha256 = "8d9d5d0e5dec36f5d7d710be4f2ad81210c9a76a09ce31cc9e602e88e423e0f0"
+sha256 = "6bc06d398a5d62b0f94cc8e061ff683321b53c735ee7befa0c4421241b9eda69"
 
 [[plugin]]
 identifier = "pi"
-sha256 = "bef3f2a928ac96a466f7e57822f48a2a1364e23e5172f056a293b2ec1614b6a0"
+sha256 = "11748cfccd847d35c65290a5ffe9e5dd6f08784176fc788af394ef5135bc5da2"
