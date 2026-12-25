@@ -10,8 +10,8 @@ const FOLDER: &str = "backups";
 /// Copies the databases before a migration into
 /// `backups/<sequence>-version-<from>/`, keeping their relative paths.
 ///
-/// No database exists yet (T-0011). Files with the extension `.sqlite` stand
-/// in for them, and the `version` file is copied with them.
+/// The databases are the files with the extension `.sqlite`, and the `version`
+/// file is copied with them.
 ///
 /// The folders of the sessions without a project are left out. What is in them
 /// belongs to the agents, also when its name looks like a database.
