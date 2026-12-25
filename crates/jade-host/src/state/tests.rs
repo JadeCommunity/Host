@@ -18,6 +18,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::process::Child;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -444,6 +445,44 @@ fn lock_is_taken_while_programs_start() -> TestResult {
 		failures.len(),
 		failures.first()
 	);
+
+	return Ok(());
+}
+
+/// Leaves the lock as a host does that was killed while it started a program: the
+/// process of that program has a copy of the open file, until it runs the program
+/// and the copy closes. Here the program itself has it, for `duration`.
+fn leave_a_copy_behind(directory: &Path, duration: Duration) -> io::Result<Child> {
+	let mut killed = Command::new("true").spawn()?;
+	killed.wait()?;
+
+	fs::create_dir_all(directory)?;
+
+	let mut file = File::create(directory.join(LOCK_FILE_NAME))?;
+	file.lock()?;
+	write!(file, "{}", killed.id())?;
+
+	return Command::new("sleep")
+		.arg(duration.as_secs_f64().to_string())
+		.stdin(file)
+		.spawn();
+}
+
+#[test]
+fn lock_waits_for_a_program_that_a_killed_host_was_about_to_run() -> TestResult {
+	let root = tempfile::tempdir()?;
+	let directory = root.path().join("state");
+	let mut program = leave_a_copy_behind(&directory, Duration::from_millis(300))?;
+
+	assert!(HostLock::is_held(&directory)?, "the copy has the lock of the host");
+
+	let lock = HostLock::acquire(&directory);
+	let ended = program.try_wait()?.is_some();
+
+	program.wait()?;
+
+	assert!(lock.is_ok(), "the next host gave up: {lock:?}");
+	assert!(ended, "it waited for the copy to close");
 
 	return Ok(());
 }
