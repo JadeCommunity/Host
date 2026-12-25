@@ -2,6 +2,10 @@ use super::error::StoreError;
 use super::images::IMAGES_SCHEMA;
 use super::images::StoredImage;
 use super::model::Extras;
+use super::queue::QUEUE_SCHEMA;
+use super::queue::SavedQueue;
+use super::queue::decode_prompt;
+use super::queue::read_queue;
 use super::requests::Ask;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::AgentIdentifier;
@@ -9,6 +13,7 @@ use jade_protocol::AgentSessionIdentifier;
 use jade_protocol::ContentBlock;
 use jade_protocol::MessageRole;
 use jade_protocol::ProjectIdentifier;
+use jade_protocol::QueuedPrompt;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
@@ -36,7 +41,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
 /// runs the ones it lacks, and a new database runs all of them.
-const MIGRATIONS: [&str; 7] = [
+const MIGRATIONS: [&str; 8] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -44,6 +49,7 @@ const MIGRATIONS: [&str; 7] = [
 	SETTINGS_SCHEMA,
 	OPTIONAL_PROJECT_MIGRATION,
 	IMAGES_SCHEMA,
+	QUEUE_SCHEMA,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -181,6 +187,9 @@ pub struct StoredCache {
 	/// Every ask of the session, in the order the agent asked.
 	pub requests: Vec<Ask>,
 
+	/// The prompts that wait, in the order they run.
+	pub queue: Vec<QueuedPrompt>,
+
 	/// The updates of the log that came after what the transcript and the
 	/// extras reflect, oldest first.
 	pub updates: Vec<Update>,
@@ -189,8 +198,9 @@ pub struct StoredCache {
 /// What one write changes in the store, in one transaction.
 #[derive(Debug, Default)]
 pub struct StoreChange<'a> {
-	/// An update to add to the log, with its sequence number and its JSON.
-	pub update: Option<(u64, &'a str)>,
+	/// Updates to add to the log, oldest first, each with its sequence number and
+	/// its JSON.
+	pub updates: Vec<(u64, &'a str)>,
 
 	/// The details of the session, which replace those in the index.
 	pub details: Option<&'a Session>,
@@ -202,8 +212,11 @@ pub struct StoreChange<'a> {
 	/// session. They replace the asks with their keys.
 	pub requests: Vec<(usize, &'a Ask)>,
 
-	/// The images that the update adds to the transcript.
+	/// The images that the updates add to the transcript or to the queue.
 	pub images: &'a [StoredImage],
+
+	/// The queue of the session, when it changed.
+	pub queue: Option<SavedQueue<'a>>,
 }
 
 /// The parts of a cache that changed since it was saved, and the sequence
@@ -378,6 +391,8 @@ impl SessionStore {
 			.query_map([session.as_str()], |row| return Ok((row.get(0)?, row.get(1)?)))?
 			.collect::<Result<_, _>>()?;
 
+		let queue = read_queue(&connection, session)?;
+
 		// The JSON of a transcript can take a while, and the other sessions can use the connection meanwhile.
 		drop(connection);
 
@@ -391,6 +406,7 @@ impl SessionStore {
 				.iter()
 				.map(|(kind, ask)| return decode_ask(kind, ask))
 				.collect::<Result<_, _>>()?,
+			queue: queue.into_iter().map(decode_prompt).collect::<Result<_, _>>()?,
 			updates: updates
 				.iter()
 				.map(|payload| return serde_json::from_str(payload))
@@ -424,7 +440,7 @@ impl SessionStore {
 			.transpose();
 	}
 
-	/// Writes `change` for `session` in one transaction. Adding an update to
+	/// Writes `change` for `session` in one transaction. Adding updates to
 	/// the log drops the updates that the log no longer keeps, except those
 	/// that the saved cache does not reflect yet.
 	///
@@ -468,7 +484,7 @@ impl SessionStore {
 				])?;
 		}
 
-		if let Some((sequence, payload)) = change.update {
+		for (sequence, payload) in &change.updates {
 			transaction
 				.prepare_cached("INSERT OR REPLACE INTO updates (session, sequence, payload) VALUES (?1, ?2, ?3)")?
 				.execute(params![session.as_str(), sequence, payload])?;
@@ -522,7 +538,11 @@ impl SessionStore {
 			}
 		}
 
-		if let Some((sequence, _)) = change.update {
+		if let Some(queue) = &change.queue {
+			queue.write(&transaction, session)?;
+		}
+
+		if let Some((sequence, _)) = change.updates.last() {
 			let retention = u64::try_from(self.retention).unwrap_or(u64::MAX);
 
 			transaction

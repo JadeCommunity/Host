@@ -253,7 +253,7 @@ impl SessionRecord {
 			content: Some(prompt.content.clone()),
 		});
 
-		state.cache.publish_with_images(&update, &prompt.images);
+		state.cache.publish_together(std::slice::from_ref(&update), &prompt.images);
 
 		if title.is_some() {
 			state

@@ -132,7 +132,9 @@ fn a_database_of_version_3_gains_the_requests() {
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
 
 	connection
-		.execute_batch("DROP TABLE requests; DROP TABLE settings; DROP TABLE images; PRAGMA user_version = 3;")
+		.execute_batch(
+			"DROP TABLE requests; DROP TABLE settings; DROP TABLE images; DROP TABLE queued_prompts; PRAGMA user_version = 3;",
+		)
 		.expect("the database goes back to version 3");
 
 	drop(connection);

@@ -8,9 +8,13 @@ use super::index::SessionIndex;
 use super::model::Change;
 use super::model::SessionContent;
 use super::model::apply_details;
+use super::queue::SavedQueue;
+use super::queue::images_of;
+use super::requests::Ask;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
+use jade_protocol::ImageIdentifier;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
@@ -54,6 +58,15 @@ struct Unsaved {
 	/// go to the log, and the store saves the merged message when another
 	/// update comes.
 	streaming: Option<MessageIdentifier>,
+
+	/// Whether the queue changed.
+	queue: bool,
+
+	/// The prompts of the queue whose content changed.
+	queued_prompts: BTreeSet<MessageIdentifier>,
+
+	/// The images of prompts that the person removed.
+	dropped_images: BTreeSet<ImageIdentifier>,
 }
 
 impl Unsaved {
@@ -63,6 +76,11 @@ impl Unsaved {
 				self.entries.insert(position);
 			}
 			Change::Extras => self.extras = true,
+			Change::Queue => self.queue = true,
+			Change::Taken(position) => {
+				self.entries.insert(position);
+				self.queue = true;
+			}
 			// The details and the asks are saved with their update.
 			Change::Details | Change::Request(_) | Change::Nothing => {}
 		}
@@ -81,6 +99,25 @@ impl Unsaved {
 			extras: self.extras.then(|| return content.extras()),
 		};
 	}
+
+	/// The queue of `content`, when the store does not hold the same.
+	fn queue<'saved>(&'saved self, content: &'saved SessionContent) -> Option<SavedQueue<'saved>> {
+		return self.queue.then(|| {
+			return SavedQueue {
+				queue: content.queue(),
+				changed: &self.queued_prompts,
+				dropped_images: &self.dropped_images,
+			};
+		});
+	}
+}
+
+/// An update that the topic has, and what it changed.
+struct Published<'a> {
+	update: &'a Update,
+	change: Change,
+	sequence: u64,
+	payload: Payload,
 }
 
 impl SessionCache {
@@ -139,31 +176,39 @@ impl SessionCache {
 	/// message streams: its chunks are merged into the message, which the
 	/// store saves when another update comes.
 	pub fn publish(&mut self, update: &Update) {
-		self.publish_with_images(update, &[]);
+		self.publish_together(std::slice::from_ref(update), &[]);
 	}
 
-	/// Publishes an update as [`publish`](Self::publish) does, and saves the
-	/// images that it names with it.
-	pub fn publish_with_images(&mut self, update: &Update, images: &[StoredImage]) {
-		let change = match update {
-			Update::SessionDetails(details) => {
-				apply_details(&mut self.details, details);
+	/// Publishes updates as [`publish`](Self::publish) does, one after the other,
+	/// and saves them in one write, with the images that they name. A host that
+	/// crashes leaves all of them or none.
+	pub fn publish_together(&mut self, updates: &[Update], images: &[StoredImage]) {
+		let mut published = Vec::with_capacity(updates.len());
 
-				Change::Details
-			}
-			_ => self.load().apply(update),
-		};
+		for update in updates {
+			let change = match update {
+				Update::SessionDetails(details) => {
+					apply_details(&mut self.details, details);
 
-		let payload = Payload::from(update);
-		let sequence = self.topic.publish(payload.clone());
+					Change::Details
+				}
+				Update::SessionQueuedPrompt(_) | Update::SessionQueue(_) => self.change_queue(update),
+				_ => self.load().apply(update),
+			};
 
-		self.save(update, change, sequence, payload.text(), images);
+			let payload = Payload::from(update);
+			let sequence = self.topic.publish(payload.clone());
 
-		if change == Change::Details {
+			published.push(Published { update, change, sequence, payload });
+		}
+
+		self.save(&published, images);
+
+		if published.iter().any(|published| return published.change == Change::Details) {
 			self.index.upsert(&self.details);
 		}
 
-		if matches!(update, Update::SessionDiff(_)) {
+		if updates.iter().any(|update| return matches!(update, Update::SessionDiff(_))) {
 			self.publish_line_counts();
 		}
 	}
@@ -175,6 +220,23 @@ impl SessionCache {
 		let payload = self.load().snapshot(details);
 
 		return Snapshot { sequence: self.topic.latest_sequence(), payload };
+	}
+
+	/// Applies an update that adds, changes or removes a prompt of the queue. The
+	/// images that the queue no longer names go with the next write.
+	fn change_queue(&mut self, update: &Update) -> Change {
+		let content = self.load();
+		let before = images_of(content.queue());
+		let change = content.apply(update);
+		let after = images_of(content.queue());
+
+		self.unsaved.dropped_images.extend(before.difference(&after).cloned());
+
+		if let Update::SessionQueuedPrompt(prompt) = update {
+			self.unsaved.queued_prompts.insert(prompt.message.clone());
+		}
+
+		return change;
 	}
 
 	/// Publishes the lines that the diffs added and removed, when they differ
@@ -193,49 +255,62 @@ impl SessionCache {
 		}));
 	}
 
-	fn save(&mut self, update: &Update, change: Change, sequence: u64, text: &str, images: &[StoredImage]) {
-		self.unsaved.add(change);
+	fn save(&mut self, published: &[Published<'_>], images: &[StoredImage]) {
+		let mut requests = BTreeSet::new();
+		let mut streams_on = true;
 
-		// An ask is saved with its update, so the store keeps it after the log
-		// drops the update.
-		let requests = match (change, &self.content) {
-			(Change::Request(position), Some(content)) => content
-				.requests()
-				.ask(position)
-				.map(|ask| return (position, ask))
-				.into_iter()
-				.collect(),
-			_ => Vec::new(),
-		};
+		for Published { update, change, .. } in published {
+			self.unsaved.add(*change);
 
-		let streaming = match update {
-			Update::SessionMessageChunk(chunk) => Some(&chunk.message),
-			_ => None,
-		};
+			if let Change::Request(position) = change {
+				requests.insert(*position);
+			}
 
-		let continues = streaming.is_some() && streaming == self.unsaved.streaming.as_ref();
-		self.unsaved.streaming = streaming.cloned();
+			let streaming = match update {
+				Update::SessionMessageChunk(chunk) => Some(&chunk.message),
+				_ => None,
+			};
+
+			streams_on &= streaming.is_some() && streaming == self.unsaved.streaming.as_ref();
+			self.unsaved.streaming = streaming.cloned();
+		}
+
+		let sequence = published.last().map_or_default(|published| return published.sequence);
 
 		// A content that is not loaded has nothing unsaved, and the log holds
 		// updates that it does not reflect yet, so its sequence number stays.
 		let cache = match &self.content {
-			Some(content) if !continues => Some(self.unsaved.cache(content, sequence)),
+			Some(content) if !streams_on => Some(self.unsaved.cache(content, sequence)),
 			_ => None,
 		};
 
 		let saves_cache = cache.is_some();
 
 		let change = StoreChange {
-			update: Some((sequence, text)),
-			details: (change == Change::Details).then_some(&self.details),
+			updates: published
+				.iter()
+				.map(|published| return (published.sequence, published.payload.text()))
+				.collect(),
+			details: published
+				.iter()
+				.any(|published| return published.change == Change::Details)
+				.then_some(&self.details),
 			cache,
-			requests,
+			// An ask is saved with its update, so the store keeps it after the log drops the update.
+			requests: self
+				.content
+				.as_ref()
+				.map_or_default(|content| return asks_at(content, &requests)),
 			images,
+			queue: self.content.as_ref().and_then(|content| return self.unsaved.queue(content)),
 		};
 
 		match self.store.write(&self.details.identifier, &change) {
 			Ok(()) => {
 				self.store_failed = false;
+				self.unsaved.queue = false;
+				self.unsaved.queued_prompts.clear();
+				self.unsaved.dropped_images.clear();
 
 				if saves_cache {
 					self.unsaved.entries.clear();
@@ -268,7 +343,7 @@ impl SessionCache {
 			}
 		};
 
-		let mut content = SessionContent::new(stored.transcript, stored.extras, stored.requests);
+		let mut content = SessionContent::new(stored.transcript, stored.extras, stored.requests, stored.queue);
 
 		// The store has the newest details already, and an update of the log
 		// would take them back.
@@ -289,11 +364,7 @@ impl SessionCache {
 
 			let cache = unsaved.cache(&content, self.topic.latest_sequence());
 
-			let requests = requests
-				.iter()
-				.filter_map(|&position| return Some((position, content.requests().ask(position)?)))
-				.collect();
-
+			let requests = asks_at(&content, &requests);
 			let change = StoreChange { cache: Some(cache), requests, ..StoreChange::default() };
 
 			if let Err(error) = self.store.write(&self.details.identifier, &change) {
@@ -320,4 +391,12 @@ impl SessionCache {
 			..SessionDetailsUpdate::new(self.details.identifier.clone())
 		}));
 	}
+}
+
+/// The asks at `positions` of the asks of the session, each with its position.
+fn asks_at<'content>(content: &'content SessionContent, positions: &BTreeSet<usize>) -> Vec<(usize, &'content Ask)> {
+	return positions
+		.iter()
+		.filter_map(|&position| return Some((position, content.requests().ask(position)?)))
+		.collect();
 }
