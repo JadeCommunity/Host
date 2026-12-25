@@ -364,7 +364,14 @@ fn command_line_status_of_a_running_host() {
 	assert!(report.contains(&format!("State directory: {}", sandbox.state().display())), "{report}");
 	assert!(report.contains(&format!("Socket: {}", sandbox.socket().display())), "{report}");
 	assert!(report.contains("Environment:"), "{report}");
-	assert!(report.contains("  claude-code 0.3.0"), "{report}");
+
+	let plugin_version = include_str!("../default-plugins.toml")
+		.lines()
+		.find_map(|line| return line.strip_prefix("version = "))
+		.expect("the list of the default plugins has a version")
+		.trim_matches('"');
+
+	assert!(report.contains(&format!("  claude-code {plugin_version}\n")), "{report}");
 }
 
 /// A debug host compiles the runner of its plugins before it listens. Without
