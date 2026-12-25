@@ -403,14 +403,7 @@ impl SessionRecord {
 	) -> Result<(), SessionSetConfigurationOptionError> {
 		let mut state = self.lock();
 
-		let Some(found) = state
-			.cache
-			.content()
-			.extras()
-			.configuration_options
-			.iter()
-			.find(|known| return known.identifier == *option)
-		else {
+		let Some(found) = state.options().iter().find(|known| return known.identifier == *option) else {
 			return Err(ConfigurationOptionNotFound { session: self.identifier.clone(), option: option.clone() }.into());
 		};
 
@@ -491,10 +484,7 @@ impl SessionRecord {
 		let mut state = self.lock();
 
 		return state
-			.cache
-			.content()
-			.extras()
-			.configuration_options
+			.options()
 			.iter()
 			.filter_map(|option| {
 				let value = match &option.control {
