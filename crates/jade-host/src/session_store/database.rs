@@ -267,21 +267,21 @@ impl SessionStore {
 	pub fn sessions(&self) -> Result<Vec<StoredSession>, StoreError> {
 		let connection = self.lock();
 
-		let mut statement = connection.prepare(
-			"SELECT
-				identifier, agent, agent_session, project, plugin, folder, title, state, error, created_at, updated_at,
-				lines_added, lines_removed,
-				max(
-					coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
-					coalesce((SELECT sequence FROM caches WHERE caches.session = sessions.identifier), 0)
-				) AS sequence
-			FROM sessions
-			ORDER BY created_at, identifier",
-		)?;
+		let sessions = connection
+			.prepare(
+				"SELECT
+					identifier, agent, agent_session, project, plugin, folder, title, state, error, created_at,
+					updated_at, lines_added, lines_removed,
+					max(
+						coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
+						coalesce((SELECT sequence FROM caches WHERE caches.session = sessions.identifier), 0)
+					) AS sequence
+				FROM sessions
+				ORDER BY created_at, identifier",
+			)?
+			.query_and_then([], read_session)?
+			.collect();
 
-		let sessions = statement.query_and_then([], read_session)?.collect();
-
-		drop(statement);
 		drop(connection);
 
 		return sessions;
@@ -363,30 +363,22 @@ impl SessionStore {
 			return Ok(StoredCache::default());
 		};
 
-		let mut entries =
-			connection.prepare_cached("SELECT entry FROM transcript_entries WHERE session = ?1 ORDER BY position")?;
+		let transcript: Vec<String> = connection
+			.prepare_cached("SELECT entry FROM transcript_entries WHERE session = ?1 ORDER BY position")?
+			.query_map([session.as_str()], |row| return row.get(0))?
+			.collect::<Result<_, _>>()?;
 
-		let transcript = entries
-			.query_map([session.as_str()], |row| return row.get::<_, String>(0))?
-			.collect::<Result<Vec<String>, rusqlite::Error>>()?;
+		let updates: Vec<String> = connection
+			.prepare_cached("SELECT payload FROM updates WHERE session = ?1 AND sequence > ?2 ORDER BY sequence")?
+			.query_map(params![session.as_str(), sequence], |row| return row.get(0))?
+			.collect::<Result<_, _>>()?;
 
-		let mut log = connection
-			.prepare_cached("SELECT payload FROM updates WHERE session = ?1 AND sequence > ?2 ORDER BY sequence")?;
+		let requests: Vec<(String, String)> = connection
+			.prepare_cached("SELECT kind, ask FROM requests WHERE session = ?1 ORDER BY position")?
+			.query_map([session.as_str()], |row| return Ok((row.get(0)?, row.get(1)?)))?
+			.collect::<Result<_, _>>()?;
 
-		let updates = log
-			.query_map(params![session.as_str(), sequence], |row| return row.get::<_, String>(0))?
-			.collect::<Result<Vec<String>, rusqlite::Error>>()?;
-
-		let mut asks =
-			connection.prepare_cached("SELECT kind, ask FROM requests WHERE session = ?1 ORDER BY position")?;
-
-		let requests = asks
-			.query_map([session.as_str()], |row| return Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-			.collect::<Result<Vec<(String, String)>, rusqlite::Error>>()?;
-
-		drop(entries);
-		drop(log);
-		drop(asks);
+		// The JSON of a transcript can take a while, and the other sessions can use the connection meanwhile.
 		drop(connection);
 
 		return Ok(StoredCache {
@@ -414,31 +406,22 @@ impl SessionStore {
 	/// Fails when the database cannot be read or holds values that are not
 	/// valid.
 	pub fn first_prompt(&self, session: &SessionIdentifier) -> Result<Option<Vec<ContentBlock>>, StoreError> {
-		let connection = self.lock();
-
-		let mut entries =
-			connection.prepare_cached("SELECT entry FROM transcript_entries WHERE session = ?1 ORDER BY position")?;
-
-		let mut rows = entries.query([session.as_str()])?;
-		let mut prompt = None;
-
-		while let Some(row) = rows.next()? {
-			let entry: TranscriptEntry = serde_json::from_str(&row.get::<_, String>(0)?)?;
-
-			if let TranscriptEntry::Message(message) = entry
-				&& message.role == MessageRole::User
-			{
-				prompt = Some(message.content);
-
-				break;
-			}
-		}
-
-		drop(rows);
-		drop(entries);
-		drop(connection);
-
-		return Ok(prompt);
+		return self
+			.lock()
+			.prepare_cached("SELECT entry FROM transcript_entries WHERE session = ?1 ORDER BY position")?
+			.query_and_then([session.as_str()], |row| {
+				return Ok(serde_json::from_str(&row.get::<_, String>(0)?)?);
+			})?
+			.find_map(|entry| {
+				return match entry {
+					Ok(TranscriptEntry::Message(message)) if message.role == MessageRole::User => {
+						Some(Ok(message.content))
+					}
+					Ok(_) => None,
+					Err(error) => Some(Err(error)),
+				};
+			})
+			.transpose();
 	}
 
 	/// Writes `change` for `session` in one transaction. Adding an update to
