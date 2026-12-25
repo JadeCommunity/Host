@@ -81,13 +81,9 @@ async fn an_agent_that_never_answers_ends_at_the_start_limit() {
 	assert_gone(background_process(&folder.join("agent.process")));
 	assert_gone(background_process(&folder.join("background.process")));
 
-	assert_eq!(
-		fixture
-			.sessions
-			.session(&session.identifier)
-			.and_then(|session| return session.error),
-		Some(error.clone())
-	);
+	let details = fixture.sessions.open(&session.identifier).expect("the session exists");
+
+	assert_eq!(details.error.as_ref(), Some(error));
 }
 
 #[tokio::test]
@@ -213,7 +209,7 @@ async fn an_update_of_the_agent_session_names_its_session() {
 		)
 		.await;
 
-	let details = fixture.sessions.session(&session.identifier).expect("the session exists");
+	let details = fixture.sessions.open(&session.identifier).expect("the session exists");
 
 	assert_eq!(details.agent_session.map(|identifier| return identifier.0), Some("agent-7".to_owned()));
 }

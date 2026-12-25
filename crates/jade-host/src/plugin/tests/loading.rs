@@ -1,5 +1,6 @@
 use super::support::Plugins;
 use super::support::behavior_manifest;
+use super::support::loaded;
 use super::support::within;
 use crate::plugin::CallError;
 use crate::plugin::LoadError;
@@ -40,14 +41,7 @@ async fn plugin_without_a_component_has_nothing_to_call() {
 
 	let host = plugins.load();
 
-	assert!(matches!(within(host.detect("agents", "claude-code")).await, Err(CallError::NoCode { .. })));
-}
-
-#[tokio::test]
-async fn call_to_an_unknown_plugin_is_an_error() {
-	let host = Plugins::new().load();
-
-	assert!(matches!(within(host.detect("missing", "agent")).await, Err(CallError::UnknownPlugin { .. })));
+	assert!(matches!(within(loaded(&host, "agents").detect("claude-code")).await, Err(CallError::NoCode { .. })));
 }
 
 #[test]
@@ -110,8 +104,10 @@ async fn two_calls_in_a_row_use_the_same_instance() {
 
 	let host = plugins.load();
 
-	let first = within(host.detect("behavior", "count")).await.expect("the first call");
-	let second = within(host.detect("behavior", "count")).await.expect("the second call");
+	let first = within(loaded(&host, "behavior").detect("count")).await.expect("the first call");
+	let second = within(loaded(&host, "behavior").detect("count"))
+		.await
+		.expect("the second call");
 	let plugin = host.plugin("behavior").expect("the plugin loaded");
 
 	assert_eq!((first.version.as_deref(), second.version.as_deref()), (Some("1"), Some("2")));
@@ -126,8 +122,8 @@ async fn plugin_finds_the_programs_its_manifest_names_and_no_others() {
 
 	let host = plugins.load();
 
-	let named = within(host.detect("behavior", "echo")).await.expect("the call");
-	let other = within(host.detect("behavior", "ls")).await.expect("the call");
+	let named = within(loaded(&host, "behavior").detect("echo")).await.expect("the call");
+	let other = within(loaded(&host, "behavior").detect("ls")).await.expect("the call");
 
 	assert!(named.version.is_some_and(|path| return path.ends_with("/echo")));
 	assert_eq!(other.version, None);

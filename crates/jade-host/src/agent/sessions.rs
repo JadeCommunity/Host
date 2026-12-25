@@ -587,12 +587,6 @@ impl Sessions {
 		return self.inner.storage.index.topic().clone();
 	}
 
-	/// The session with this identifier, as the index has it.
-	#[must_use]
-	pub fn session(&self, session: &SessionIdentifier) -> Option<Session> {
-		return self.inner.record(session).map(|record| return record.details());
-	}
-
 	/// The topic of a session, which a client subscribes to as
 	/// `session/<identifier>`.
 	#[must_use]

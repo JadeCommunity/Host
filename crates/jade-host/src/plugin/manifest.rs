@@ -25,14 +25,7 @@ pub enum Interface {
 }
 
 impl Interface {
-	/// The name of the interface in `wit/host.wit`.
-	#[must_use]
-	pub const fn name(self) -> &'static str {
-		return match self {
-			Self::Programs => "programs",
-		};
-	}
-
+	/// The interface with this name in `wit/host.wit`.
 	pub(super) fn from_name(name: &str) -> Option<Self> {
 		return match name {
 			"programs" => Some(Self::Programs),
@@ -48,16 +41,6 @@ impl Interface {
 pub enum Export {
 	/// `jade:host/driver`: driving the sessions of the plugin's agents (D-0080).
 	Driver,
-}
-
-impl Export {
-	/// The name of the interface in `wit/host.wit`.
-	#[must_use]
-	pub const fn name(self) -> &'static str {
-		return match self {
-			Self::Driver => "driver",
-		};
-	}
 }
 
 /// What a plugin declares about itself, read from `plugin.toml` without running

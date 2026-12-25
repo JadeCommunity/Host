@@ -81,14 +81,6 @@ pub enum PluginOrigin {
 	Embedded(String),
 }
 
-impl PluginOrigin {
-	/// Whether the plugin comes approved. Default plugins do (D-0034).
-	#[must_use]
-	pub const fn is_approved(&self) -> bool {
-		return matches!(self, Self::Embedded(_));
-	}
-}
-
 impl fmt::Display for PluginOrigin {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		return match self {

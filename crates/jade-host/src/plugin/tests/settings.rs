@@ -1,6 +1,7 @@
 use super::support::Plugins;
 use super::support::behavior_manifest;
 use super::support::environment;
+use super::support::loaded;
 use super::support::within;
 use crate::configuration::Configuration;
 use crate::plugin::AgentLaunch;
@@ -664,7 +665,8 @@ fn echo_agent() -> AgentProgram {
 
 #[tokio::test]
 async fn program_access_runs_the_changed_program_under_the_name_of_the_manifest() {
-	let mut access = ProgramAccess::new(["jade-no-such-program"], Arc::new(environment())).with_agent(echo_agent());
+	let mut access = ProgramAccess::new(["jade-no-such-program"], Arc::new(environment()));
+	access.set_agent(Some(echo_agent()));
 
 	let output = within(access.run("jade-no-such-program".to_owned(), vec!["changed".to_owned()], limits()))
 		.await
@@ -675,7 +677,8 @@ async fn program_access_runs_the_changed_program_under_the_name_of_the_manifest(
 
 #[tokio::test]
 async fn program_access_does_not_give_the_name_of_the_changed_program_to_the_plugin() {
-	let mut access = ProgramAccess::new(["jade-no-such-program"], Arc::new(environment())).with_agent(echo_agent());
+	let mut access = ProgramAccess::new(["jade-no-such-program"], Arc::new(environment()));
+	access.set_agent(Some(echo_agent()));
 
 	assert_eq!(within(access.find("echo".to_owned())).await, None);
 }
@@ -723,7 +726,7 @@ async fn detection_runs_the_program_of_the_agent_with_the_variables_of_the_perso
 		shell_agent_host("[plugins.my-plugin.settings]\nenvironment = { JADE_DETECTION = \"seen\" }\n");
 
 	// The behavior component runs `sh -c <script>` and gives its exit code as the version.
-	let status = within(host.detect("my-plugin", "run\nsh\n-c\ntest \"$JADE_DETECTION\" = seen"))
+	let status = within(loaded(&host, "my-plugin").detect("run\nsh\n-c\ntest \"$JADE_DETECTION\" = seen"))
 		.await
 		.expect("the call works");
 
@@ -735,7 +738,7 @@ async fn detection_gives_the_variables_of_the_agent_to_its_program_only() {
 	let (_plugins, host) =
 		shell_agent_host("[plugins.my-plugin.settings]\nenvironment = { JADE_DETECTION = \"seen\" }\n");
 
-	let status = within(host.detect("my-plugin", "run\nprintenv\nJADE_DETECTION"))
+	let status = within(loaded(&host, "my-plugin").detect("run\nprintenv\nJADE_DETECTION"))
 		.await
 		.expect("the call works");
 
@@ -747,7 +750,7 @@ async fn detection_runs_the_program_of_the_agent_without_the_arguments_of_the_pe
 	let (_plugins, host) = shell_agent_host("[plugins.my-plugin.settings]\narguments = [\"--model\", \"small\"]\n");
 
 	// `sh -c 'exit $#' sh` exits with the number of arguments that follow its own.
-	let status = within(host.detect("my-plugin", "run\nsh\n-c\nexit $#\nsh"))
+	let status = within(loaded(&host, "my-plugin").detect("run\nsh\n-c\nexit $#\nsh"))
 		.await
 		.expect("the call works");
 

@@ -73,7 +73,7 @@ async fn length_of_the_reply(script: &Value, prompt: &[Value]) -> usize {
 		.expect("the host takes the prompt");
 
 	let updates = client.updates_until(ends_turn).await;
-	let error = fixture.sessions.session(&session).expect("the session exists").error;
+	let error = fixture.sessions.open(&session).expect("the session exists").error;
 
 	assert_eq!(error, None);
 

@@ -87,8 +87,10 @@ fn folder_with_pi(version: Option<&str>) -> TempDir {
 }
 
 async fn detect(host: &PluginHost) -> jade_host::plugin::AgentStatus {
+	let plugin = host.plugin("pi").expect("the plugin loaded");
+
 	for _ in 0..ATTEMPTS {
-		let status = tokio::time::timeout(LIMIT, host.detect("pi", "pi"))
+		let status = tokio::time::timeout(LIMIT, plugin.detect("pi"))
 			.await
 			.expect("the detection ends in time")
 			.expect("the detection works");
@@ -100,7 +102,7 @@ async fn detect(host: &PluginHost) -> jade_host::plugin::AgentStatus {
 		tokio::time::sleep(Duration::from_millis(50)).await;
 	}
 
-	return tokio::time::timeout(LIMIT, host.detect("pi", "pi"))
+	return tokio::time::timeout(LIMIT, plugin.detect("pi"))
 		.await
 		.expect("the detection ends in time")
 		.expect("the detection works");

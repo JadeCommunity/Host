@@ -305,9 +305,6 @@ macro_rules! open_union {
 		}
 
 		impl $name {
-			/// The name of the member that says which variant an object is.
-			pub const TAG: &'static str = $tag;
-
 			/// The tags that this version knows.
 			pub const KNOWN: &'static [&'static str] = &[$($value),+];
 

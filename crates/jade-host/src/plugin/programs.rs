@@ -48,16 +48,9 @@ impl ProgramAccess {
 	}
 
 	/// Runs `agent` when the plugin asks for the program of its agent. The
-	/// plugin still cannot ask for the program that runs by its own name.
-	#[must_use]
-	pub fn with_agent(mut self, agent: AgentProgram) -> Self {
-		self.agent = Some(agent);
-
-		return self;
-	}
-
-	/// Puts `agent` in place of the program of the agent that was set. The
-	/// settings of a plugin can change between two calls of one instance.
+	/// plugin still cannot ask for the program that runs by its own name. The
+	/// settings of a plugin can change between two calls of one instance, and
+	/// the program with them.
 	pub(super) fn set_agent(&mut self, agent: Option<AgentProgram>) {
 		self.agent = agent;
 	}

@@ -1,4 +1,5 @@
 use crate::plugin::PLUGIN_LOG_FILE_NAME;
+use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
 use crate::plugin::PluginLog;
@@ -79,6 +80,11 @@ name = "Counter"
 program = "counter"
 "#
 	);
+}
+
+/// The plugin of `host` with this identifier.
+pub fn loaded<'host>(host: &'host PluginHost, identifier: &str) -> &'host Plugin {
+	return host.plugin(identifier).expect("the plugin loaded");
 }
 
 /// The folder of plugins of one test.

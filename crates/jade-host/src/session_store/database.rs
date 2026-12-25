@@ -240,15 +240,6 @@ impl SessionStore {
 		return Self::prepare(connection);
 	}
 
-	/// A database in memory, which is gone when the store drops.
-	///
-	/// # Errors
-	///
-	/// Fails when SQLite cannot create it.
-	pub fn in_memory() -> Result<Self, StoreError> {
-		return Self::prepare(Connection::open_in_memory()?);
-	}
-
 	/// Keeps the last `retention` updates of each session in the log, and at
 	/// least one, in place of [`DEFAULT_RETENTION`]. The topic of each session
 	/// keeps as many.

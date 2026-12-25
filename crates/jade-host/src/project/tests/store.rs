@@ -44,7 +44,8 @@ fn a_database_from_before_the_projects_gets_their_table() {
 
 #[test]
 fn a_folder_belongs_to_one_project() {
-	let store = SessionStore::in_memory().expect("the store opens");
+	let directory = tempfile::tempdir().expect("a temporary folder");
+	let store = SessionStore::open(&directory.path().join("sessions.sqlite")).expect("the store opens");
 
 	store.insert_project(&project("a", "/a")).expect("the project is added");
 

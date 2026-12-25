@@ -124,7 +124,7 @@ async fn the_first_answer_reaches_the_agent_and_the_other_clients_learn_who_answ
 
 	let answered = permission_request(&mut second, PermissionRequestStatus::Answered).await;
 	let updates = second.updates_until(ends_turn).await;
-	let details = fixture.sessions.session(&session.identifier).expect("the session exists");
+	let details = fixture.sessions.open(&session.identifier).expect("the session exists");
 
 	assert_eq!(answered.answered_by, Some(named("A")));
 	assert_eq!(answered.selected_option, Some(PermissionOptionIdentifier::new("allow")));

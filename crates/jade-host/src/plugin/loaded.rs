@@ -236,12 +236,6 @@ impl Plugin {
 		return &self.origin;
 	}
 
-	/// Whether the plugin comes approved. Default plugins do (D-0034).
-	#[must_use]
-	pub const fn is_approved(&self) -> bool {
-		return self.origin.is_approved();
-	}
-
 	/// Whether the plugin has an instance in memory, for its sessions or for
 	/// detection. It waits for the calls that are running, because each call
 	/// holds its instance.

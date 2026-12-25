@@ -1,11 +1,9 @@
 use super::agent::AgentDeclaration;
 use super::epoch::EpochTicker;
-use super::error::CallError;
 use super::error::LoadError;
 use super::error::ManifestError;
 use super::error::PluginHostError;
 use super::limits::PluginLimits;
-use super::loaded::AgentStatus;
 use super::loaded::Plugin;
 use super::log::PluginLog;
 use super::manifest::MANIFEST_FILE_NAME;
@@ -205,21 +203,6 @@ impl PluginHost {
 
 			return plugin.manifest().agents.iter().map(move |agent| return (identifier, agent));
 		});
-	}
-
-	/// Asks a plugin about one of its agents.
-	///
-	/// # Errors
-	///
-	/// Returns an error when no loaded plugin has this identifier, or when the
-	/// call fails (see [`Plugin::detect`]).
-	pub async fn detect(&self, plugin: &str, agent: &str) -> Result<AgentStatus, CallError> {
-		return self
-			.plugins
-			.get(plugin)
-			.ok_or_else(|| return CallError::UnknownPlugin { identifier: plugin.to_owned() })?
-			.detect(agent)
-			.await;
 	}
 }
 

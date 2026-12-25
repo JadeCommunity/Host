@@ -1,6 +1,7 @@
 use super::support::Plugins;
 use super::support::detecting;
 use super::support::environment;
+use super::support::loaded;
 use super::support::runner_component;
 use super::support::server_manifest;
 use super::support::within;
@@ -51,7 +52,9 @@ fn host(plugins: &Plugins, extra: &str, source: &str) -> PluginHost {
 }
 
 async fn version(host: &PluginHost, agent: &str) -> Result<Option<String>, CallError> {
-	return within(host.detect("server", agent)).await.map(|status| return status.version);
+	return within(loaded(host, "server").detect(agent))
+		.await
+		.map(|status| return status.version);
 }
 
 #[tokio::test]
@@ -68,7 +71,7 @@ async fn loop_ends_at_the_limit_while_another_plugin_answers() {
 
 	// The test runs on one thread, so the other call can only run when the loop gives control back.
 	let (looping, (other, answered_after)) = tokio::join!(version(&host, "loop"), async {
-		let status = within(host.detect("other", "count")).await;
+		let status = within(loaded(&host, "other").detect("count")).await;
 
 		return (status, start.elapsed());
 	});
@@ -327,7 +330,9 @@ async fn host_answers_while_a_plugin_waits_for_a_timer() {
 	let start = Instant::now();
 
 	let (slow, answered_after) = tokio::join!(version(&host, "slow"), async {
-		within(host.detect("other", "fast")).await.expect("the other plugin answers");
+		within(loaded(&host, "other").detect("fast"))
+			.await
+			.expect("the other plugin answers");
 
 		return start.elapsed();
 	});
