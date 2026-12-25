@@ -4,6 +4,7 @@ use super::outgoing::Outgoing;
 use super::outgoing::QueuedFrame;
 use super::outgoing::TooLong;
 use super::register::decode;
+use super::register::encode;
 use super::router::MethodKind;
 use super::router::run_handler;
 use super::server::Shared;
@@ -30,7 +31,6 @@ use jade_protocol::SubscriptionIdentifier;
 use jade_protocol::UNSUBSCRIBE_METHOD;
 use jade_protocol::UnsubscribeParameters;
 use jade_protocol::error_code;
-use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -152,57 +152,49 @@ impl Connection {
 		};
 	}
 
+	/// Carries out a request, and answers one that is refused.
 	async fn handle_request(&mut self, request: Request) -> Flow {
-		if request.method == INITIALIZE_METHOD {
-			return self.initialize(request).await;
-		}
+		let identifier = request.identifier.clone();
 
-		if !self.initialized {
-			let failure = ErrorObject::new(error_code::NOT_INITIALIZED, "the first request must be initialize");
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return Flow::Continue;
-		}
-
-		match request.method.as_str() {
+		let handled = match request.method.as_str() {
+			INITIALIZE_METHOD => self.initialize(request).await,
+			_ if !self.initialized => {
+				Err(ErrorObject::new(error_code::NOT_INITIALIZED, "the first request must be initialize"))
+			}
 			SUBSCRIBE_METHOD => self.subscribe(request).await,
 			UNSUBSCRIBE_METHOD => self.unsubscribe(request).await,
-			_ => self.call(request).await,
-		}
-
-		return Flow::Continue;
-	}
-
-	async fn initialize(&mut self, request: Request) -> Flow {
-		if self.initialized {
-			let failure = ErrorObject::new(error_code::INVALID_REQUEST, "the connection is already initialized");
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return Flow::Continue;
-		}
-
-		let parameters: InitializeParameters = match decode(request.parameters) {
-			Ok(parameters) => parameters,
-			Err(failure) => {
-				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-				return Flow::Continue;
-			}
+			_ => self.call(request),
 		};
 
+		let Err(failure) = handled else {
+			return Flow::Continue;
+		};
+
+		// The two sides have no version to go on with.
+		let flow = if failure.code == error_code::NO_COMMON_VERSION { Flow::Close } else { Flow::Continue };
+
+		self.outgoing.answer(Response::failure(Some(identifier), failure)).await;
+
+		return flow;
+	}
+
+	async fn initialize(&mut self, request: Request) -> Result<(), ErrorObject> {
+		if self.initialized {
+			return Err(ErrorObject::new(error_code::INVALID_REQUEST, "the connection is already initialized"));
+		}
+
+		let parameters: InitializeParameters = decode(request.parameters)?;
+
 		let host = self.shared.versions;
-		let Some(version) = host.highest_common(&parameters.versions) else {
+		let version = host.highest_common(&parameters.versions).ok_or_else(|| {
 			let data = NoCommonVersion { client: parameters.versions, host };
-			let failure = ErrorObject::new(
+
+			return ErrorObject::new(
 				error_code::NO_COMMON_VERSION,
 				"the client and the host support no protocol version in common",
 			)
 			.with_data(serde_json::to_value(data).unwrap_or(Value::Null));
-
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return Flow::Close;
-		};
+		})?;
 
 		self.initialized = true;
 		self.caller = Caller::from(parameters.client);
@@ -213,47 +205,27 @@ impl Connection {
 
 		let result = InitializeResult { version, capabilities: self.shared.capabilities, run: self.shared.run.clone() };
 
-		self.send_result(request.identifier, &result).await;
+		self.outgoing
+			.answer(Response::success(request.identifier, encode(&result)?))
+			.await;
 
-		return Flow::Continue;
+		return Ok(());
 	}
 
-	async fn subscribe(&mut self, request: Request) {
-		let parameters: SubscribeParameters = match decode(request.parameters) {
-			Ok(parameters) => parameters,
-			Err(failure) => {
-				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
+	async fn subscribe(&mut self, request: Request) -> Result<(), ErrorObject> {
+		let parameters: SubscribeParameters = decode(request.parameters)?;
 
-				return;
-			}
-		};
+		let topic = self.shared.router.find_topic(&parameters.topic).ok_or_else(|| {
+			return ErrorObject::new(error_code::UNKNOWN_TOPIC, format!("there is no topic {}", parameters.topic));
+		})?;
 
-		let Some(topic) = self.shared.router.find_topic(&parameters.topic) else {
-			let failure =
-				ErrorObject::new(error_code::UNKNOWN_TOPIC, format!("there is no topic {}", parameters.topic));
-
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return;
-		};
-
-		let (subscription, latest_sequence) = match topic.subscribe(parameters.last_sequence) {
-			Ok(started) => started,
-			Err(reason) => {
-				let failure = start_failure(reason);
-				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-				return;
-			}
-		};
+		let (subscription, latest_sequence) = topic.subscribe(parameters.last_sequence).map_err(start_failure)?;
 
 		if let Some(failure) = subscription
 			.snapshot()
 			.and_then(|snapshot| return self.outgoing.refuse(snapshot))
 		{
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return;
+			return Err(failure);
 		}
 
 		let identifier = SubscriptionIdentifier(self.next_subscription);
@@ -262,47 +234,38 @@ impl Connection {
 		// The response goes into the queue before the task that sends updates
 		// starts, so the client knows the subscription before its first update.
 		let result = SubscribeResult { subscription: identifier, latest_sequence };
-		self.send_result(request.identifier, &result).await;
+		self.outgoing
+			.answer(Response::success(request.identifier, encode(&result)?))
+			.await;
 
 		let handle = self
 			.tasks
 			.spawn(forward_updates(subscription, identifier, self.outgoing.clone()));
 		self.subscriptions.insert(identifier, handle);
+
+		return Ok(());
 	}
 
-	async fn unsubscribe(&mut self, request: Request) {
-		let parameters: UnsubscribeParameters = match decode(request.parameters) {
-			Ok(parameters) => parameters,
-			Err(failure) => {
-				self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
+	async fn unsubscribe(&mut self, request: Request) -> Result<(), ErrorObject> {
+		let parameters: UnsubscribeParameters = decode(request.parameters)?;
 
-				return;
-			}
-		};
-
-		let Some(handle) = self.subscriptions.remove(&parameters.subscription) else {
-			let failure = ErrorObject::new(error_code::INVALID_PARAMS, "the connection has no such subscription");
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return;
-		};
+		let handle = self.subscriptions.remove(&parameters.subscription).ok_or_else(|| {
+			return ErrorObject::new(error_code::INVALID_PARAMS, "the connection has no such subscription");
+		})?;
 
 		handle.abort();
 		self.outgoing.answer(Response::success(request.identifier, Value::Null)).await;
+
+		return Ok(());
 	}
 
 	/// Calls a method of the router, and answers when it finishes. Requests
 	/// run side by side, so a slow one does not hold up the rest, and the
 	/// responses come in the order they finish.
-	async fn call(&mut self, request: Request) {
-		let Some(method) = self.shared.router.find_method(&request.method) else {
-			let failure =
-				ErrorObject::new(error_code::METHOD_NOT_FOUND, format!("there is no method {}", request.method));
-
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return;
-		};
+	fn call(&mut self, request: Request) -> Result<(), ErrorObject> {
+		let method = self.shared.router.find_method(&request.method).ok_or_else(|| {
+			return ErrorObject::new(error_code::METHOD_NOT_FOUND, format!("there is no method {}", request.method));
+		})?;
 
 		let handler = Arc::clone(&method.handler);
 		let outgoing = self.outgoing.clone();
@@ -314,19 +277,15 @@ impl Connection {
 				outgoing.answer(Response::from_outcome(request.identifier, outcome)).await;
 			});
 
-			return;
+			return Ok(());
 		}
 
-		let Some(key) = request.idempotency_key else {
-			let failure = ErrorObject::new(
+		let key = request.idempotency_key.ok_or_else(|| {
+			return ErrorObject::new(
 				error_code::INVALID_REQUEST,
 				format!("{} changes state, so the request needs an idempotencyKey", request.method),
 			);
-
-			self.outgoing.answer(Response::failure(Some(request.identifier), failure)).await;
-
-			return;
-		};
+		})?;
 
 		let shared = Arc::clone(&self.shared);
 		self.tasks.spawn(async move {
@@ -337,18 +296,8 @@ impl Connection {
 
 			outgoing.answer(Response::from_outcome(request.identifier, outcome)).await;
 		});
-	}
 
-	async fn send_result<T>(&self, identifier: jade_protocol::RequestIdentifier, result: &T)
-	where
-		T: Serialize + Sync,
-	{
-		let response = match serde_json::to_value(result) {
-			Ok(result) => Response::success(identifier, result),
-			Err(_) => Response::failure(Some(identifier), unwritable()),
-		};
-
-		self.outgoing.answer(response).await;
+		return Ok(());
 	}
 }
 
@@ -398,8 +347,4 @@ fn start_failure(reason: StartFailure) -> ErrorObject {
 		}
 		StartFailure::Dropped => ErrorObject::new(error_code::UNKNOWN_TOPIC, "the topic no longer exists"),
 	};
-}
-
-fn unwritable() -> ErrorObject {
-	return ErrorObject::new(error_code::INTERNAL_ERROR, "the host could not write the result");
 }
