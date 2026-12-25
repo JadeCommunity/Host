@@ -50,7 +50,6 @@ pub fn capture(
 		.clone()
 		.or_else(account_shell)
 		.or_else(|| return service.get("SHELL").map(PathBuf::from))
-		.or_else(|| return std::env::var_os("SHELL").map(PathBuf::from))
 		.ok_or(CaptureError::NoShell)?;
 
 	let output = run(&shell, &login_environment(&shell, service), options.timeout)?;
