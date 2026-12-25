@@ -18,6 +18,7 @@ use jade_protocol::Update;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::Params;
+use rusqlite::Row;
 use rusqlite::params;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -273,36 +274,17 @@ impl SessionStore {
 				max(
 					coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
 					coalesce((SELECT sequence FROM caches WHERE caches.session = sessions.identifier), 0)
-				)
+				) AS sequence
 			FROM sessions
 			ORDER BY created_at, identifier",
 		)?;
 
-		let rows = statement
-			.query_map([], |row| {
-				return Ok(Row {
-					identifier: row.get(0)?,
-					agent: row.get(1)?,
-					agent_session: row.get(2)?,
-					project: row.get(3)?,
-					plugin: row.get(4)?,
-					folder: row.get(5)?,
-					title: row.get(6)?,
-					state: row.get(7)?,
-					error: row.get(8)?,
-					created_at: row.get(9)?,
-					updated_at: row.get(10)?,
-					lines_added: row.get(11)?,
-					lines_removed: row.get(12)?,
-					sequence: row.get(13)?,
-				});
-			})?
-			.collect::<Result<Vec<Row>, rusqlite::Error>>()?;
+		let sessions = statement.query_and_then([], read_session)?.collect();
 
 		drop(statement);
 		drop(connection);
 
-		return rows.into_iter().map(Row::into_stored).collect();
+		return sessions;
 	}
 
 	/// Adds a session to the index, with an empty cache.
@@ -626,51 +608,33 @@ fn decode_ask(kind: &str, json: &str) -> Result<Ask, StoreError> {
 	return Ok(Ask::Permission(serde_json::from_str(json)?));
 }
 
-/// A row of `sessions` as SQLite gives it.
-struct Row {
-	identifier: String,
-	agent: String,
-	agent_session: Option<String>,
-	project: Option<String>,
-	plugin: String,
-	folder: Vec<u8>,
-	title: Option<String>,
-	state: String,
-	error: Option<String>,
-	created_at: u64,
-	updated_at: u64,
-	lines_added: u64,
-	lines_removed: u64,
-	sequence: u64,
-}
+/// The session that a row of the query of `SessionStore::sessions` holds.
+fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
+	let folder: Vec<u8> = row.get("folder")?;
+	let error: Option<String> = row.get("error")?;
 
-impl Row {
-	fn into_stored(self) -> Result<StoredSession, StoreError> {
-		let error = self.error.as_deref().map(serde_json::from_str).transpose()?;
+	let details = Session {
+		identifier: SessionIdentifier(row.get("identifier")?),
+		agent: AgentIdentifier(row.get("agent")?),
+		agent_session: row.get::<_, Option<String>>("agent_session")?.map(AgentSessionIdentifier),
+		project: row.get::<_, Option<String>>("project")?.map(ProjectIdentifier),
+		title: row.get("title")?,
+		state: SessionState::from(row.get::<_, String>("state")?),
+		// Only a running agent asks the person, and none runs yet.
+		waiting_for_person: false,
+		// Only a session with a turn settles when it ends.
+		settles_after_turn: false,
+		error: error.as_deref().map(serde_json::from_str).transpose()?,
+		created_at: Timestamp(row.get("created_at")?),
+		updated_at: Timestamp(row.get("updated_at")?),
+		lines_added: row.get("lines_added")?,
+		lines_removed: row.get("lines_removed")?,
+	};
 
-		let details = Session {
-			identifier: SessionIdentifier::new(self.identifier),
-			agent: AgentIdentifier::new(self.agent),
-			agent_session: self.agent_session.map(AgentSessionIdentifier::new),
-			project: self.project.map(ProjectIdentifier::new),
-			title: self.title,
-			state: SessionState::from(self.state),
-			// Only a running agent asks the person, and none runs yet.
-			waiting_for_person: false,
-			// Only a session with a turn settles when it ends.
-			settles_after_turn: false,
-			error,
-			created_at: Timestamp(self.created_at),
-			updated_at: Timestamp(self.updated_at),
-			lines_added: self.lines_added,
-			lines_removed: self.lines_removed,
-		};
-
-		return Ok(StoredSession {
-			details,
-			plugin: self.plugin,
-			folder: PathBuf::from(OsStr::from_bytes(&self.folder)),
-			sequence: self.sequence,
-		});
-	}
+	return Ok(StoredSession {
+		details,
+		plugin: row.get("plugin")?,
+		folder: PathBuf::from(OsStr::from_bytes(&folder)),
+		sequence: row.get("sequence")?,
+	});
 }
