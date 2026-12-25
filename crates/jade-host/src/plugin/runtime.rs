@@ -285,98 +285,19 @@ impl Running {
 		return settle(outcome, self.store.data_mut(), limits);
 	}
 
-	/// Calls `driver.start` on `driver`, the driver of this instance.
-	pub(super) async fn start_session(
+	/// Runs `call` on `driver`, the driver of this instance. A driver does no I/O
+	/// (D-0080), so its calls reach no program.
+	pub(super) async fn call_driver<Answer>(
 		&mut self,
 		driver: &driver::Guest,
-		session: &driver::SessionStart,
+		call: impl AsyncFnOnce(&driver::Guest, &mut Store<PluginState>) -> wasmtime::Result<Answer>,
 		limits: &PluginLimits,
-	) -> Result<driver::Launch, CallError> {
-		self.prepare_driver_call();
-
-		let outcome = timeout(limits.call_duration, driver.call_start(&mut self.store, session)).await;
-
-		return settle(outcome, self.store.data_mut(), limits);
-	}
-
-	/// Calls `driver.on-output` on `driver`, the driver of this instance.
-	pub(super) async fn on_output(
-		&mut self,
-		driver: &driver::Guest,
-		session: &str,
-		line: &str,
-		limits: &PluginLimits,
-	) -> Result<Vec<driver::Action>, CallError> {
-		self.prepare_driver_call();
-
-		let outcome = timeout(limits.call_duration, driver.call_on_output(&mut self.store, session, line)).await;
-
-		return settle(outcome, self.store.data_mut(), limits);
-	}
-
-	/// Calls `driver.on-command` on `driver`, the driver of this instance.
-	pub(super) async fn on_command(
-		&mut self,
-		driver: &driver::Guest,
-		session: &str,
-		command: &driver::Command,
-		limits: &PluginLimits,
-	) -> Result<Vec<driver::Action>, CallError> {
-		self.prepare_driver_call();
-
-		let outcome = timeout(limits.call_duration, driver.call_on_command(&mut self.store, session, command)).await;
-
-		return settle(outcome, self.store.data_mut(), limits);
-	}
-
-	/// Calls `driver.on-exit` on `driver`, the driver of this instance.
-	pub(super) async fn on_exit(
-		&mut self,
-		driver: &driver::Guest,
-		session: &str,
-		code: Option<i32>,
-		limits: &PluginLimits,
-	) -> Result<Vec<driver::Action>, CallError> {
-		self.prepare_driver_call();
-
-		let outcome = timeout(limits.call_duration, driver.call_on_exit(&mut self.store, session, code)).await;
-
-		return settle(outcome, self.store.data_mut(), limits);
-	}
-
-	/// Calls `driver.list-models` on `driver`, the driver of this instance.
-	pub(super) async fn list_models(
-		&mut self,
-		driver: &driver::Guest,
-		agent: &str,
-		settings: &[Setting],
-		limits: &PluginLimits,
-	) -> Result<driver::Listing, CallError> {
-		self.prepare_driver_call();
-
-		let outcome = timeout(limits.call_duration, driver.call_list_models(&mut self.store, agent, settings)).await;
-
-		return settle(outcome, self.store.data_mut(), limits);
-	}
-
-	/// Calls `driver.on-listing-output` on `driver`, the driver of this instance.
-	pub(super) async fn on_listing_output(
-		&mut self,
-		driver: &driver::Guest,
-		agent: &str,
-		line: &str,
-		limits: &PluginLimits,
-	) -> Result<Option<driver::ListingAnswer>, CallError> {
-		self.prepare_driver_call();
-
-		let outcome = timeout(limits.call_duration, driver.call_on_listing_output(&mut self.store, agent, line)).await;
-
-		return settle(outcome, self.store.data_mut(), limits);
-	}
-
-	/// A driver does no I/O (D-0080), so its calls reach no program.
-	fn prepare_driver_call(&mut self) {
+	) -> Result<Answer, CallError> {
 		self.store.data_mut().programs.set_available(false);
+
+		let outcome = timeout(limits.call_duration, call(driver, &mut self.store)).await;
+
+		return settle(outcome, self.store.data_mut(), limits);
 	}
 }
 
