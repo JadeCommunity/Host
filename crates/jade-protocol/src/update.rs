@@ -11,6 +11,8 @@ use crate::PluginSettings;
 use crate::Project;
 use crate::ProjectIdentifier;
 use crate::QuestionUpdate;
+use crate::QueueUpdate;
+use crate::QueuedPromptUpdate;
 use crate::Session;
 use crate::SessionDetailsUpdate;
 use crate::SessionIdentifier;
@@ -117,6 +119,13 @@ open_union! {
 
 		/// A question was added or replaced.
 		SessionQuestion(QuestionUpdate) = "session/question",
+
+		/// A prompt joined the queue, or its content changed.
+		SessionQueuedPrompt(QueuedPromptUpdate) = "session/queuedPrompt",
+
+		/// A prompt was removed from the queue, the order changed, or the queue
+		/// paused or goes on.
+		SessionQueue(QueueUpdate) = "session/queue",
 
 		/// The whole state of the session.
 		SessionSnapshot(Box<SessionSnapshot>) = "session/snapshot",

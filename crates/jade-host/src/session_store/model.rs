@@ -11,6 +11,7 @@ use jade_protocol::MessageChunk;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageUpdate;
 use jade_protocol::Plan;
+use jade_protocol::PromptQueue;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionSnapshot;
@@ -203,6 +204,7 @@ impl SessionContent {
 			turn_times: self.extras.turn_times.clone(),
 			permission_requests,
 			questions,
+			queue: PromptQueue::default(),
 		}));
 
 		let written = Payload::new(&update);

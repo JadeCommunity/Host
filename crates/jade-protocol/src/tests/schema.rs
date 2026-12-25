@@ -63,6 +63,11 @@ fn the_schema_names_every_method_and_every_type() -> Result<(), serde_json::Erro
 		"session/settle",
 		"session/bring_back",
 		"session/delete",
+		"queue/edit",
+		"queue/remove",
+		"queue/move",
+		"queue/send_now",
+		"queue/continue",
 		"permission/answer",
 		"question/answer",
 	];

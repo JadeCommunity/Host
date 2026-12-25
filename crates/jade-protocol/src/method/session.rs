@@ -168,6 +168,10 @@ method_error! {
 /// The response comes when the host has added the prompt to the transcript.
 /// The turn runs after it, and its updates come through the topic of the
 /// session.
+///
+/// While a turn runs, the prompt waits in the queue of the session instead
+/// (T-0021), and the methods `queue/` change it there. Without a turn it goes at
+/// once, also when other prompts wait in a paused queue.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionPrompt;
 
@@ -198,8 +202,14 @@ pub struct SessionPromptParameters {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPromptResult {
-	/// The message of the transcript that holds the prompt.
+	/// The message of the transcript that holds the prompt. A prompt that waits
+	/// gets this message when its turn starts, and the queue names it so until
+	/// then.
 	pub message: MessageIdentifier,
+
+	/// Whether the prompt waits in the queue, because a turn runs.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub queued: bool,
 }
 
 method_error! {
@@ -216,13 +226,15 @@ method_error! {
 		ImageTooLarge,
 		ImageInvalid,
 		PromptTooLarge,
+		QueueFull,
 	}
 }
 
-/// `session/read_image`: the bytes of an image of the transcript, which holds
-/// only its identifier, its type and its size (T-0022).
+/// `session/read_image`: the bytes of an image of the transcript or of the
+/// queue, which hold only its identifier, its type and its size (T-0022).
 ///
-/// The host keeps an image for as long as its session.
+/// The host keeps an image of the transcript for as long as its session, and one
+/// of the queue until its prompt is removed.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionReadImage;
 
@@ -256,6 +268,8 @@ method_error! {
 /// `session/cancel`: cancels the running turn of a session. The turn ends
 /// with the stop reason `cancelled`, through the topic of the session. With no
 /// turn running, it does nothing (T-0010).
+///
+/// The queue of the session pauses with the turn (T-0021).
 #[derive(Debug, Clone, Copy)]
 pub struct SessionCancel;
 
@@ -320,6 +334,9 @@ method_error! {
 ///
 /// While a turn runs, the session settles when the turn ends, and
 /// `settlesAfterTurn` says so until then. `session/bring_back` undoes both.
+///
+/// A queue that goes on runs first. One that is paused, or pauses, stays in the
+/// settled session as it is (T-0021).
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettle;
 
@@ -367,7 +384,8 @@ method_error! {
 /// it.
 ///
 /// When the agent's plugin cannot delete from the agent's history, the host
-/// settles the session instead and says so (D-0041, T-0011).
+/// settles the session instead and says so (D-0041, T-0011). The prompts of its
+/// queue are removed either way, and none of them runs (T-0021).
 #[derive(Debug, Clone, Copy)]
 pub struct SessionDelete;
 

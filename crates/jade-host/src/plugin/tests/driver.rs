@@ -219,14 +219,20 @@ async fn kinds_that_the_host_keeps_are_refused() {
 	let turn = json!({ "kind": "session/turn", "session": "session-1", "state": "running" });
 	let details = json!({ "kind": "session/details", "session": "session-1", "state": "working" });
 	let error = json!({ "kind": "session/details", "session": "session-1", "error": null });
+	let queue = json!({ "kind": "session/queue", "session": "session-1", "prompts": [] });
+	let prompt = json!({ "kind": "session/queuedPrompt", "session": "session-1", "message": "message", "content": [] });
 
 	let turn_message = refused_update(&turn).await;
 	let details_message = refused_update(&details).await;
 	let error_message = refused_update(&error).await;
+	let queue_message = refused_update(&queue).await;
+	let prompt_message = refused_update(&prompt).await;
 
 	assert!(turn_message.contains("session/turn"), "{turn_message}");
 	assert!(details_message.contains("state of the session"), "{details_message}");
 	assert!(error_message.contains("its error"), "{error_message}");
+	assert!(queue_message.contains("session/queue"), "{queue_message}");
+	assert!(prompt_message.contains("session/queuedPrompt"), "{prompt_message}");
 }
 
 /// A plugin never answers an ask of its agent (D-0034). The driver interface

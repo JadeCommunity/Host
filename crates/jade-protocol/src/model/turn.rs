@@ -53,7 +53,7 @@ pub struct Turn {
 	pub state: TurnState,
 
 	/// Why the last turn ended. Only an idle turn has one, and an agent can end
-	/// a turn without saying why.
+	/// a turn without saying why, as when the turn failed.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub stop_reason: Option<StopReason>,
 }

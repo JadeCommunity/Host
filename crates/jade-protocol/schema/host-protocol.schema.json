@@ -1073,7 +1073,7 @@
 			"type": "object"
 		},
 		"HostSessions": {
-			"description": "How many sessions have work that ends with the host. A session that waits\nfor the person does not count as working.",
+			"description": "How many sessions have work that ends with the host. A session that waits\nfor the person does not count as working.\n\nA prompt in a queue is no work. A queue that goes on has a turn before it,\nwhich counts, and a paused one is the same for the next host (T-0021).",
 			"properties": {
 				"starting": {
 					"description": "The requests that the host took and that have not started their turn or\ntheir agent yet. They run for a moment, and the turn counts above then.",
@@ -1631,7 +1631,7 @@
 			"description": "Who wrote a message."
 		},
 		"MessageUpdate": {
-			"description": "The update of kind `session/message`: adds a message, or replaces the\ncontent of one (D-0040). A message is an upsert by identifier.",
+			"description": "The update of kind `session/message`: adds a message, or replaces the\ncontent of one (D-0040). A message is an upsert by identifier.\n\nA message with the identifier of a prompt of the queue is that prompt, whose\nturn starts, so the update also takes it out of the queue (T-0021).\n`PromptQueue::apply` does it.",
 			"properties": {
 				"content": {
 					"description": "The whole content of the message. Left out, the content stays as it\nwas, or is empty for a new message.",
@@ -2747,6 +2747,33 @@
 			],
 			"type": "object"
 		},
+		"PromptQueue": {
+			"description": "The prompts of a session that wait for its turn to end (D-0041, T-0021).\n\nThe host sends the first one when a turn finishes. A paused queue sends\nnothing by itself, also when a later turn finishes.",
+			"properties": {
+				"paused": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/QueuePause"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Why the queue waits for the person. Absent, it goes on by itself. An empty\nqueue is never paused."
+				},
+				"prompts": {
+					"description": "The prompts, in the order they run.",
+					"items": {
+						"$ref": "#/$defs/QueuedPrompt"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"prompts"
+			],
+			"type": "object"
+		},
 		"PromptTooLarge": {
 			"description": "The blocks of a prompt are too long together, although each image can be\nshort enough (T-0022).",
 			"properties": {
@@ -3298,6 +3325,619 @@
 			],
 			"type": "object"
 		},
+		"QueueContinueError": {
+			"description": "The errors of `queue/continue`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotOpen",
+					"properties": {
+						"reason": {
+							"const": "sessionNotOpen",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ProjectFolderMissing",
+					"properties": {
+						"reason": {
+							"const": "projectFolderMissing",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/AgentNotReady",
+					"properties": {
+						"reason": {
+							"const": "agentNotReady",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImagesNotTaken",
+					"properties": {
+						"reason": {
+							"const": "imagesNotTaken",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageTypeNotTaken",
+					"properties": {
+						"reason": {
+							"const": "imageTypeNotTaken",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"QueueEditError": {
+			"description": "The errors of `queue/edit`. `imageNotFound` says that the prompt does not\nhave one of the images, as after another edit that took it away.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/QueuedPromptNotFound",
+					"properties": {
+						"reason": {
+							"const": "queuedPromptNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageNotFound",
+					"properties": {
+						"reason": {
+							"const": "imageNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/PromptTooLarge",
+					"properties": {
+						"reason": {
+							"const": "promptTooLarge",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"QueueEditParameters": {
+			"description": "The parameters of `queue/edit`.",
+			"properties": {
+				"content": {
+					"description": "The blocks that the prompt has from now on, in order. An image that is not\namong them goes.",
+					"items": {
+						"$ref": "#/$defs/QueuedContent"
+					},
+					"type": "array"
+				},
+				"message": {
+					"$ref": "#/$defs/MessageIdentifier",
+					"description": "The prompt, by the message that `session/prompt` returned."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"message",
+				"content"
+			],
+			"type": "object"
+		},
+		"QueueFull": {
+			"description": "The queue of the session takes no more prompts. The person can send this one\nwhen a prompt left the queue (T-0021).",
+			"properties": {
+				"maximum": {
+					"description": "How many prompts can wait.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"maximum"
+			],
+			"type": "object"
+		},
+		"QueueMoveError": {
+			"description": "The errors of `queue/move`. `queuedPromptNotFound` names which of the two\nprompts left the queue.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/QueuedPromptNotFound",
+					"properties": {
+						"reason": {
+							"const": "queuedPromptNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"QueueMoveParameters": {
+			"description": "The parameters of `queue/move`.",
+			"properties": {
+				"before": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/MessageIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The prompt that runs right after it from now on. Left out, the prompt goes\nto the end of the queue."
+				},
+				"message": {
+					"$ref": "#/$defs/MessageIdentifier",
+					"description": "The prompt that moves, by the message that `session/prompt` returned."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"message"
+			],
+			"type": "object"
+		},
+		"QueuePause": {
+			"anyOf": [
+				{
+					"const": "turnNotFinished",
+					"description": "The turn before did not finish: the person cancelled it, it reached a limit, it failed, or the agent refused or exited. The next prompt was written for a state that did not come. The stop reason of the turn and the error of the session say more."
+				},
+				{
+					"const": "hostStopped",
+					"description": "The host stopped while prompts waited (D-0042)."
+				},
+				{
+					"const": "imagesNotTaken",
+					"description": "The next prompt has an image that the model of the session does not take, as after a change of the model."
+				},
+				{
+					"const": "notReadable",
+					"description": "The host could not read the next prompt from its database. The error of the session says why."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"turnNotFinished",
+							"hostStopped",
+							"imagesNotTaken",
+							"notReadable"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "Why a queue waits for the person, who goes on with `queue/continue`."
+		},
+		"QueueRemoveError": {
+			"description": "The errors of `queue/remove`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/QueuedPromptNotFound",
+					"properties": {
+						"reason": {
+							"const": "queuedPromptNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"QueueSendNowError": {
+			"description": "The errors of `queue/send_now`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotOpen",
+					"properties": {
+						"reason": {
+							"const": "sessionNotOpen",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/QueuedPromptNotFound",
+					"properties": {
+						"reason": {
+							"const": "queuedPromptNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ProjectFolderMissing",
+					"properties": {
+						"reason": {
+							"const": "projectFolderMissing",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/AgentNotReady",
+					"properties": {
+						"reason": {
+							"const": "agentNotReady",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImagesNotTaken",
+					"properties": {
+						"reason": {
+							"const": "imagesNotTaken",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ImageTypeNotTaken",
+					"properties": {
+						"reason": {
+							"const": "imageTypeNotTaken",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"QueueUpdate": {
+			"description": "The update of kind `session/queue`: a prompt was removed, the order changed,\nor the queue paused or goes on.",
+			"properties": {
+				"paused": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/QueuePause"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Why the queue waits for the person. Absent, it goes on by itself."
+				},
+				"prompts": {
+					"description": "Every prompt that waits, in the order they run. A prompt that is not here\nleft the queue, and nobody sent it.",
+					"items": {
+						"$ref": "#/$defs/MessageIdentifier"
+					},
+					"type": "array"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"prompts"
+			],
+			"type": "object"
+		},
+		"QueuedContent": {
+			"description": "A block of the new content of a prompt that waits.",
+			"oneOf": [
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/TextContent"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "text"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "Text that the person wrote."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/QueuedImage"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "image"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "An image that the prompt has already. An edit adds no images."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"properties": {
+						"type": {
+							"not": {
+								"enum": [
+									"text",
+									"image"
+								]
+							},
+							"type": "string"
+						}
+					},
+					"required": [
+						"type"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"QueuedImage": {
+			"description": "An image that a prompt keeps after an edit.",
+			"properties": {
+				"image": {
+					"$ref": "#/$defs/ImageIdentifier",
+					"description": "The image, as a block of the prompt names it."
+				}
+			},
+			"required": [
+				"image"
+			],
+			"type": "object"
+		},
+		"QueuedPrompt": {
+			"description": "A prompt that waits in the queue of a session.",
+			"properties": {
+				"content": {
+					"description": "The blocks of the prompt, as its message will have them. An image is only\nnamed, and `session/read_image` gives its bytes.",
+					"items": {
+						"$ref": "#/$defs/ContentBlock"
+					},
+					"type": "array"
+				},
+				"message": {
+					"$ref": "#/$defs/MessageIdentifier",
+					"description": "The message that the prompt becomes in the transcript when its turn\nstarts. It names the prompt in the queue until then."
+				}
+			},
+			"required": [
+				"message",
+				"content"
+			],
+			"type": "object"
+		},
+		"QueuedPromptNotFound": {
+			"description": "The queue of the session does not have the prompt. Its turn started, or\nsomebody removed it, or it never waited (T-0021).",
+			"properties": {
+				"message": {
+					"$ref": "#/$defs/MessageIdentifier"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"message"
+			],
+			"type": "object"
+		},
+		"QueuedPromptParameters": {
+			"description": "The parameters of the methods that name only a prompt of a queue:\n`queue/remove` and `queue/send_now`.",
+			"properties": {
+				"message": {
+					"$ref": "#/$defs/MessageIdentifier",
+					"description": "The prompt, by the message that `session/prompt` returned."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"message"
+			],
+			"type": "object"
+		},
+		"QueuedPromptUpdate": {
+			"description": "The update of kind `session/queuedPrompt`: a prompt joined the end of the\nqueue, or the content of one changed. It carries that prompt alone.\n\nWhen the prompt runs, a `session/message` with the same identifier adds it to\nthe transcript, and that update takes it out of the queue. No other update\nsays so, so a client never shows the prompt twice or not at all.",
+			"properties": {
+				"content": {
+					"description": "The whole content of the prompt.",
+					"items": {
+						"$ref": "#/$defs/ContentBlock"
+					},
+					"type": "array"
+				},
+				"message": {
+					"$ref": "#/$defs/MessageIdentifier",
+					"description": "The prompt that the update adds or changes."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"message",
+				"content"
+			],
+			"type": "object"
+		},
 		"Request": {
 			"description": "A JSON-RPC 2.0 request.",
 			"properties": {
@@ -3482,7 +4122,7 @@
 				},
 				"settlesAfterTurn": {
 					"default": false,
-					"description": "Whether the session settles when its turn ends, because the person\nsettled it while the turn runs (D-0041). Only a session with a turn has\nit set, and `session/bring_back` takes it away. The host forgets it when\nit stops without ending the turn, and the session is active then.",
+					"description": "Whether the session settles when its turn ends and no prompt of the queue\nfollows, because the person settled it while the turn runs (D-0041). Only\na session with a turn has it set, and `session/bring_back` takes it away.\nThe host forgets it when it stops without ending the turn, and the session\nis active then.",
 					"type": "boolean"
 				},
 				"state": {
@@ -4129,6 +4769,19 @@
 						"reason"
 					],
 					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/QueueFull",
+					"properties": {
+						"reason": {
+							"const": "queueFull",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
 				}
 			]
 		},
@@ -4157,7 +4810,11 @@
 			"properties": {
 				"message": {
 					"$ref": "#/$defs/MessageIdentifier",
-					"description": "The message of the transcript that holds the prompt."
+					"description": "The message of the transcript that holds the prompt. A prompt that waits\ngets this message when its turn starts, and the queue names it so until\nthen."
+				},
+				"queued": {
+					"description": "Whether the prompt waits in the queue, because a turn runs.",
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -4388,6 +5045,10 @@
 						"$ref": "#/$defs/Question"
 					},
 					"type": "array"
+				},
+				"queue": {
+					"$ref": "#/$defs/PromptQueue",
+					"description": "The prompts that wait for the turn to end. Absent, none does (T-0021)."
 				},
 				"slashCommands": {
 					"items": {
@@ -5757,7 +6418,7 @@
 							"type": "null"
 						}
 					],
-					"description": "Why the last turn ended. Only an idle turn has one, and an agent can end\na turn without saying why."
+					"description": "Why the last turn ended. Only an idle turn has one, and an agent can end\na turn without saying why, as when the turn failed."
 				}
 			},
 			"required": [
@@ -5766,7 +6427,7 @@
 			"type": "object"
 		},
 		"TurnRunning": {
-			"description": "A turn runs in the session. M-0001 has no prompt queue, so a prompt waits\nuntil the turn ends or is cancelled (D-0086).",
+			"description": "A turn runs in the session. Only a host from before the prompt queue refuses\na prompt for it (D-0086). A later one keeps the prompt in the queue (T-0021).",
 			"properties": {
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -6117,6 +6778,44 @@
 				{
 					"allOf": [
 						{
+							"$ref": "#/$defs/QueuedPromptUpdate"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "session/queuedPrompt"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A prompt joined the queue, or its content changed."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/QueueUpdate"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "session/queue"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A prompt was removed from the queue, the order changed, or the queue paused or goes on."
+				},
+				{
+					"allOf": [
+						{
 							"$ref": "#/$defs/SessionSnapshot"
 						},
 						{
@@ -6341,6 +7040,8 @@
 									"session/turn",
 									"session/permissionRequest",
 									"session/question",
+									"session/queuedPrompt",
+									"session/queue",
 									"session/snapshot",
 									"index/session",
 									"index/sessionRemoved",
@@ -6604,6 +7305,66 @@
 			},
 			"params": {
 				"$ref": "#/$defs/QuestionAnswerParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"queue/continue": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/QueueContinueError"
+			},
+			"params": {
+				"$ref": "#/$defs/SessionParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"queue/edit": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/QueueEditError"
+			},
+			"params": {
+				"$ref": "#/$defs/QueueEditParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"queue/move": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/QueueMoveError"
+			},
+			"params": {
+				"$ref": "#/$defs/QueueMoveParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"queue/remove": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/QueueRemoveError"
+			},
+			"params": {
+				"$ref": "#/$defs/QueuedPromptParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"queue/send_now": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/QueueSendNowError"
+			},
+			"params": {
+				"$ref": "#/$defs/QueuedPromptParameters"
 			},
 			"result": {
 				"type": "null"

@@ -10,6 +10,7 @@ use crate::HostSessions;
 use crate::HostStopError;
 use crate::ImageIdentifier;
 use crate::ImageMediaType;
+use crate::MessageIdentifier;
 use crate::NoCommonVersion;
 use crate::PermissionAnswerError;
 use crate::PermissionOptionIdentifier;
@@ -24,6 +25,11 @@ use crate::ProtocolVersion;
 use crate::QuestionAnswerError;
 use crate::QuestionIdentifier;
 use crate::QuestionStatus;
+use crate::QueueContinueError;
+use crate::QueueEditError;
+use crate::QueueMoveError;
+use crate::QueueRemoveError;
+use crate::QueueSendNowError;
 use crate::SessionBringBackError;
 use crate::SessionCancelError;
 use crate::SessionCloseError;
@@ -210,6 +216,7 @@ fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() 
 fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestResult {
 	let session = samples::session_identifier;
 	let turn_running = reason::TurnRunning { session: session() };
+	let queue_full = reason::QueueFull { session: session(), maximum: 20 };
 	let option_not_found = reason::ConfigurationOptionNotFound { session: session(), option: configuration_option() };
 	let value_invalid = reason::ConfigurationOptionValueInvalid { session: session(), option: configuration_option() };
 
@@ -217,6 +224,7 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 		(SessionPromptError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
 		(SessionPromptError::from(session_not_open()), error_code::SESSION_NOT_OPEN, "sessionNotOpen"),
 		(SessionPromptError::from(turn_running), error_code::TURN_RUNNING, "turnRunning"),
+		(SessionPromptError::from(queue_full), error_code::QUEUE_FULL, "queueFull"),
 		(SessionPromptError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
 	])?;
 
@@ -282,6 +290,63 @@ fn every_error_of_an_image_comes_back_the_same() -> TestResult {
 	assert_errors_round_trip(vec![
 		(SessionReadImageError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
 		(SessionReadImageError::from(not_found), error_code::IMAGE_NOT_FOUND, "imageNotFound"),
+	])?;
+
+	return Ok(());
+}
+
+#[test]
+fn every_error_of_the_queue_methods_comes_back_the_same() -> TestResult {
+	let session = samples::session_identifier;
+	let message = MessageIdentifier::new("message-3");
+	let not_found = || return reason::QueuedPromptNotFound { session: session(), message: message.clone() };
+	let image_not_found = reason::ImageNotFound { session: session(), image: ImageIdentifier::new("image-0") };
+	let too_large = reason::PromptTooLarge { length: 30, maximum: 20 };
+	let not_taken = || return reason::ImagesNotTaken { agent: AgentIdentifier::new("pi"), model: None };
+	let type_not_taken = || {
+		return reason::ImageTypeNotTaken {
+			position: 1,
+			media_type: ImageMediaType::Gif,
+			media_types: vec![ImageMediaType::Png],
+		};
+	};
+
+	assert_errors_round_trip(vec![
+		(QueueEditError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(QueueEditError::from(not_found()), error_code::QUEUED_PROMPT_NOT_FOUND, "queuedPromptNotFound"),
+		(QueueEditError::from(image_not_found), error_code::IMAGE_NOT_FOUND, "imageNotFound"),
+		(QueueEditError::from(too_large), error_code::PROMPT_TOO_LARGE, "promptTooLarge"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(QueueRemoveError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(QueueRemoveError::from(not_found()), error_code::QUEUED_PROMPT_NOT_FOUND, "queuedPromptNotFound"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(QueueMoveError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(QueueMoveError::from(not_found()), error_code::QUEUED_PROMPT_NOT_FOUND, "queuedPromptNotFound"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(QueueSendNowError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(QueueSendNowError::from(session_not_open()), error_code::SESSION_NOT_OPEN, "sessionNotOpen"),
+		(QueueSendNowError::from(not_found()), error_code::QUEUED_PROMPT_NOT_FOUND, "queuedPromptNotFound"),
+		(QueueSendNowError::from(folder_missing()), error_code::PROJECT_FOLDER_MISSING, "projectFolderMissing"),
+		(QueueSendNowError::from(not_ready()), error_code::AGENT_NOT_READY, "agentNotReady"),
+		(QueueSendNowError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
+		(QueueSendNowError::from(not_taken()), error_code::IMAGES_NOT_TAKEN, "imagesNotTaken"),
+		(QueueSendNowError::from(type_not_taken()), error_code::IMAGE_TYPE_NOT_TAKEN, "imageTypeNotTaken"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(QueueContinueError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(QueueContinueError::from(session_not_open()), error_code::SESSION_NOT_OPEN, "sessionNotOpen"),
+		(QueueContinueError::from(folder_missing()), error_code::PROJECT_FOLDER_MISSING, "projectFolderMissing"),
+		(QueueContinueError::from(not_ready()), error_code::AGENT_NOT_READY, "agentNotReady"),
+		(QueueContinueError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
+		(QueueContinueError::from(not_taken()), error_code::IMAGES_NOT_TAKEN, "imagesNotTaken"),
+		(QueueContinueError::from(type_not_taken()), error_code::IMAGE_TYPE_NOT_TAKEN, "imageTypeNotTaken"),
 	])?;
 
 	return Ok(());

@@ -8,6 +8,7 @@ mod framing;
 mod image;
 mod location;
 mod method_error;
+mod queue;
 mod round_trip;
 mod samples;
 mod schema;

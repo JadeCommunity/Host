@@ -52,7 +52,7 @@ pub const SESSION_NOT_FOUND: i64 = -32010;
 /// The session is not open, so no agent runs it.
 pub const SESSION_NOT_OPEN: i64 = -32011;
 
-/// A turn is running in the session.
+/// A turn is running in the session. Only a host without a queue answers so.
 pub const TURN_RUNNING: i64 = -32012;
 
 /// No project has the identifier.
@@ -138,3 +138,9 @@ pub const PROMPT_TOO_LARGE: i64 = -32039;
 
 /// The session has no image with the identifier.
 pub const IMAGE_NOT_FOUND: i64 = -32040;
+
+/// The queue of the session does not have the prompt.
+pub const QUEUED_PROMPT_NOT_FOUND: i64 = -32041;
+
+/// The queue of the session has as many prompts as it takes.
+pub const QUEUE_FULL: i64 = -32042;

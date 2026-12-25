@@ -69,6 +69,7 @@ use crate::ProjectRemoved;
 use crate::ProjectsSnapshot;
 use crate::PromptContent;
 use crate::PromptImage;
+use crate::PromptQueue;
 use crate::ProposedChange;
 use crate::ProposedText;
 use crate::Question;
@@ -79,6 +80,12 @@ use crate::QuestionOption;
 use crate::QuestionOptionIdentifier;
 use crate::QuestionStatus;
 use crate::QuestionUpdate;
+use crate::QueuePause;
+use crate::QueueUpdate;
+use crate::QueuedContent;
+use crate::QueuedImage;
+use crate::QueuedPrompt;
+use crate::QueuedPromptUpdate;
 use crate::SelectControl;
 use crate::SelectValue;
 use crate::Session;
@@ -174,6 +181,33 @@ pub fn prompt() -> Vec<PromptContent> {
 		PromptContent::Text(TextContent::new("List the files")),
 		PromptContent::Image(prompt_image()),
 		PromptContent::Unknown(unknown_variant("mention")),
+	];
+}
+
+pub fn queue_pauses() -> Vec<QueuePause> {
+	return vec![
+		QueuePause::TurnNotFinished,
+		QueuePause::HostStopped,
+		QueuePause::ImagesNotTaken,
+		QueuePause::NotReadable,
+		QueuePause::Unknown("addedLater".to_owned()),
+	];
+}
+
+pub fn prompt_queue() -> PromptQueue {
+	let prompts = ["message-3", "message-4"].map(|message| {
+		return QueuedPrompt { message: MessageIdentifier::new(message), content: content_blocks() };
+	});
+
+	return PromptQueue { prompts: prompts.into(), paused: Some(QueuePause::TurnNotFinished) };
+}
+
+/// The new content of a prompt that waits.
+pub fn queued_contents() -> Vec<QueuedContent> {
+	return vec![
+		QueuedContent::Text(TextContent::new("List the folders")),
+		QueuedContent::Image(QueuedImage { image: ImageIdentifier::new("image-0") }),
+		QueuedContent::Unknown(unknown_variant("mention")),
 	];
 }
 
@@ -791,6 +825,7 @@ pub fn session_snapshot() -> SessionSnapshot {
 		turn_times: turn_times(),
 		permission_requests: permission_requests(),
 		questions: questions(),
+		queue: prompt_queue(),
 	};
 }
 
@@ -954,6 +989,20 @@ pub fn updates() -> Vec<Update> {
 			answer: question.answer,
 			answered_by: question.answered_by,
 		});
+	}));
+
+	updates.extend(prompt_queue().prompts.into_iter().map(|prompt| {
+		return Update::SessionQueuedPrompt(QueuedPromptUpdate {
+			session: session(),
+			message: prompt.message,
+			content: prompt.content,
+		});
+	}));
+
+	updates.extend(queue_pauses().into_iter().map(Some).chain([None]).map(|paused| {
+		let prompts = vec![MessageIdentifier::new("message-4"), MessageIdentifier::new("message-3")];
+
+		return Update::SessionQueue(QueueUpdate { session: session(), prompts, paused });
 	}));
 
 	updates.extend([

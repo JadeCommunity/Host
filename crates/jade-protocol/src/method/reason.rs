@@ -8,6 +8,7 @@ use crate::ConfigurationOptionIdentifier;
 use crate::HostSessions;
 use crate::ImageIdentifier;
 use crate::ImageMediaType;
+use crate::MessageIdentifier;
 use crate::PermissionOptionIdentifier;
 use crate::PermissionRequestIdentifier;
 use crate::PermissionRequestStatus;
@@ -69,8 +70,8 @@ impl SessionNotOpen {
 	pub const CODE: i64 = error_code::SESSION_NOT_OPEN;
 }
 
-/// A turn runs in the session. M-0001 has no prompt queue, so a prompt waits
-/// until the turn ends or is cancelled (D-0086).
+/// A turn runs in the session. Only a host from before the prompt queue refuses
+/// a prompt for it (D-0086). A later one keeps the prompt in the queue (T-0021).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]
 #[error("a turn is running in the session {session}")]
@@ -296,6 +297,36 @@ pub struct ImageNotFound {
 
 impl ImageNotFound {
 	pub const CODE: i64 = error_code::IMAGE_NOT_FOUND;
+}
+
+/// The queue of the session does not have the prompt. Its turn started, or
+/// somebody removed it, or it never waited (T-0021).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the prompt {message} does not wait in the queue of the session {session}")]
+pub struct QueuedPromptNotFound {
+	pub session: SessionIdentifier,
+	pub message: MessageIdentifier,
+}
+
+impl QueuedPromptNotFound {
+	pub const CODE: i64 = error_code::QUEUED_PROMPT_NOT_FOUND;
+}
+
+/// The queue of the session takes no more prompts. The person can send this one
+/// when a prompt left the queue (T-0021).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the queue of the session {session} is full, with {maximum} prompts")]
+pub struct QueueFull {
+	pub session: SessionIdentifier,
+
+	/// How many prompts can wait.
+	pub maximum: usize,
+}
+
+impl QueueFull {
+	pub const CODE: i64 = error_code::QUEUE_FULL;
 }
 
 /// The session has no configuration option with the identifier.
