@@ -229,7 +229,7 @@ impl Manifest {
 }
 
 /// Checks the path of a file of the plugin, which is the value of `key`.
-fn validate_file(key: &str, file: &Path) -> Result<(), ManifestError> {
+pub(super) fn validate_file(key: &str, file: &Path) -> Result<(), ManifestError> {
 	let inside = file.components().all(|part| return matches!(part, Component::Normal(_)));
 
 	if file.as_os_str().is_empty() || !inside {

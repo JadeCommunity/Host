@@ -1,7 +1,10 @@
+use super::agent_files::FILES_FOLDER;
 use super::error::ManifestError;
+use super::manifest::validate_file;
 use crate::configuration::is_valid_variable_name;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// An agent that a plugin declares in its manifest, with the fields of D-0044.
 ///
@@ -19,9 +22,15 @@ pub struct AgentDeclaration {
 	/// The program to run. The host searches its PATH when it has no slash.
 	pub program: String,
 
-	/// Arguments for the program.
+	/// Arguments for the program. `{files}` in one stands for the folder that has
+	/// the [`files`](Self::files). Once the plugin loaded, its path is there.
 	#[serde(default)]
 	pub arguments: Vec<String>,
+
+	/// Files of the plugin that the program reads, as paths inside the plugin's
+	/// folder.
+	#[serde(default)]
+	pub files: Vec<PathBuf>,
 
 	/// Environment variables for this agent only.
 	#[serde(default)]
@@ -55,6 +64,17 @@ impl AgentDeclaration {
 
 		for name in self.environment.keys() {
 			validate_variable_name(&format!("agents[{index}].environment.{name}"), name)?;
+		}
+
+		for (position, file) in self.files.iter().enumerate() {
+			validate_file(&format!("agents[{index}].files[{position}]"), file)?;
+		}
+
+		if self.files.is_empty() && self.arguments.iter().any(|argument| return argument.contains(FILES_FOLDER)) {
+			return Err(ManifestError::invalid(
+				format!("agents[{index}].arguments"),
+				format!("{FILES_FOLDER} stands for the folder of the files, and the agent has no files"),
+			));
 		}
 
 		if let Some(variable) = &self.configuration_variable {

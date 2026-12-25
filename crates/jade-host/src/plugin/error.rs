@@ -67,6 +67,20 @@ pub enum LoadError {
 		source: io::Error,
 	},
 
+	/// A file that an agent names could not be read, or not be written for the
+	/// agent.
+	#[error("cannot give the agent its file {}: {source}", path.display())]
+	AgentFile {
+		path: PathBuf,
+		#[source]
+		source: io::Error,
+	},
+
+	/// The host was started without a folder for the files of the agents of
+	/// default plugins.
+	#[error("this host has no folder for the files of an agent")]
+	NoFolderForAgentFiles,
+
 	/// The host was started without the runner of plugins in JavaScript.
 	#[error("this host does not run plugins with a server in JavaScript")]
 	NoRunner,

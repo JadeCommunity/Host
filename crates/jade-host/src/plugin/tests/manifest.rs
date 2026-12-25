@@ -169,3 +169,13 @@ fn host_api_of_every_patch_is_supported_and_of_another_series_is_not() {
 	assert!(["0.7.0", "0.7.7"].into_iter().all(supports));
 	assert!(!["0.6.0", "0.8.0", "1.7.0", "0.7.0-beta.1"].into_iter().any(supports));
 }
+
+#[test]
+fn manifest_refuses_files_outside_of_the_plugin_and_their_folder_without_any() {
+	let agent = "[[agents]]\nidentifier = \"a\"\nname = \"A\"\nprogram = \"a\"\n";
+	let outside = parse(&minimal(&format!("{agent}files = [\"../a.js\"]\n")));
+	let none = parse(&minimal(&format!("{agent}arguments = [\"{{files}}/a.js\"]\n")));
+
+	assert!(matches!(outside, Err(ManifestError::Invalid { ref key, .. }) if key == "agents[0].files[0]"));
+	assert!(matches!(none, Err(ManifestError::Invalid { ref key, .. }) if key == "agents[0].arguments"));
+}

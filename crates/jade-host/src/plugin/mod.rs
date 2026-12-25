@@ -52,6 +52,7 @@ pub use self::source::PluginOrigin;
 pub mod bindings;
 
 mod agent;
+mod agent_files;
 mod driver;
 mod epoch;
 mod error;
