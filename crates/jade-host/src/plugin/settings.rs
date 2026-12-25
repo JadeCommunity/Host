@@ -252,7 +252,7 @@ impl PluginSettings {
 			return None;
 		};
 
-		let AgentLaunch { program, environment, .. } = AgentLaunch::new(agent, &self.standard());
+		let AgentLaunch { program, environment, .. } = AgentLaunch::new(agent, &self.standard(), &[], &BTreeMap::new());
 
 		return Some(AgentProgram { name: agent.program.clone(), program, environment });
 	}
@@ -303,33 +303,11 @@ pub struct AgentLaunch {
 
 impl AgentLaunch {
 	/// Works out what starts `agent`, from its declaration and the standard
-	/// settings of its plugin.
+	/// settings of its plugin. The arguments and the variables that the driver
+	/// returned for one run, a session or the listing of the models, go between
+	/// those of the manifest and those of the person (D-0085).
 	#[must_use]
-	pub fn new(agent: &AgentDeclaration, standard: &StandardSettings) -> Self {
-		let mut arguments = agent.arguments.clone();
-		arguments.extend(standard.arguments.iter().cloned());
-
-		let mut environment = agent.environment.clone();
-		environment.extend(
-			standard
-				.environment
-				.iter()
-				.map(|(name, value)| return (name.clone(), value.clone())),
-		);
-
-		return Self {
-			program: standard.program.clone().unwrap_or_else(|| return agent.program.clone()),
-			arguments,
-			environment,
-		};
-	}
-
-	/// Works out what starts `agent` for one run of its driver: a session, or
-	/// the listing of its models. The arguments and the variables that the
-	/// driver returned for the run go between those of the manifest and those
-	/// of the person (D-0085).
-	#[must_use]
-	pub fn for_driver(
+	pub fn new(
 		agent: &AgentDeclaration,
 		standard: &StandardSettings,
 		driver_arguments: &[String],

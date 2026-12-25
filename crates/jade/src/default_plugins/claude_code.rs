@@ -196,7 +196,9 @@ async fn claude_code_lists_its_models_and_its_permission_modes() {
 	let plugin = claude_code(&host);
 
 	let listing = within(plugin.list_models(AGENT)).await.expect("the driver gives the listing");
-	let launch = plugin.listing_launch(AGENT, &listing).expect("the plugin declares the agent");
+	let launch = plugin
+		.driver_launch(AGENT, &listing.arguments, &listing.environment)
+		.expect("the plugin declares the agent");
 
 	assert_eq!(launch.program, "claude");
 	assert!(launch.arguments.contains(&"--no-session-persistence".to_owned()), "{:?}", launch.arguments);

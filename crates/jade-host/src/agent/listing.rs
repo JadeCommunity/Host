@@ -93,7 +93,9 @@ pub async fn list_models(
 	};
 
 	let listing = plugin.list_models(agent).await?;
-	let launch = plugin.listing_launch(agent, &listing).ok_or(ListingError::UnknownAgent)?;
+	let launch = plugin
+		.driver_launch(agent, &listing.arguments, &listing.environment)
+		.ok_or(ListingError::UnknownAgent)?;
 
 	// One directory to create, which takes no time worth a blocking thread.
 	std::fs::create_dir_all(&options.folder).map_err(ListingError::Start)?;

@@ -203,7 +203,9 @@ async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 		.expect("the call ends in time")
 		.expect("the driver gives the listing");
 
-	let launch = plugin.listing_launch("pi", &listing).expect("the plugin declares the agent");
+	let launch = plugin
+		.driver_launch("pi", &listing.arguments, &listing.environment)
+		.expect("the plugin declares the agent");
 
 	assert_eq!(launch.program, "pi");
 	assert_eq!(launch.arguments, ["--mode", "rpc", "--no-session"]);

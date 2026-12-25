@@ -352,7 +352,9 @@ async fn agent_models_listing_starts_the_agent_of_the_manifest_with_what_the_dri
 	let plugin = driver(&host);
 
 	let listing = within(plugin.list_models("test")).await.expect("the call works");
-	let launch = plugin.listing_launch("test", &listing).expect("the plugin declares the agent");
+	let launch = plugin
+		.driver_launch("test", &listing.arguments, &listing.environment)
+		.expect("the plugin declares the agent");
 
 	assert_eq!(launch.program, "test-agent");
 	assert_eq!(launch.arguments, ["--list", "test"]);

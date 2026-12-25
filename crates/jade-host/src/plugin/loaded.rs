@@ -199,29 +199,27 @@ impl Plugin {
 	/// the plugin applied. Nothing when the plugin does not declare the agent.
 	#[must_use]
 	pub fn launch(&self, agent: &str) -> Option<AgentLaunch> {
+		return self.driver_launch(agent, &[], &BTreeMap::new());
+	}
+
+	/// What starts the agent with this identifier for one run of the driver, a
+	/// session or the listing of the models, with the `arguments` and the
+	/// `environment` that the driver returned for it. Nothing when the plugin does
+	/// not declare the agent.
+	#[must_use]
+	pub fn driver_launch(
+		&self,
+		agent: &str,
+		arguments: &[String],
+		environment: &BTreeMap<String, String>,
+	) -> Option<AgentLaunch> {
 		let declaration = self
 			.manifest
 			.agents
 			.iter()
 			.find(|declaration| return declaration.identifier == agent)?;
 
-		return Some(AgentLaunch::new(declaration, &self.settings().standard()));
-	}
-
-	/// What starts the agent with this identifier for one session, with what
-	/// the driver returned for it in `session` (see [`AgentLaunch::for_driver`]).
-	/// Nothing when the plugin does not declare the agent.
-	#[must_use]
-	pub fn session_launch(&self, agent: &str, session: &SessionLaunch) -> Option<AgentLaunch> {
-		return self.driver_launch(agent, &session.arguments, &session.environment);
-	}
-
-	/// What starts the agent with this identifier to list its models, with
-	/// what the driver returned in `listing`. Nothing when the plugin does not
-	/// declare the agent.
-	#[must_use]
-	pub fn listing_launch(&self, agent: &str, listing: &ModelListing) -> Option<AgentLaunch> {
-		return self.driver_launch(agent, &listing.arguments, &listing.environment);
+		return Some(AgentLaunch::new(declaration, &self.settings().standard(), arguments, environment));
 	}
 
 	/// Whether the plugin can drive the sessions of its agents: it has code and
@@ -427,23 +425,6 @@ impl Plugin {
 				},
 			)
 			.await;
-	}
-
-	/// What starts `agent` for one run of the driver, with `arguments` and
-	/// `environment` from the driver.
-	fn driver_launch(
-		&self,
-		agent: &str,
-		arguments: &[String],
-		environment: &BTreeMap<String, String>,
-	) -> Option<AgentLaunch> {
-		let declaration = self
-			.manifest
-			.agents
-			.iter()
-			.find(|declaration| return declaration.identifier == agent)?;
-
-		return Some(AgentLaunch::for_driver(declaration, &self.settings().standard(), arguments, environment));
 	}
 
 	/// Runs `call`, a call of `function` of the driver, in the instance of `slot`,

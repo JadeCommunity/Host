@@ -85,7 +85,7 @@ fn launch(body: &str, file: &str) -> AgentLaunch {
 	let configuration = Configuration::parse(file).expect("a valid configuration");
 	let settings = PluginSettings::resolve(&manifest, configuration.plugins.get("my-plugin"), None);
 
-	return AgentLaunch::new(&manifest.agents[0], &settings.standard());
+	return AgentLaunch::new(&manifest.agents[0], &settings.standard(), &[], &BTreeMap::new());
 }
 
 /// Resolves the settings of `body` with `file` and with `profile`, the TOML of
