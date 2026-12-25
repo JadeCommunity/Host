@@ -101,6 +101,11 @@ struct RecordState {
 	/// Whether the turn ended and the next prompt of the queue follows it. The
 	/// session works all the while.
 	goes_on: bool,
+
+	/// Whether the session settled, so its agent has nothing more to do. A prompt,
+	/// a change of an option and the person who brings the session back need it
+	/// again.
+	releases_agent: bool,
 }
 
 impl RecordState {
@@ -296,7 +301,7 @@ impl SessionRecord {
 
 	/// Marks the session as settled in the index (D-0069), at once when it does
 	/// not work, and otherwise when its turn ends and no prompt of the queue
-	/// follows.
+	/// follows. The agent leaves then.
 	pub(super) fn settle(&self) {
 		let mut state = self.lock();
 
@@ -310,6 +315,8 @@ impl SessionRecord {
 			self.change_state(&mut state, SessionState::Settled);
 		}
 
+		// The session can have settled before, and have an agent for a change of an option.
+		state.releases_agent = true;
 		drop(state);
 	}
 
@@ -325,6 +332,17 @@ impl SessionRecord {
 		}
 
 		drop(state);
+	}
+
+	/// Whether the agent of the session has nothing more to do, because the
+	/// session settled.
+	pub(super) fn releases_agent(&self) -> bool {
+		return self.lock().releases_agent;
+	}
+
+	/// The session needs its agent, also when it is settled.
+	pub(super) fn hold_agent(&self) {
+		self.lock().releases_agent = false;
 	}
 
 	/// The driver asks the person for permission or asks a question. A running
@@ -486,7 +504,13 @@ impl SessionRecord {
 			folder,
 			topic,
 			pick,
-			state: Mutex::new(RecordState { cache, asked_model: None, sent_now: None, goes_on: false }),
+			state: Mutex::new(RecordState {
+				cache,
+				asked_model: None,
+				sent_now: None,
+				goes_on: false,
+				releases_agent: false,
+			}),
 			starting: tokio::sync::Mutex::new(()),
 		};
 	}
@@ -582,6 +606,7 @@ impl SessionRecord {
 		}
 
 		state.cache.publish_together(&updates, images);
+		state.releases_agent = false;
 	}
 
 	/// The turn ended and none follows, so the session is active, or settles when
@@ -613,6 +638,8 @@ impl SessionRecord {
 	}
 
 	fn change_state(&self, state: &mut RecordState, session_state: SessionState) {
+		state.releases_agent = session_state == SessionState::Settled;
+
 		let update = self.state_update(state.cache.details(), session_state);
 
 		state.cache.publish(&update);

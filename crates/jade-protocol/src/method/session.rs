@@ -337,6 +337,9 @@ method_error! {
 ///
 /// A queue that goes on runs first. One that is paused, or pauses, stays in the
 /// settled session as it is (T-0021).
+///
+/// The agent process of a settled session ends, and the next prompt starts it
+/// again (T-0200).
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettle;
 

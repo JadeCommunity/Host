@@ -379,11 +379,10 @@ impl Sessions {
 			return record.images_taken(&runtime.statuses.models(&record.details().agent));
 		})?;
 
-		let run = self.start_if_needed::<SessionPromptError>(session).await?;
 		let (reply, answer) = oneshot::channel();
 
-		run.send(Request::Prompt { prompt, reply })
-			.map_err(|_| return not_open(session))?;
+		self.ask_agent::<SessionPromptError>(session, Request::Prompt { prompt, reply })
+			.await?;
 
 		return answer.await.map_err(|_| return not_open(session))?;
 	}
@@ -449,15 +448,11 @@ impl Sessions {
 		// Without the prompt, no agent starts.
 		record.check_queued(message).map_err(RequestFailure::rejected)?;
 
-		let run = self
-			.start_if_needed::<QueueSendNowError>(session)
-			.await
-			.map_err(RequestFailure::Rejected)?;
-
 		let (reply, answer) = oneshot::channel();
 
-		run.send(Request::SendNow { message: message.clone(), reply })
-			.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
+		self.ask_agent::<QueueSendNowError>(session, Request::SendNow { message: message.clone(), reply })
+			.await
+			.map_err(RequestFailure::Rejected)?;
 
 		return answer.await.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
 	}
@@ -483,15 +478,11 @@ impl Sessions {
 			return Ok(());
 		}
 
-		let run = self
-			.start_if_needed::<QueueContinueError>(session)
-			.await
-			.map_err(RequestFailure::Rejected)?;
-
 		let (reply, answer) = oneshot::channel();
 
-		run.send(Request::ContinueQueue { reply })
-			.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
+		self.ask_agent::<QueueContinueError>(session, Request::ContinueQueue { reply })
+			.await
+			.map_err(RequestFailure::Rejected)?;
 
 		return answer.await.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
 	}
@@ -555,11 +546,10 @@ impl Sessions {
 
 		let _start = self.inner.starts.begin()?;
 		let session = &parameters.session;
-		let run = self.start_if_needed::<SessionSetConfigurationOptionError>(session).await?;
 		let (reply, answer) = oneshot::channel();
+		let request = Request::Configure { option: parameters.option, value: parameters.value, reply };
 
-		run.send(Request::Configure { option: parameters.option, value: parameters.value, reply })
-			.map_err(|_| return not_open(session))?;
+		self.ask_agent::<SessionSetConfigurationOptionError>(session, request).await?;
 
 		return answer.await.map_err(|_| return not_open(session))?;
 	}
@@ -633,13 +623,16 @@ impl Sessions {
 	/// the settled session. A prompt and [`bring_back`](Self::bring_back) make it
 	/// active again.
 	///
+	/// The agent of a settled session ends, because it takes memory and has nothing
+	/// to do. The next prompt starts it again.
+	///
 	/// # Errors
 	///
 	/// Fails when no session has the identifier.
 	pub fn settle(&self, session: &SessionIdentifier) -> Result<(), SessionSettleError> {
 		let record = self.inner.record(session)?;
 
-		record.settle();
+		self.inner.settle(&record);
 
 		return Ok(());
 	}
@@ -673,7 +666,7 @@ impl Sessions {
 		let record = self.inner.record(session)?;
 
 		record.empty_queue();
-		record.settle();
+		self.inner.settle(&record);
 
 		return Ok(SessionDeleteResult { outcome: SessionDeleteOutcome::Settled });
 	}
@@ -783,6 +776,27 @@ impl Sessions {
 		return self.inner.run(session).is_some();
 	}
 
+	/// Sends `request` to the agent of a session, which starts when none runs it.
+	async fn ask_agent<E>(&self, session: &SessionIdentifier, mut request: Request) -> Result<(), E>
+	where
+		E: From<SessionNotFound> + From<SessionNotOpen> + From<ProjectFolderMissing> + From<AgentNotReady>,
+	{
+		loop {
+			let run = self.start_if_needed::<E>(session).await?;
+
+			let Err(refused) = run.send(request) else {
+				return Ok(());
+			};
+
+			// An agent that leaves takes nothing more, and the next one gets the request.
+			if !run.is_leaving() {
+				return Err(not_open(session).into());
+			}
+
+			request = refused;
+		}
+	}
+
 	/// The agent that runs a session, which starts when none runs it.
 	async fn start_if_needed<E>(&self, session: &SessionIdentifier) -> Result<RunHandle, E>
 	where
@@ -792,8 +806,13 @@ impl Sessions {
 
 		let guard = record.starting.lock().await;
 
-		if let Some(run) = self.inner.run(session) {
-			return Ok(run);
+		if let Some(mut run) = self.inner.run(session) {
+			if !run.is_leaving() {
+				return Ok(run);
+			}
+
+			// Two agents must not write the history of one session.
+			run.wait().await;
 		}
 
 		let details = record.details();
@@ -845,6 +864,7 @@ impl Sessions {
 		let plugin_failures = inner.plugin_failures(record.plugin());
 
 		record.set_error(None);
+		record.hold_agent();
 
 		if details.project.is_none()
 			&& let Err(error) = create_session_folder(record.folder())
@@ -947,6 +967,15 @@ impl AgentRuntime {
 }
 
 impl Inner {
+	/// Settles the session of `record`, and tells its agent, which leaves.
+	fn settle(&self, record: &SessionRecord) {
+		record.settle();
+
+		if let Some(run) = self.run(record.identifier()) {
+			let _ = run.send(Request::Settled);
+		}
+	}
+
 	/// Ends the agent of every other session of `plugin` that started before
 	/// the plugin lost its instance, since the plugin lost their state with it.
 	/// `message` says what failed.
