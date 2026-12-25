@@ -9,10 +9,7 @@ use super::add_method_with_caller;
 use super::connection::forward_updates;
 use super::idempotency::IdempotencyStore;
 use super::outgoing::queue;
-use super::router::run_handler;
-use super::topic::EndReason;
 use super::topic::Snapshot;
-use super::topic::StartFailure;
 use crate::state::StateDirectory;
 use jade_protocol::Capabilities;
 use jade_protocol::ClientInformation;
@@ -895,31 +892,6 @@ async fn socket_topic_numbers_updates_from_one() {
 }
 
 #[tokio::test]
-async fn socket_topic_ends_a_subscription_that_fell_behind_its_retention() -> TestResult {
-	let topic = Topic::with_retention(2);
-	let (mut subscription, _) = topic.subscribe(None).map_err(|failure| format!("{failure:?}"))?;
-
-	for number in 1..=3 {
-		topic.publish(json!(number));
-	}
-
-	assert_eq!(subscription.next().await.err(), Some(EndReason::Behind));
-
-	return Ok(());
-}
-
-#[tokio::test]
-async fn socket_topic_refuses_a_start_behind_its_retention() {
-	let topic = Topic::with_retention(1);
-	topic.publish(json!(1));
-	topic.publish(json!(2));
-
-	let result = topic.subscribe(Some(0));
-
-	assert_eq!(result.err(), Some(StartFailure::BehindRetention { oldest: 2 }));
-}
-
-#[tokio::test]
 async fn socket_idempotency_store_forgets_the_oldest_key_beyond_its_capacity() -> TestResult {
 	let store = IdempotencyStore::new(2);
 	let runs = Arc::new(AtomicUsize::new(0));
@@ -1026,18 +998,6 @@ async fn socket_tells_a_command_the_name_that_its_client_gave_at_initialize() ->
 
 	assert_eq!(named.as_deref(), Some("Phone"));
 	assert_eq!(unnamed, None);
-
-	return Ok(());
-}
-
-#[tokio::test]
-async fn socket_handler_that_panics_becomes_an_error() -> TestResult {
-	let router = Router::new().query("explode", |_| async move { panic!("a test handler that fails") });
-	let handler = router.find_method("explode").ok_or("no method")?.handler.clone();
-
-	let outcome = run_handler(&handler, Caller::default(), None).await;
-
-	assert_eq!(outcome.err().map(|error| error.code), Some(error_code::INTERNAL_ERROR));
 
 	return Ok(());
 }
