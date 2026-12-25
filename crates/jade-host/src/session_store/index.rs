@@ -104,13 +104,9 @@ impl SessionIndex {
 	}
 
 	fn snapshot(&self) -> Snapshot {
-		let sessions = self.lock();
+		let SessionListResult { sessions, sequence } = self.list();
 
-		let payload = Payload::from(&Update::IndexSnapshot(IndexSnapshot { sessions: sessions.clone() }));
-		let sequence = self.topic.latest_sequence();
-		drop(sessions);
-
-		return Snapshot { sequence, payload };
+		return Snapshot { sequence, payload: Payload::from(&Update::IndexSnapshot(IndexSnapshot { sessions })) };
 	}
 
 	fn lock(&self) -> MutexGuard<'_, Vec<Session>> {
