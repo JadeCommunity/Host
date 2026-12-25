@@ -100,6 +100,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 		tool_call: ToolCallIdentifier::new("read"),
 		parent: Some(ToolCallIdentifier::new("script")),
 		title: Some("Read a file".to_owned()),
+		command: None,
 		category: None,
 		status: None,
 		content: None,
@@ -111,6 +112,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 		tool_call: ToolCallIdentifier::new("read"),
 		parent: None,
 		title: None,
+		command: None,
 		category: None,
 		status: Some(ToolCallStatus::Completed),
 		content: None,
@@ -125,6 +127,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 
 	assert_eq!(tool_call.parent, Some(ToolCallIdentifier::new("script")));
 	assert_eq!(tool_call.title, "Read a file");
+	assert_eq!(tool_call.command, None);
 	assert_eq!(tool_call.category, ToolCallCategory::Other);
 	assert_eq!(tool_call.status, ToolCallStatus::Completed);
 }

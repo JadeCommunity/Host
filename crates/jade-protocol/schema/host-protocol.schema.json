@@ -6086,6 +6086,17 @@
 				"category": {
 					"$ref": "#/$defs/ToolCallCategory"
 				},
+				"command": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ToolCallCommand"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The command that the tool call runs. Left out for a tool that runs none, and\nwhen the plugin does not say it."
+				},
 				"content": {
 					"description": "What the tool call produced, such as the output of a command.",
 					"items": {
@@ -6195,6 +6206,35 @@
 			],
 			"description": "What a tool call does, so that a client can pick an icon for it. ACP calls it the kind of a tool call, and the member `kind` already names the kind of an update."
 		},
+		"ToolCallCommand": {
+			"description": "The command that a tool call runs, as the agent gave it to the shell, and what\nthe agent says about it (T-0201).",
+			"properties": {
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of `text`, because the command\nis longer than what a tool call carries. Left out when it is whole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"description": {
+					"description": "What the agent says that the command does, as plain text. Nothing checked\nit. Left out when the agent says nothing.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"text": {
+					"description": "Every line of the command.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
+			],
+			"type": "object"
+		},
 		"ToolCallIdentifier": {
 			"description": "The identifier of a tool call, unique inside its session.",
 			"type": "string"
@@ -6238,7 +6278,7 @@
 			"description": "How far a tool call got."
 		},
 		"ToolCallUpdate": {
-			"description": "The update of kind `session/toolCall`: adds a tool call, or changes one\n(D-0040). The first update of an identifier adds the tool call.\n\nA field left out stays as it was. On a new tool call it takes its default:\nno parent, an empty title, the category `other`, the status `pending`, and no\ncontent or locations. A field given replaces the old value.",
+			"description": "The update of kind `session/toolCall`: adds a tool call, or changes one\n(D-0040). The first update of an identifier adds the tool call.\n\nA field left out stays as it was. On a new tool call it takes its default:\nno parent, an empty title, no command, the category `other`, the status\n`pending`, and no content or locations. A field given replaces the old value.",
 			"properties": {
 				"category": {
 					"anyOf": [
@@ -6249,6 +6289,17 @@
 							"type": "null"
 						}
 					]
+				},
+				"command": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ToolCallCommand"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The command that the tool call runs. The host shortens a long one."
 				},
 				"content": {
 					"items": {
