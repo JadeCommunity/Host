@@ -1,4 +1,3 @@
-use crate::agent::ProjectFolders;
 use crate::agent::identifier::now;
 use crate::agent::identifier::random_identifier;
 use crate::session_store::RequestFailure;
@@ -207,12 +206,6 @@ impl Projects {
 		// The guard protects no data, only the order of writes and
 		// publications.
 		return self.changes.lock().unwrap_or_else(PoisonError::into_inner);
-	}
-}
-
-impl ProjectFolders for Projects {
-	fn folder(&self, project: &ProjectIdentifier) -> Option<PathBuf> {
-		return self.store.project(project).ok().flatten().map(|project| return project.folder);
 	}
 }
 

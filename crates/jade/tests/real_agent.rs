@@ -37,6 +37,7 @@ use jade_host::plugin::PluginLimits;
 use jade_host::plugin::PluginOptions;
 use jade_host::session_store::DATABASE_FILE_NAME;
 use jade_host::session_store::SessionStore;
+use jade_host::session_store::StoredProject;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
@@ -56,11 +57,11 @@ use jade_protocol::ProjectIdentifier;
 use jade_protocol::SUBSCRIBE_METHOD;
 use jade_protocol::Session;
 use jade_protocol::StopReason;
+use jade_protocol::Timestamp;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -709,9 +710,18 @@ impl Host {
 		)
 		.expect("the default plugins load");
 
-		let projects = BTreeMap::from([(ProjectIdentifier::new("real"), project)]);
 		let state = StateDirectory::open(directory.path().join("state")).expect("the state directory");
 		let store = SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store");
+
+		let identifier = ProjectIdentifier::new("real");
+
+		// The host that restarts finds the project in the database.
+		if store.project(&identifier).expect("the store reads").is_none() {
+			let project =
+				StoredProject { identifier, name: "real".to_owned(), folder: project, created_at: Timestamp(1) };
+
+			store.insert_project(&project).expect("the project is added");
+		}
 
 		let plugins = Arc::new(plugins);
 		let environment = Arc::new(environment);
@@ -722,7 +732,6 @@ impl Host {
 			plugins,
 			environment,
 			statuses.clone(),
-			Arc::new(projects),
 			state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
 			SessionOptions::default(),
 			Arc::new(store),
