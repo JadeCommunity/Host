@@ -158,6 +158,6 @@ fn host_api_of_every_patch_is_supported_and_of_another_series_is_not() {
 		return manifest.targets_supported_host_api();
 	};
 
-	assert!(["0.6.0", "0.6.7", "0.7.0", "0.7.7"].into_iter().all(supports));
-	assert!(!["0.5.0", "0.8.0", "1.7.0", "0.7.0-beta.1"].into_iter().any(supports));
+	assert!(["0.7.0", "0.7.7"].into_iter().all(supports));
+	assert!(!["0.6.0", "0.8.0", "1.7.0", "0.7.0-beta.1"].into_iter().any(supports));
 }

@@ -14,11 +14,7 @@ pub const MANIFEST_FILE_NAME: &str = "plugin.toml";
 
 /// The series of the host API that the host supports, as `(major, minor)`.
 /// Every patch version of a series is supported (D-0032).
-///
-/// A plugin of 0.6 is one in JavaScript, whose answer to a line of a listing the
-/// runner still takes. A component of 0.6 exports interfaces of that version and
-/// does not load.
-pub const SUPPORTED_HOST_API: &[(u64, u64)] = &[(0, 6), (0, 7)];
+pub const SUPPORTED_HOST_API: &[(u64, u64)] = &[(0, 7)];
 
 /// A host interface that a plugin can import (D-0034).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
