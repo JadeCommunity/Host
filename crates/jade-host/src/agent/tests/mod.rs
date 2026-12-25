@@ -11,6 +11,7 @@ mod permission;
 pub mod pictures;
 mod plan;
 mod plugin_limit;
+mod prompt_queue;
 pub mod script;
 mod server;
 mod stopping;

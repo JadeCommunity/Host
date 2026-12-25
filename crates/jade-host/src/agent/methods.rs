@@ -10,6 +10,11 @@ use jade_protocol::SessionIdentifier;
 use jade_protocol::method::NoError;
 use jade_protocol::method::PermissionAnswer;
 use jade_protocol::method::QuestionAnswer;
+use jade_protocol::method::QueueContinue;
+use jade_protocol::method::QueueEdit;
+use jade_protocol::method::QueueMove;
+use jade_protocol::method::QueueRemove;
+use jade_protocol::method::QueueSendNow;
 use jade_protocol::method::SessionBringBack;
 use jade_protocol::method::SessionCancel;
 use jade_protocol::method::SessionClose;
@@ -28,8 +33,10 @@ use jade_protocol::method::SessionSettle;
 /// The methods are `session/list`, `session/create`, `session/open`,
 /// `session/close`, `session/prompt`, `session/read_image`, `session/cancel`,
 /// `session/set_config_option`, `session/settle`, `session/bring_back`,
-/// `session/delete`, `permission/answer` and `question/answer`. The topic of a session is
-/// `session/<identifier>`, and the topic of the index is `index`.
+/// `session/delete`, `queue/edit`, `queue/remove`, `queue/move`,
+/// `queue/send_now`, `queue/continue`, `permission/answer` and
+/// `question/answer`. The topic of a session is `session/<identifier>`, and the
+/// topic of the index is `index`.
 #[must_use]
 pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	let topics = sessions.clone();
@@ -53,6 +60,8 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	let router = add_method::<SessionPrompt, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.prompt(&parameters.session, parameters.prompt).await };
 	});
+
+	let router = add_queue_methods(router, sessions);
 
 	let router = add_method::<SessionReadImage, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.read_image(&parameters) };
@@ -93,6 +102,29 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 		.topic_family(SESSION_TOPIC_PREFIX, move |identifier| {
 			return topics.topic(&SessionIdentifier::new(identifier));
 		});
+}
+
+/// Adds the methods of the queues of the sessions (T-0021).
+fn add_queue_methods(router: Router, sessions: &Sessions) -> Router {
+	let router = add_method::<QueueEdit, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.edit_queued_prompt(&parameters) };
+	});
+
+	let router = add_method::<QueueRemove, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.remove_queued_prompt(&parameters) };
+	});
+
+	let router = add_method::<QueueMove, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.move_queued_prompt(&parameters) };
+	});
+
+	let router = add_method::<QueueSendNow, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.send_now(&parameters).await };
+	});
+
+	return add_method::<QueueContinue, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.continue_queue(&parameters.session).await };
+	});
 }
 
 /// The client that answers an ask, by the name it gave (D-0097).

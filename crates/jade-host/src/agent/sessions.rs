@@ -42,6 +42,14 @@ use jade_protocol::PromptContent;
 use jade_protocol::PromptImage;
 use jade_protocol::QuestionAnswerError;
 use jade_protocol::QuestionAnswerParameters;
+use jade_protocol::QueueContinueError;
+use jade_protocol::QueueEditError;
+use jade_protocol::QueueEditParameters;
+use jade_protocol::QueueMoveError;
+use jade_protocol::QueueMoveParameters;
+use jade_protocol::QueueRemoveError;
+use jade_protocol::QueueSendNowError;
+use jade_protocol::QueuedPromptParameters;
 use jade_protocol::Session;
 use jade_protocol::SessionBringBackError;
 use jade_protocol::SessionCancelError;
@@ -346,13 +354,17 @@ impl Sessions {
 	/// it again, empty. The host chose that folder, so the person could not
 	/// bring it back, and the agent finds its own history by the same path.
 	///
+	/// While a turn runs, the prompt waits in the queue of the session (T-0021).
+	/// Without a turn it goes at once, also when others wait in a paused queue: the
+	/// person writes it knowing how the last turn ended, and those were written
+	/// before.
+	///
 	/// # Errors
 	///
 	/// Fails when no session has the identifier, when the folder of its project
-	/// is gone, when its agent cannot start, when a turn runs, since M-0001 has
-	/// no prompt queue (D-0086), when the host does not take an image or the
-	/// length of the prompt (T-0022), and when the host stops. An image fails the
-	/// prompt before the agent starts.
+	/// is gone, when its agent cannot start, when the queue is full, when the host
+	/// does not take an image or the length of the prompt (T-0022), and when the
+	/// host stops. An image fails the prompt before the agent starts.
 	pub async fn prompt(
 		&self,
 		session: &SessionIdentifier,
@@ -372,13 +384,119 @@ impl Sessions {
 		run.send(Request::Prompt { prompt, reply })
 			.map_err(|_| return not_open(session))?;
 
-		let message = answer.await.map_err(|_| return not_open(session))??;
-
-		return Ok(SessionPromptResult { message, queued: false });
+		return answer.await.map_err(|_| return not_open(session))?;
 	}
 
-	/// The bytes of an image of the transcript of a session, which only names it
-	/// (T-0022).
+	/// Replaces the content of a prompt that waits in the queue of a session
+	/// (T-0021).
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier, when the queue does not have the
+	/// prompt, when the prompt does not have one of the images, and when the new
+	/// content is too long.
+	pub fn edit_queued_prompt(&self, parameters: &QueueEditParameters) -> Result<(), QueueEditError> {
+		return self.inner.record(&parameters.session)?.edit_queued_prompt(parameters);
+	}
+
+	/// Removes a prompt from the queue of a session, with its images.
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier, and when the queue does not have
+	/// the prompt.
+	pub fn remove_queued_prompt(&self, parameters: &QueuedPromptParameters) -> Result<(), QueueRemoveError> {
+		let QueuedPromptParameters { session, message } = parameters;
+
+		self.inner.record(session)?.remove_queued_prompt(message)?;
+
+		return Ok(());
+	}
+
+	/// Moves a prompt of the queue of a session before another one, or to the
+	/// end.
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier, and when the queue does not have
+	/// one of the prompts.
+	pub fn move_queued_prompt(&self, parameters: &QueueMoveParameters) -> Result<(), QueueMoveError> {
+		self.inner.record(&parameters.session)?.move_queued_prompt(parameters)?;
+
+		return Ok(());
+	}
+
+	/// Sends a prompt of the queue before the others. A turn that runs is
+	/// cancelled first, and the prompt goes when it ended. When no agent runs the
+	/// session, the agent starts first, as for [`prompt`](Self::prompt).
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier, when the queue does not have the
+	/// prompt, when the folder of the project is gone, when the agent cannot
+	/// start, when the model does not take an image of the prompt, when the
+	/// database cannot be read, and when the host stops. The prompt stays in the
+	/// queue, and the turn goes on.
+	pub async fn send_now(&self, parameters: &QueuedPromptParameters) -> Result<(), RequestFailure<QueueSendNowError>> {
+		let QueuedPromptParameters { session, message } = parameters;
+
+		self.inner.runtime.wait().await;
+
+		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
+		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
+
+		// Without the prompt, no agent starts.
+		record.check_queued(message).map_err(RequestFailure::rejected)?;
+
+		let run = self
+			.start_if_needed::<QueueSendNowError>(session)
+			.await
+			.map_err(RequestFailure::Rejected)?;
+
+		let (reply, answer) = oneshot::channel();
+
+		run.send(Request::SendNow { message: message.clone(), reply })
+			.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
+
+		return answer.await.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
+	}
+
+	/// Lets the paused queue of a session go on. The first prompt goes at once,
+	/// and an agent starts for it when none runs, or it goes when the running turn
+	/// finished. A queue that is not paused stays as it is, and so does an empty
+	/// one.
+	///
+	/// # Errors
+	///
+	/// Fails when no session has the identifier, when the folder of the project is
+	/// gone, when the agent cannot start, when the model does not take an image of
+	/// the first prompt, when the database cannot be read, and when the host
+	/// stops. The queue stays paused.
+	pub async fn continue_queue(&self, session: &SessionIdentifier) -> Result<(), RequestFailure<QueueContinueError>> {
+		self.inner.runtime.wait().await;
+
+		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
+		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
+
+		if !record.is_queue_paused() {
+			return Ok(());
+		}
+
+		let run = self
+			.start_if_needed::<QueueContinueError>(session)
+			.await
+			.map_err(RequestFailure::Rejected)?;
+
+		let (reply, answer) = oneshot::channel();
+
+		run.send(Request::ContinueQueue { reply })
+			.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
+
+		return answer.await.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
+	}
+
+	/// The bytes of an image of the transcript or of the queue of a session, which
+	/// only name it (T-0022).
 	///
 	/// # Errors
 	///
@@ -401,8 +519,8 @@ impl Sessions {
 
 	/// Asks the agent to cancel the running turn. The permission requests and
 	/// questions that wait are cancelled at once, for every client, and the
-	/// turn ends when the driver says the agent stopped (D-0080). With no turn
-	/// running, it does nothing.
+	/// turn ends when the driver says the agent stopped (D-0080). The queue pauses
+	/// then. With no turn running, it does nothing.
 	///
 	/// # Errors
 	///
@@ -509,8 +627,10 @@ impl Sessions {
 	}
 
 	/// Marks a session as settled in the index (D-0069). When a turn runs, the
-	/// session settles when the turn ends, and its details say so until then. A
-	/// prompt and [`bring_back`](Self::bring_back) make it active again.
+	/// session settles when the turn ends, and its details say so until then. The
+	/// prompts of its queue run before that, and those of a paused queue wait in
+	/// the settled session. A prompt and [`bring_back`](Self::bring_back) make it
+	/// active again.
 	///
 	/// # Errors
 	///
@@ -542,17 +662,17 @@ impl Sessions {
 	///
 	/// No plugin of M-0001 deletes from an agent's history (D-0080), so the
 	/// agent keeps it, and the session settles instead: the result says so,
-	/// and the cache stays.
+	/// and the cache stays. The prompts that wait go, because no agent has them,
+	/// and none may run in a session that the person deleted.
 	///
 	/// # Errors
 	///
 	/// Fails when no session has the identifier.
 	pub fn delete(&self, session: &SessionIdentifier) -> Result<SessionDeleteResult, SessionDeleteError> {
-		self.settle(session).map_err(|error| {
-			return match error {
-				SessionSettleError::SessionNotFound(reason) => SessionDeleteError::SessionNotFound(reason),
-			};
-		})?;
+		let record = self.inner.record(session)?;
+
+		record.empty_queue();
+		record.settle();
 
 		return Ok(SessionDeleteResult { outcome: SessionDeleteOutcome::Settled });
 	}
@@ -612,7 +732,9 @@ impl Sessions {
 		return self.inner.record(session).ok().map(|record| return record.topic().clone());
 	}
 
-	/// The work that ends with the host (T-0158).
+	/// The work that ends with the host (T-0158). A prompt that waits is none: a
+	/// queue that goes on has a turn before it, which counts, and the next host
+	/// has a paused one as it was.
 	#[must_use]
 	pub fn work(&self) -> HostSessions {
 		return self.inner.storage.index.work(self.inner.starts.running());
@@ -842,6 +964,14 @@ impl Inner {
 				let _ = run.send(Request::PluginFailed { error: error.clone() });
 			}
 		}
+	}
+
+	/// The models in the list of `agent`.
+	pub(super) fn models(&self, agent: &AgentIdentifier) -> Vec<AgentModel> {
+		return self
+			.runtime
+			.get()
+			.map_or_default(|runtime| return runtime.statuses.models(agent));
 	}
 
 	/// An agent answered a session with a sign-in error: the list of agents

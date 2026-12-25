@@ -446,26 +446,6 @@ async fn an_image_belongs_to_its_session() {
 }
 
 #[tokio::test]
-async fn a_prompt_during_a_turn_keeps_none_of_its_images() {
-	let script = json!({ "start": [options("large")], "prompt": [{ "sleep": 300 }, done("turnEnded")] });
-	let fixture = Fixture::new(&script);
-	let mut client = fixture.client().await;
-	let session = client.create("first").await.identifier;
-
-	client.updates_until(|update| return runs_on(update, "large")).await;
-	prompt(&mut client, &session, &[text("Start")])
-		.await
-		.expect("the host takes the prompt");
-
-	let error = prompt(&mut client, &session, &[image(PNG, &png(1, 1, 0))])
-		.await
-		.expect_err("a turn runs");
-
-	assert_eq!(error.code, error_code::TURN_RUNNING);
-	assert_eq!(stored_images(&fixture), 0);
-}
-
-#[tokio::test]
 async fn a_driver_cannot_add_an_image() {
 	let fixture = Fixture::new(&json!({ "prompt": [print(&json!({ "type": "image" }))] }));
 	let mut client = fixture.client().await;

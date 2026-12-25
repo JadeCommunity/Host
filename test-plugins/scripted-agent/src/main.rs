@@ -11,6 +11,8 @@
 //! - `{"standardError": <text>}` writes it to the standard error;
 //! - `"echo"` writes the line it read as the text of the reply,
 //!   `{"type":"text","text":<line>}`;
+//! - `{"keep": <path>}` adds the line it read to the end of the file, which
+//!   outlives the agent;
 //! - `{"sleep": <milliseconds>}` waits;
 //! - `{"exit": <code>}` ends the agent;
 //! - `{"processFile": <path>}` writes the agent's process identifier to the file;
@@ -25,6 +27,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::fs::OpenOptions;
 use std::io;
 use std::io::BufRead;
 use std::io::Write;
@@ -40,6 +43,7 @@ use std::time::Duration;
 enum Step {
 	Print(String),
 	Echo,
+	Keep(String),
 	StandardError(String),
 	Sleep(u64),
 	Exit(i32),
@@ -96,6 +100,10 @@ fn take(step: &Step, input: &str) -> Result<(), Box<dyn std::error::Error>> {
 	match step {
 		Step::Print(text) => print(text)?,
 		Step::Echo => print(&json!({ "type": "text", "text": input }).to_string())?,
+		Step::Keep(path) => {
+			let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+			writeln!(file, "{input}")?;
+		}
 		Step::StandardError(text) => {
 			let mut standard_error = io::stderr().lock();
 			writeln!(standard_error, "{text}")?;
