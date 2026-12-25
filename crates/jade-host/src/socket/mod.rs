@@ -10,9 +10,8 @@
 //! connection code only reads and writes frames, so a named pipe or a
 //! WebSocket needs a new [`Listener`] and nothing else.
 //!
-//! The session model and its methods come later (T-0032). This module has the
-//! mechanism: a [`Router`] with the methods and topics, and a [`Server`]
-//! that runs it.
+//! This module has the mechanism: a [`Router`] with the methods and topics, which
+//! the other modules add, and a [`Server`] that runs it.
 
 pub use self::caller::Caller;
 pub use self::error::SocketError;
