@@ -17,6 +17,7 @@ use jade_protocol::TranscriptEntry;
 use jade_protocol::Update;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use rusqlite::Params;
 use rusqlite::params;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -572,6 +573,15 @@ impl SessionStore {
 		drop(connection);
 
 		return Ok(());
+	}
+
+	/// Runs one statement, and returns how many rows it changed.
+	pub(super) fn execute(&self, statement: &str, parameters: impl Params) -> Result<usize, StoreError> {
+		let connection = self.lock();
+		let changed = connection.prepare_cached(statement)?.execute(parameters)?;
+		drop(connection);
+
+		return Ok(changed);
 	}
 
 	pub(super) fn lock(&self) -> MutexGuard<'_, Connection> {
