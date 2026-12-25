@@ -80,6 +80,7 @@ async fn the_prompts_wait_in_their_order_after_a_restart_and_the_queue_is_paused
 
 	assert_eq!(waiting(&snapshot), [("c", "c"), ("a", "changed")]);
 	assert_eq!(snapshot.queue.paused, Some(QueuePause::HostStopped));
+	assert!(snapshot.details.queue_paused, "the index says it before anything reads the queue");
 }
 
 #[tokio::test]
@@ -94,7 +95,7 @@ async fn a_prompt_that_runs_is_in_the_transcript_after_a_restart_and_no_longer_w
 
 	assert_eq!(messages(&snapshot.transcript), [("a".to_owned(), "a".to_owned())]);
 	assert!(snapshot.queue.is_empty());
-	assert_eq!(snapshot.queue.paused, None);
+	assert_eq!((snapshot.queue.paused, snapshot.details.queue_paused), (None, false));
 }
 
 #[tokio::test]

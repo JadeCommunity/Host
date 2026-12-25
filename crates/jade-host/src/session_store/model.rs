@@ -444,6 +444,10 @@ pub fn apply_details(details: &mut Session, update: &SessionDetailsUpdate) {
 		details.settles_after_turn = settles_after_turn;
 	}
 
+	if let Some(queue_paused) = update.queue_paused {
+		details.queue_paused = queue_paused;
+	}
+
 	if let Some(error) = &update.error {
 		details.error.clone_from(error);
 	}

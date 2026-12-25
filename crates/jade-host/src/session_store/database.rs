@@ -285,6 +285,7 @@ impl SessionStore {
 				"SELECT
 					identifier, agent, agent_session, project, plugin, folder, title, state, error, created_at,
 					updated_at, lines_added, lines_removed,
+					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier) AS has_queue,
 					max(
 						coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
 						coalesce((SELECT sequence FROM caches WHERE caches.session = sessions.identifier), 0)
@@ -627,6 +628,8 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 		waiting_for_person: false,
 		// Only a session with a turn settles when it ends.
 		settles_after_turn: false,
+		// Every queue is paused when the host starts.
+		queue_paused: row.get("has_queue")?,
 		error: error.as_deref().map(serde_json::from_str).transpose()?,
 		created_at: Timestamp(row.get("created_at")?),
 		updated_at: Timestamp(row.get("updated_at")?),

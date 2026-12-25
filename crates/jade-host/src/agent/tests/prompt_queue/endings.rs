@@ -29,6 +29,7 @@ async fn assert_pauses(ending: &Value, reason: Option<StopReason>, ends_agent: b
 	assert_eq!(snapshot.details.state, SessionState::Active);
 	assert_eq!(waiting(&snapshot.queue), ["A", "B"], "{reason:?}");
 	assert_eq!(snapshot.queue.paused, Some(QueuePause::TurnNotFinished), "{reason:?}");
+	assert!(snapshot.details.queue_paused, "the index says it too");
 	assert_eq!(queue.queue, snapshot.queue, "the updates give what the snapshot has");
 	assert_eq!(queue.prompts_of_agents(), ["first"]);
 
@@ -42,6 +43,7 @@ async fn assert_pauses(ending: &Value, reason: Option<StopReason>, ends_agent: b
 
 	assert_eq!(queue.prompts_of_agents(), ["first", "A"], "{reason:?}");
 	assert_eq!((waiting(&queue.queue), &queue.queue.paused), (vec!["B".to_owned()], &None));
+	assert!(!queue.snapshot().await.details.queue_paused);
 }
 
 #[tokio::test]

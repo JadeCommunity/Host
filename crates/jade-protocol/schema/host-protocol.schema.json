@@ -4120,6 +4120,11 @@
 					],
 					"description": "The project the session belongs to (D-0045). Absent, the session has no\nproject, and its agent runs in a folder that the host made for this\nsession alone (D-0143)."
 				},
+				"queuePaused": {
+					"default": false,
+					"description": "Whether the queue of the session is paused, so that its prompts wait for\nthe person (T-0021). The queue itself says why.",
+					"type": "boolean"
+				},
 				"settlesAfterTurn": {
 					"default": false,
 					"description": "Whether the session settles when its turn ends and no prompt of the queue\nfollows, because the person settled it while the turn runs (D-0041). Only\na session with a turn has it set, and `session/bring_back` takes it away.\nThe host forgets it when it stops without ending the turn, and the session\nis active then.",
@@ -4448,6 +4453,12 @@
 					"minimum": 0,
 					"type": [
 						"integer",
+						"null"
+					]
+				},
+				"queuePaused": {
+					"type": [
+						"boolean",
 						"null"
 					]
 				},

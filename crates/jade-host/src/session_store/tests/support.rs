@@ -196,6 +196,7 @@ pub fn details(identifier: &str) -> Session {
 		state: SessionState::Active,
 		waiting_for_person: false,
 		settles_after_turn: false,
+		queue_paused: false,
 		error: None,
 		created_at: Timestamp(1),
 		updated_at: Timestamp(1),
