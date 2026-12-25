@@ -38,6 +38,7 @@ use std::sync::RwLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
+use wasmtime::Store;
 
 /// What a plugin found out about an agent (`agents.detect` in `wit/host.wit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,14 +303,15 @@ impl Plugin {
 	/// returned.
 	pub async fn start_session(&self, start: &SessionStart) -> Result<SessionLaunch, CallError> {
 		let session = start.to_interface(interface_settings(&self.settings()));
-		let mut slot = self.sessions.lock().await;
-		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let launch = running.start_session(&driver, &session, &self.limits).await;
-		let launch = self.give_back(&mut slot, running, launch, "driver.start")?;
-		drop(slot);
-
-		return self.logged("driver.start", SessionLaunch::decode(launch, &self.manifest.identifier, &start.session));
+		return self
+			.call_driver(
+				&self.sessions,
+				"driver.start",
+				async |driver, store| return driver.call_start(store, &session).await,
+				|launch| return SessionLaunch::decode(launch, &self.manifest.identifier, &start.session),
+			)
+			.await;
 	}
 
 	/// Gives the driver a line that the agent of `session` wrote to its
@@ -320,14 +322,14 @@ impl Plugin {
 	///
 	/// Returns an error as [`start_session`](Self::start_session) does.
 	pub async fn on_output(&self, session: &SessionIdentifier, line: &str) -> Result<Vec<DriverAction>, CallError> {
-		let mut slot = self.sessions.lock().await;
-		let (mut running, driver) = self.take_driver(&mut slot).await?;
-
-		let actions = running.on_output(&driver, session.as_str(), line, &self.limits).await;
-		let actions = self.give_back(&mut slot, running, actions, "driver.on-output")?;
-		drop(slot);
-
-		return self.logged("driver.on-output", decode_actions(actions, &self.manifest.identifier, session));
+		return self
+			.call_driver(
+				&self.sessions,
+				"driver.on-output",
+				async |driver, store| return driver.call_on_output(store, session.as_str(), line).await,
+				|actions| return decode_actions(actions, &self.manifest.identifier, session),
+			)
+			.await;
 	}
 
 	/// Gives the driver a command of a person for `session`, and gets the
@@ -342,14 +344,15 @@ impl Plugin {
 		command: &DriverCommand,
 	) -> Result<Vec<DriverAction>, CallError> {
 		let command = command.to_interface();
-		let mut slot = self.sessions.lock().await;
-		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let actions = running.on_command(&driver, session.as_str(), &command, &self.limits).await;
-		let actions = self.give_back(&mut slot, running, actions, "driver.on-command")?;
-		drop(slot);
-
-		return self.logged("driver.on-command", decode_actions(actions, &self.manifest.identifier, session));
+		return self
+			.call_driver(
+				&self.sessions,
+				"driver.on-command",
+				async |driver, store| return driver.call_on_command(store, session.as_str(), &command).await,
+				|actions| return decode_actions(actions, &self.manifest.identifier, session),
+			)
+			.await;
 	}
 
 	/// Tells the driver that the agent's process of `session` ended, with its
@@ -364,14 +367,14 @@ impl Plugin {
 		session: &SessionIdentifier,
 		code: Option<i32>,
 	) -> Result<Vec<DriverAction>, CallError> {
-		let mut slot = self.sessions.lock().await;
-		let (mut running, driver) = self.take_driver(&mut slot).await?;
-
-		let actions = running.on_exit(&driver, session.as_str(), code, &self.limits).await;
-		let actions = self.give_back(&mut slot, running, actions, "driver.on-exit")?;
-		drop(slot);
-
-		return self.logged("driver.on-exit", decode_actions(actions, &self.manifest.identifier, session));
+		return self
+			.call_driver(
+				&self.sessions,
+				"driver.on-exit",
+				async |driver, store| return driver.call_on_exit(store, session.as_str(), code).await,
+				|actions| return decode_actions(actions, &self.manifest.identifier, session),
+			)
+			.await;
 	}
 
 	/// Says in the log of the plugin that its driver did not get a line that the
@@ -392,14 +395,15 @@ impl Plugin {
 	/// Returns an error as [`start_session`](Self::start_session) does.
 	pub async fn list_models(&self, agent: &str) -> Result<ModelListing, CallError> {
 		let settings = interface_settings(&self.settings());
-		let mut slot = self.detection.lock().await;
-		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
-		let listing = running.list_models(&driver, agent, &settings, &self.limits).await;
-		let listing = self.give_back(&mut slot, running, listing, "driver.list-models")?;
-		drop(slot);
-
-		return self.logged("driver.list-models", ModelListing::decode(listing, &self.manifest.identifier));
+		return self
+			.call_driver(
+				&self.detection,
+				"driver.list-models",
+				async |driver, store| return driver.call_list_models(store, agent, &settings).await,
+				|listing| return ModelListing::decode(listing, &self.manifest.identifier),
+			)
+			.await;
 	}
 
 	/// Gives the driver a line that `agent` wrote during a listing, without
@@ -411,18 +415,18 @@ impl Plugin {
 	/// Returns an error as [`start_session`](Self::start_session) does, and when
 	/// the offer does not decode.
 	pub async fn on_listing_output(&self, agent: &str, line: &str) -> Result<Option<ListingAnswer>, CallError> {
-		let mut slot = self.detection.lock().await;
-		let (mut running, driver) = self.take_driver(&mut slot).await?;
-
-		let answer = running.on_listing_output(&driver, agent, line, &self.limits).await;
-		let answer = self.give_back(&mut slot, running, answer, "driver.on-listing-output")?;
-		drop(slot);
-
-		let answer = answer
-			.map(|answer| return ListingAnswer::decode(answer, &self.manifest.identifier))
-			.transpose();
-
-		return self.logged("driver.on-listing-output", answer);
+		return self
+			.call_driver(
+				&self.detection,
+				"driver.on-listing-output",
+				async |driver, store| return driver.call_on_listing_output(store, agent, line).await,
+				|answer| {
+					return answer
+						.map(|answer| return ListingAnswer::decode(answer, &self.manifest.identifier))
+						.transpose();
+				},
+			)
+			.await;
 	}
 
 	/// What starts `agent` for one run of the driver, with `arguments` and
@@ -440,6 +444,26 @@ impl Plugin {
 			.find(|declaration| return declaration.identifier == agent)?;
 
 		return Some(AgentLaunch::for_driver(declaration, &self.settings().standard(), arguments, environment));
+	}
+
+	/// Runs `call`, a call of `function` of the driver, in the instance of `slot`,
+	/// and reads what it returned with `decode`. The instance can take the next
+	/// call while it reads.
+	async fn call_driver<Answer, Decoded>(
+		&self,
+		slot: &Mutex<Option<Running>>,
+		function: &str,
+		call: impl AsyncFnOnce(&driver::Guest, &mut Store<PluginState>) -> wasmtime::Result<Answer>,
+		decode: impl FnOnce(Answer) -> Result<Decoded, CallError>,
+	) -> Result<Decoded, CallError> {
+		let mut slot = slot.lock().await;
+		let (mut running, driver) = self.take_driver(&mut slot).await?;
+
+		let answer = running.call_driver(&driver, call, &self.limits).await;
+		let answer = self.give_back(&mut slot, running, answer, function)?;
+		drop(slot);
+
+		return self.logged(function, decode(answer));
 	}
 
 	/// Takes the instance out of `slot` for one call, creating it if there is
