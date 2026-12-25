@@ -26,6 +26,10 @@ CREATE TABLE queued_prompts (
 ) STRICT;
 ";
 
+/// Who wrote the blocks of a prompt when no person did, as the JSON of a list of
+/// `MessageSender` (T-0200).
+pub(super) const SENDERS_MIGRATION: &str = "ALTER TABLE queued_prompts ADD COLUMN senders TEXT NOT NULL DEFAULT '[]';";
+
 /// The position of a row whose prompt may have left the queue, while a write
 /// goes over the prompts that wait.
 const NOT_WAITING: i64 = -1;
@@ -56,10 +60,16 @@ impl SavedQueue<'_> {
 			if self.changed.contains(&prompt.message) {
 				transaction
 					.prepare_cached(
-						"INSERT OR REPLACE INTO queued_prompts (session, message, position, content)
-						VALUES (?1, ?2, ?3, ?4)",
+						"INSERT OR REPLACE INTO queued_prompts (session, message, position, content, senders)
+						VALUES (?1, ?2, ?3, ?4, ?5)",
 					)?
-					.execute(params![session, message, position, serde_json::to_string(&prompt.content)?])?;
+					.execute(params![
+						session,
+						message,
+						position,
+						serde_json::to_string(&prompt.content)?,
+						serde_json::to_string(&prompt.senders)?,
+					])?;
 
 				continue;
 			}
@@ -83,23 +93,32 @@ impl SavedQueue<'_> {
 	}
 }
 
-/// The prompts that wait in `session`, each with the JSON of its content, in
-/// the order they run.
-pub(super) fn read_queue(
-	connection: &Connection,
-	session: &SessionIdentifier,
-) -> Result<Vec<(String, String)>, StoreError> {
+/// A prompt that waits, before its JSON is read.
+pub(super) struct PromptRow {
+	message: String,
+	content: String,
+	senders: String,
+}
+
+/// The prompts that wait in `session`, in the order they run.
+pub(super) fn read_queue(connection: &Connection, session: &SessionIdentifier) -> Result<Vec<PromptRow>, StoreError> {
 	let rows = connection
-		.prepare_cached("SELECT message, content FROM queued_prompts WHERE session = ?1 ORDER BY position")?
-		.query_map([session.as_str()], |row| return Ok((row.get(0)?, row.get(1)?)))?
+		.prepare_cached("SELECT message, content, senders FROM queued_prompts WHERE session = ?1 ORDER BY position")?
+		.query_map([session.as_str()], |row| {
+			return Ok(PromptRow { message: row.get(0)?, content: row.get(1)?, senders: row.get(2)? });
+		})?
 		.collect::<Result<_, _>>()?;
 
 	return Ok(rows);
 }
 
 /// The prompt that a row of [`read_queue`] holds.
-pub(super) fn decode_prompt((message, content): (String, String)) -> Result<QueuedPrompt, StoreError> {
-	return Ok(QueuedPrompt { message: MessageIdentifier(message), content: serde_json::from_str(&content)? });
+pub(super) fn decode_prompt(row: PromptRow) -> Result<QueuedPrompt, StoreError> {
+	return Ok(QueuedPrompt {
+		message: MessageIdentifier(row.message),
+		content: serde_json::from_str(&row.content)?,
+		senders: serde_json::from_str(&row.senders)?,
+	});
 }
 
 /// The images that the prompts of `queue` name.

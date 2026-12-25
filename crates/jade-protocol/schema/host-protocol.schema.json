@@ -1630,6 +1630,22 @@
 			],
 			"description": "Who wrote a message."
 		},
+		"MessageSender": {
+			"description": "The session that wrote a block of a message, in the place of the person\n(T-0200).",
+			"properties": {
+				"purpose": {
+					"$ref": "#/$defs/SenderPurpose"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"purpose"
+			],
+			"type": "object"
+		},
 		"MessageUpdate": {
 			"description": "The update of kind `session/message`: adds a message, or replaces the\ncontent of one (D-0040). A message is an upsert by identifier.\n\nA message with the identifier of a prompt of the queue is that prompt, whose\nturn starts, so the update also takes it out of the queue (T-0021).\n`PromptQueue::apply` does it.",
 			"properties": {
@@ -1649,6 +1665,13 @@
 				},
 				"role": {
 					"$ref": "#/$defs/MessageRole"
+				},
+				"senders": {
+					"description": "Who wrote a new message, as in `TranscriptMessage`. Those of a message do\nnot change. An update with reports takes them out of the queue, because the\nagent gets them.",
+					"items": {
+						"$ref": "#/$defs/MessageSender"
+					},
+					"type": "array"
 				},
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -2748,7 +2771,7 @@
 			"type": "object"
 		},
 		"PromptQueue": {
-			"description": "The prompts of a session that wait for its turn to end (D-0041, T-0021).\n\nThe host sends the first one when a turn finishes. A paused queue sends\nnothing by itself, also when a later turn finishes.",
+			"description": "The prompts of a session that wait for its turn to end (D-0041, T-0021).\n\nThe host sends the first one when a turn finishes. A paused queue sends\nnothing by itself, also when a later turn finishes.\n\nA new prompt of the person goes after their others and before those that other\nsessions wrote (T-0200), and any other prompt goes to the end.\n\nThe reports of the sessions that this one started wait here too (T-0200).\nThey go after the prompts, all together as one message.",
 			"properties": {
 				"paused": {
 					"anyOf": [
@@ -2759,12 +2782,19 @@
 							"type": "null"
 						}
 					],
-					"description": "Why the queue waits for the person. Absent, it goes on by itself. An empty\nqueue is never paused."
+					"description": "Why the queue waits for the person. Absent, it goes on by itself. An empty\nqueue is paused only while a session that this one started works, whose\nreport then waits too. The next prompt of the person ends such a pause, and\none that holds back reports alone."
 				},
 				"prompts": {
 					"description": "The prompts, in the order they run.",
 					"items": {
 						"$ref": "#/$defs/QueuedPrompt"
+					},
+					"type": "array"
+				},
+				"reports": {
+					"description": "The started sessions whose reports wait, each one once. They have a room of\ntheir own beside the prompts.",
+					"items": {
+						"$ref": "#/$defs/SessionIdentifier"
 					},
 					"type": "array"
 				}
@@ -3755,7 +3785,7 @@
 			]
 		},
 		"QueueUpdate": {
-			"description": "The update of kind `session/queue`: a prompt was removed, the order changed,\nor the queue paused or goes on.",
+			"description": "The update of kind `session/queue`: a prompt was removed, the order changed,\na report waits, or the queue paused or goes on.",
 			"properties": {
 				"paused": {
 					"anyOf": [
@@ -3772,6 +3802,13 @@
 					"description": "Every prompt that waits, in the order they run. A prompt that is not here\nleft the queue, and nobody sent it.",
 					"items": {
 						"$ref": "#/$defs/MessageIdentifier"
+					},
+					"type": "array"
+				},
+				"reports": {
+					"description": "Every started session whose report waits.",
+					"items": {
+						"$ref": "#/$defs/SessionIdentifier"
 					},
 					"type": "array"
 				},
@@ -3872,6 +3909,13 @@
 				"message": {
 					"$ref": "#/$defs/MessageIdentifier",
 					"description": "The message that the prompt becomes in the transcript when its turn\nstarts. It names the prompt in the queue until then."
+				},
+				"senders": {
+					"description": "The sessions that wrote the blocks, as in `TranscriptMessage`, when no\nperson did (T-0200).",
+					"items": {
+						"$ref": "#/$defs/MessageSender"
+					},
+					"type": "array"
 				}
 			},
 			"required": [
@@ -3926,6 +3970,13 @@
 				"message": {
 					"$ref": "#/$defs/MessageIdentifier",
 					"description": "The prompt that the update adds or changes."
+				},
+				"senders": {
+					"description": "Who wrote a new prompt, as in `QueuedPrompt`. Those of a prompt do not\nchange.",
+					"items": {
+						"$ref": "#/$defs/MessageSender"
+					},
+					"type": "array"
 				},
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -4059,6 +4110,34 @@
 				"value"
 			],
 			"type": "object"
+		},
+		"SenderPurpose": {
+			"anyOf": [
+				{
+					"const": "brief",
+					"description": "It started the other session, and says what that has to do."
+				},
+				{
+					"const": "message",
+					"description": "It tells or asks the other session something."
+				},
+				{
+					"const": "report",
+					"description": "A turn that the other session asked for ended, and this is the last message of it."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"brief",
+							"message",
+							"report"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "Why a session wrote to another one (T-0200)."
 		},
 		"Session": {
 			"description": "A session of the index: what the host knows about a session without its\ntranscript.",
@@ -5088,7 +5167,7 @@
 				},
 				"queue": {
 					"$ref": "#/$defs/PromptQueue",
-					"description": "The prompts that wait for the turn to end. Absent, none does (T-0021)."
+					"description": "The prompts and reports that wait for the turn to end. Absent, none does\n(T-0021)."
 				},
 				"slashCommands": {
 					"items": {
@@ -6508,6 +6587,13 @@
 				},
 				"role": {
 					"$ref": "#/$defs/MessageRole"
+				},
+				"senders": {
+					"description": "Who wrote a message of the role `user` when it was not the person: one\nsender for each block, in the same order (T-0200). Each of these blocks is a\ntext that starts with a line of the host about its sender, and an empty line\nafter it. Empty for a message of the person or of the agent.",
+					"items": {
+						"$ref": "#/$defs/MessageSender"
+					},
+					"type": "array"
 				}
 			},
 			"required": [
@@ -6600,6 +6686,17 @@
 				},
 				"startedAt": {
 					"$ref": "#/$defs/Timestamp"
+				},
+				"stopReason": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/StopReason"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Why the turn ended, as in `Turn`. The state of the session says it only of\nthe last turn (T-0200). A turn of a host from before has none."
 				}
 			},
 			"required": [

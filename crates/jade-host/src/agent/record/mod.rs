@@ -290,7 +290,7 @@ impl SessionRecord {
 		}
 
 		let times = content.extras().turn_times.last().cloned().map(|times| {
-			return TurnTimes { ended_at: Some(now()), ..times };
+			return TurnTimes { ended_at: Some(now()), stop_reason: reason.clone(), ..times };
 		});
 
 		self.cancel_pending(&mut state);
@@ -599,7 +599,7 @@ impl SessionRecord {
 	) {
 		let details = state.cache.details();
 		let title = title_for(details, &content);
-		let times = TurnTimes { prompt: message.clone(), started_at: now(), ended_at: None };
+		let times = TurnTimes { prompt: message.clone(), started_at: now(), ended_at: None, stop_reason: None };
 
 		let mut updates = Vec::with_capacity(4);
 
@@ -608,6 +608,7 @@ impl SessionRecord {
 			message: message.clone(),
 			role: MessageRole::User,
 			content: Some(content),
+			senders: Vec::new(),
 		}));
 
 		if title.is_some() {

@@ -204,5 +204,8 @@ async fn a_turn_cut_by_a_crash_keeps_its_start_and_has_no_end() {
 	assert_eq!(snapshot.turn.stop_reason, Some(StopReason::HostStopped));
 	assert_eq!(started.prompt, result.message);
 	assert_eq!(started.ended_at, None);
-	assert_eq!(snapshot.turn_times, [started], "the host does not know when it stopped");
+
+	let interrupted = TurnTimes { stop_reason: Some(StopReason::HostStopped), ..started };
+
+	assert_eq!(snapshot.turn_times, [interrupted], "the host does not know when it stopped");
 }

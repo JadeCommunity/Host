@@ -9,12 +9,16 @@ use crate::session_store::SessionStore;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::ContentBlock;
 use jade_protocol::MessageIdentifier;
+use jade_protocol::MessageSender;
+use jade_protocol::MessageUpdate;
 use jade_protocol::QueuePause;
 use jade_protocol::QueueUpdate;
 use jade_protocol::QueuedPromptUpdate;
+use jade_protocol::SenderPurpose;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionSnapshot;
 use jade_protocol::TextContent;
+use jade_protocol::TranscriptEntry;
 use jade_protocol::Update;
 use rusqlite::Connection;
 use std::sync::Arc;
@@ -27,6 +31,7 @@ fn prompt(name: &str, text: &str) -> Update {
 		session: SessionIdentifier::new(SESSION),
 		message: MessageIdentifier::new(name),
 		content: vec![ContentBlock::Text(TextContent::new(text))],
+		senders: Vec::new(),
 	});
 }
 
@@ -34,6 +39,7 @@ fn order(prompts: &[&str]) -> Update {
 	return Update::SessionQueue(QueueUpdate {
 		session: SessionIdentifier::new(SESSION),
 		prompts: prompts.iter().copied().map(MessageIdentifier::new).collect(),
+		reports: Vec::new(),
 		paused: None,
 	});
 }
@@ -81,6 +87,39 @@ async fn the_prompts_wait_in_their_order_after_a_restart_and_the_queue_is_paused
 	assert_eq!(waiting(&snapshot), [("c", "c"), ("a", "changed")]);
 	assert_eq!(snapshot.queue.paused, Some(QueuePause::HostStopped));
 	assert!(snapshot.details.queue_paused, "the index says it before anything reads the queue");
+}
+
+#[tokio::test]
+async fn a_prompt_of_another_session_keeps_its_sender_after_a_restart_and_in_the_transcript() {
+	let host = TestHost::new(DEFAULT_RETENTION);
+	let session = host.create(SESSION);
+	let sender = MessageSender { session: SessionIdentifier::new("parent"), purpose: SenderPurpose::Message };
+
+	let Update::SessionQueuedPrompt(joined) = prompt("a", "a") else {
+		panic!("the prompt joins the queue");
+	};
+
+	session.publish(&Update::SessionQueuedPrompt(QueuedPromptUpdate { senders: vec![sender.clone()], ..joined }));
+
+	// An edit of the person changes what it says, and not who wrote it.
+	session.publish(&prompt("a", "changed"));
+
+	let waiting = after_a_restart(&host);
+
+	let Update::SessionMessage(sent) = message(SESSION, "a", "changed") else {
+		panic!("the prompt runs");
+	};
+
+	session.publish(&Update::SessionMessage(MessageUpdate { senders: vec![sender.clone()], ..sent }));
+
+	let ran = after_a_restart(&host);
+
+	let [TranscriptEntry::Message(message)] = ran.transcript.as_slice() else {
+		panic!("the transcript has the prompt: {:?}", ran.transcript);
+	};
+
+	assert_eq!(waiting.queue.prompts[0].senders, std::slice::from_ref(&sender));
+	assert_eq!(message.senders, [sender]);
 }
 
 #[tokio::test]

@@ -268,6 +268,20 @@ async fn a_plugin_cannot_answer_a_permission_request_or_a_question() {
 }
 
 #[tokio::test]
+async fn message_that_says_that_another_session_wrote_it_is_refused() {
+	let reason = refused_update(&json!({
+		"kind": "session/message",
+		"session": session(),
+		"message": "message",
+		"role": "user",
+		"senders": [{ "session": "other", "purpose": "report" }],
+	}))
+	.await;
+
+	assert!(reason.contains("which session wrote it"), "{reason}");
+}
+
+#[tokio::test]
 async fn update_that_is_not_of_a_session_is_refused() {
 	let message = refused_update(&json!({ "kind": "projects/snapshot", "projects": [] })).await;
 

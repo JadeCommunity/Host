@@ -3,6 +3,7 @@ use super::images::IMAGES_SCHEMA;
 use super::images::StoredImage;
 use super::model::Extras;
 use super::queue::QUEUE_SCHEMA;
+use super::queue::SENDERS_MIGRATION;
 use super::queue::SavedQueue;
 use super::queue::decode_prompt;
 use super::queue::read_queue;
@@ -41,7 +42,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
 /// runs the ones it lacks, and a new database runs all of them.
-const MIGRATIONS: [&str; 9] = [
+const MIGRATIONS: [&str; 10] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -51,6 +52,7 @@ const MIGRATIONS: [&str; 9] = [
 	IMAGES_SCHEMA,
 	QUEUE_SCHEMA,
 	PARENT_MIGRATION,
+	SENDERS_MIGRATION,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy

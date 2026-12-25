@@ -152,7 +152,7 @@ impl SessionContent {
 			positions,
 			extras,
 			requests: Requests::new(asks),
-			queue: PromptQueue { prompts, paused: None },
+			queue: PromptQueue { prompts, ..PromptQueue::default() },
 			diff_lines,
 			lines,
 		};
@@ -250,6 +250,11 @@ impl SessionContent {
 
 		if self.extras.turn.state != TurnState::Idle {
 			self.extras.turn = Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) };
+
+			if let Some(times) = self.extras.turn_times.last_mut() {
+				times.stop_reason = Some(StopReason::HostStopped);
+			}
+
 			changes.push(Change::Extras);
 		}
 
@@ -331,6 +336,7 @@ impl SessionContent {
 			identifier: update.message.clone(),
 			role: update.role.clone(),
 			content: update.content.clone().unwrap_or_default(),
+			senders: update.senders.clone(),
 		};
 
 		return self.push(key, TranscriptEntry::Message(message));
@@ -351,6 +357,7 @@ impl SessionContent {
 			identifier: chunk.message.clone(),
 			role: chunk.role.clone(),
 			content: vec![chunk.content.clone()],
+			senders: Vec::new(),
 		};
 
 		return self.push(key, TranscriptEntry::Message(message));

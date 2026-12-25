@@ -330,6 +330,7 @@ fn a_union_decodes_wherever_its_tag_is() -> TestResult {
 		identifier: MessageIdentifier::new("m1"),
 		role: MessageRole::User,
 		content: vec![ContentBlock::Text(TextContent::new("Hi"))],
+		senders: Vec::new(),
 	});
 
 	let unknown = "{ \"first\": { \"deep\": [1, 2] }, \"type\": \"terminal\", \"last\": 1.5 }";

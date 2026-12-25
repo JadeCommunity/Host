@@ -5,11 +5,14 @@ use super::samples;
 use crate::ContentBlock;
 use crate::MessageIdentifier;
 use crate::MessageRole;
+use crate::MessageSender;
 use crate::MessageUpdate;
 use crate::PromptQueue;
 use crate::QueuePause;
 use crate::QueueUpdate;
 use crate::QueuedPromptUpdate;
+use crate::SenderPurpose;
+use crate::SessionIdentifier;
 use crate::SessionPromptResult;
 use crate::SessionSnapshot;
 use crate::TextContent;
@@ -25,21 +28,50 @@ fn queued(message: &str, content: &str) -> Update {
 		session: samples::session_identifier(),
 		message: MessageIdentifier::new(message),
 		content: text(content),
+		senders: Vec::new(),
 	});
 }
 
 fn arranged(prompts: &[&str], paused: Option<QueuePause>) -> Update {
 	let prompts = prompts.iter().copied().map(MessageIdentifier::new).collect();
 
-	return Update::SessionQueue(QueueUpdate { session: samples::session_identifier(), prompts, paused });
+	return Update::SessionQueue(QueueUpdate {
+		session: samples::session_identifier(),
+		prompts,
+		reports: Vec::new(),
+		paused,
+	});
+}
+
+/// The reports of the sessions `reports` wait, and nothing else.
+fn reporting(reports: &[&str], paused: Option<QueuePause>) -> Update {
+	return Update::SessionQueue(QueueUpdate {
+		session: samples::session_identifier(),
+		prompts: Vec::new(),
+		reports: reports.iter().copied().map(SessionIdentifier::new).collect(),
+		paused,
+	});
 }
 
 fn message(message: &str) -> Update {
+	return message_from(message, &[]);
+}
+
+/// A message with a block of each of `senders`.
+fn message_from(message: &str, senders: &[(&str, SenderPurpose)]) -> Update {
+	let senders = senders
+		.iter()
+		.map(|(session, purpose)| {
+			return MessageSender { session: SessionIdentifier::new(*session), purpose: purpose.clone() };
+		})
+		.collect();
+
 	return Update::SessionMessage(MessageUpdate {
 		session: samples::session_identifier(),
 		message: MessageIdentifier::new(message),
 		role: MessageRole::User,
 		content: Some(text("first")),
+		senders,
 	});
 }
 
@@ -102,6 +134,41 @@ fn a_queue_stays_paused_until_it_goes_on_or_is_empty() {
 	queue.apply(&message("b"));
 	queue.apply(&message("c"));
 	assert_eq!(queue, PromptQueue::default());
+}
+
+#[test]
+fn a_message_takes_the_reports_out_that_it_has() {
+	let mut queue = PromptQueue::default();
+	let pause = Some(QueuePause::TurnNotFinished);
+
+	assert!(queue.apply(&reporting(&["one", "two", "three"], pause.clone())));
+
+	let some = [("one", SenderPurpose::Report), ("two", SenderPurpose::Message), ("three", SenderPurpose::Report)];
+
+	assert!(queue.apply(&message_from("reports", &some)));
+	assert_eq!(queue.reports, [SessionIdentifier::new("two")], "a message of a session is no report");
+	assert_eq!(queue.paused, pause);
+
+	assert!(queue.apply(&message_from("last", &[("two", SenderPurpose::Report)])));
+	assert_eq!(queue, PromptQueue::default());
+}
+
+/// A person stopped a session while those that it started work. Their reports
+/// will wait, although none does yet.
+#[test]
+fn a_queue_without_anything_in_it_is_paused_when_the_host_says_so() -> TestResult {
+	let mut queue = PromptQueue::default();
+
+	assert!(queue.apply(&reporting(&[], Some(QueuePause::TurnNotFinished))));
+	assert!(!queue.apply(&message("reply")), "a message of something else changes nothing");
+	assert_eq!(queue.paused, Some(QueuePause::TurnNotFinished));
+
+	let snapshot = SessionSnapshot { queue, ..samples::session_snapshot() };
+	let written = serde_json::to_value(&snapshot)?;
+
+	assert_eq!(serde_json::from_value::<SessionSnapshot>(written)?, snapshot);
+
+	return Ok(());
 }
 
 /// A client and a host from before the queue write neither member, and get

@@ -53,6 +53,8 @@ const MAXIMUM_COMMAND_LENGTH: usize = 128 * 1024;
 
 const HOST_IMAGES: &str = "the update has an image, which only the host adds, because it keeps the bytes";
 
+const HOST_SENDERS: &str = "the update names the senders of a message, and only the host knows which session wrote it";
+
 const HOST_DETAILS: &str = "the update sets the state of the session, whether it settles or waits for the person or its error, which the host keeps";
 
 /// Why the host refused an action, without the plugin and the position.
@@ -161,6 +163,10 @@ fn check_update(update: &Update, session: &SessionIdentifier) -> Result<(), Stri
 		.any(|block| return matches!(block, ContentBlock::Image(_)))
 	{
 		return Err(HOST_IMAGES.to_owned());
+	}
+
+	if matches!(update, Update::SessionMessage(message) if !message.senders.is_empty()) {
+		return Err(HOST_SENDERS.to_owned());
 	}
 
 	return Ok(());

@@ -96,6 +96,7 @@ impl SessionRecord {
 			session: self.identifier.clone(),
 			message: message.clone(),
 			content: prompt.content.clone(),
+			senders: Vec::new(),
 		});
 
 		state.cache.publish_together(std::slice::from_ref(&update), &prompt.images);
@@ -143,6 +144,7 @@ impl SessionRecord {
 				session: self.identifier.clone(),
 				message: parameters.message.clone(),
 				content,
+				senders: Vec::new(),
 			}));
 		}
 
@@ -521,9 +523,12 @@ impl SessionRecord {
 			return;
 		}
 
-		state
-			.cache
-			.publish(&Update::SessionQueue(QueueUpdate { session: self.identifier.clone(), prompts, paused }));
+		state.cache.publish(&Update::SessionQueue(QueueUpdate {
+			session: self.identifier.clone(),
+			prompts,
+			reports: Vec::new(),
+			paused,
+		}));
 	}
 }
 
