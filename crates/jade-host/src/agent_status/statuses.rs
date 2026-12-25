@@ -3,6 +3,7 @@ use crate::agent::ListingOptions;
 use crate::agent::listing::ListingError;
 use crate::agent::listing::list_models;
 use crate::environment::HostEnvironment;
+use crate::plugin::AgentDeclaration;
 use crate::plugin::PluginHost;
 use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Payload;
@@ -146,7 +147,7 @@ impl AgentStatuses {
 
 		self.inner.lock().taught.clear();
 
-		let detected = self.inner.detect_all().await;
+		let detected = self.inner.detect(|_| return true).await;
 		let list = self.inner.store(detected);
 
 		self.list_models(&list.agents);
@@ -219,7 +220,10 @@ impl AgentStatuses {
 
 		let _detecting = self.inner.detecting.lock().await;
 
-		let detected = self.inner.detect_one(agent).await;
+		let detected = self
+			.inner
+			.detect(|declaration| return declaration.identifier == agent.as_str())
+			.await;
 		let stored = self.inner.store(detected);
 
 		self.list_models(stored.agents.iter().filter(|known| return known.identifier == *agent));
@@ -284,29 +288,13 @@ impl AgentStatuses {
 }
 
 impl Inner {
-	/// Detects every agent, in the order the plugins declare them.
-	async fn detect_all(&self) -> Vec<Agent> {
+	/// Detects the agents that `chosen` takes, in the order the plugins declare
+	/// them.
+	async fn detect(&self, chosen: impl Fn(&AgentDeclaration) -> bool) -> Vec<Agent> {
 		let mut detected = Vec::new();
 
 		for (plugin, declaration) in self.plugins.agents() {
-			if let Some(plugin) = self.plugins.plugin(plugin) {
-				detected.push(detect_agent(plugin, declaration, &self.environment).await);
-			}
-		}
-
-		return detected;
-	}
-
-	/// Detects the agent with this identifier. Nothing when no plugin declares it.
-	async fn detect_one(&self, agent: &AgentIdentifier) -> Vec<Agent> {
-		let mut detected = Vec::new();
-
-		for (plugin, declaration) in self.plugins.agents() {
-			if declaration.identifier != agent.as_str() {
-				continue;
-			}
-
-			if let Some(plugin) = self.plugins.plugin(plugin) {
+			if chosen(declaration) {
 				detected.push(detect_agent(plugin, declaration, &self.environment).await);
 			}
 		}
