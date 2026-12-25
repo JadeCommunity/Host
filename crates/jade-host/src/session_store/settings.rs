@@ -67,14 +67,10 @@ impl SessionStore {
 	///
 	/// Fails when the database cannot be written.
 	pub fn set_setting(&self, plugin: &str, key: &str, value: &toml::Value) -> Result<(), StoreError> {
-		let value = serde_json::to_string(value)?;
-		let connection = self.lock();
-
-		connection
-			.prepare_cached("INSERT OR REPLACE INTO settings (plugin, key, value) VALUES (?1, ?2, ?3)")?
-			.execute(params![plugin, key, value])?;
-
-		drop(connection);
+		self.execute(
+			"INSERT OR REPLACE INTO settings (plugin, key, value) VALUES (?1, ?2, ?3)",
+			params![plugin, key, serde_json::to_string(value)?],
+		)?;
 
 		return Ok(());
 	}
@@ -86,13 +82,7 @@ impl SessionStore {
 	///
 	/// Fails when the database cannot be written.
 	pub fn remove_setting(&self, plugin: &str, key: &str) -> Result<(), StoreError> {
-		let connection = self.lock();
-
-		connection
-			.prepare_cached("DELETE FROM settings WHERE plugin = ?1 AND key = ?2")?
-			.execute(params![plugin, key])?;
-
-		drop(connection);
+		self.execute("DELETE FROM settings WHERE plugin = ?1 AND key = ?2", params![plugin, key])?;
 
 		return Ok(());
 	}

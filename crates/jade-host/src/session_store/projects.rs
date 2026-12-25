@@ -89,18 +89,15 @@ impl SessionStore {
 	/// Fails when the database cannot be written, as when a project has the
 	/// identifier or the folder already.
 	pub fn insert_project(&self, project: &StoredProject) -> Result<(), StoreError> {
-		let connection = self.lock();
-
-		connection
-			.prepare_cached("INSERT INTO projects (identifier, name, folder, created_at) VALUES (?1, ?2, ?3, ?4)")?
-			.execute(params![
+		self.execute(
+			"INSERT INTO projects (identifier, name, folder, created_at) VALUES (?1, ?2, ?3, ?4)",
+			params![
 				project.identifier.as_str(),
 				project.name,
 				project.folder.as_os_str().as_bytes(),
 				project.created_at.0,
-			])?;
-
-		drop(connection);
+			],
+		)?;
 
 		return Ok(());
 	}
@@ -112,13 +109,8 @@ impl SessionStore {
 	///
 	/// Fails when the database cannot be written.
 	pub fn rename_project(&self, identifier: &ProjectIdentifier, name: &str) -> Result<bool, StoreError> {
-		let connection = self.lock();
-
-		let changed = connection
-			.prepare_cached("UPDATE projects SET name = ?2 WHERE identifier = ?1")?
-			.execute(params![identifier.as_str(), name])?;
-
-		drop(connection);
+		let changed =
+			self.execute("UPDATE projects SET name = ?2 WHERE identifier = ?1", params![identifier.as_str(), name])?;
 
 		return Ok(changed > 0);
 	}
@@ -131,13 +123,7 @@ impl SessionStore {
 	///
 	/// Fails when the database cannot be written.
 	pub fn remove_project(&self, identifier: &ProjectIdentifier) -> Result<bool, StoreError> {
-		let connection = self.lock();
-
-		let changed = connection
-			.prepare_cached("DELETE FROM projects WHERE identifier = ?1")?
-			.execute([identifier.as_str()])?;
-
-		drop(connection);
+		let changed = self.execute("DELETE FROM projects WHERE identifier = ?1", [identifier.as_str()])?;
 
 		return Ok(changed > 0);
 	}
@@ -150,16 +136,8 @@ impl SessionStore {
 	///
 	/// Fails when the database cannot be written.
 	pub fn delete_project_sessions(&self, identifier: &ProjectIdentifier) -> Result<usize, StoreError> {
-		let connection = self.lock();
-
 		// The foreign keys of the other tables delete the rest.
-		let deleted = connection
-			.prepare_cached("DELETE FROM sessions WHERE project = ?1")?
-			.execute([identifier.as_str()])?;
-
-		drop(connection);
-
-		return Ok(deleted);
+		return self.execute("DELETE FROM sessions WHERE project = ?1", [identifier.as_str()]);
 	}
 }
 
