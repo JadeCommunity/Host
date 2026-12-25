@@ -9,8 +9,9 @@
 //! permission mode that it picks (T-0152). Two more send no prompt: one waits
 //! for the host to list the models of Claude Code and Pi, and one starts Pi on
 //! a model and a thinking level that it picks from that list (T-0078). The last
-//! one keeps the thinking level of a session of Pi across a restart (T-0154).
-//! These three need Pi installed.
+//! one of these keeps the thinking level of a session of Pi across a restart
+//! (T-0154). They need Pi installed. Two others, one for each agent, work through
+//! a queue of prompts and send one of them now (T-0021).
 //!
 //! The tests are ignored: they need Claude Code installed and signed in, and
 //! they spend the tokens of the person who runs them. Each test serves the
@@ -58,6 +59,7 @@ use jade_protocol::SUBSCRIBE_METHOD;
 use jade_protocol::Session;
 use jade_protocol::StopReason;
 use jade_protocol::Timestamp;
+use jade_protocol::TranscriptEntry;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
 use serde_json::Value;
@@ -95,6 +97,10 @@ const FIRST_STEP_PROMPT: &str = "Plan a task with two steps: first write the wor
 /// What the person asks after the restart: Claude Code updates the second task
 /// by its number, without listing its tasks first.
 const SECOND_STEP_PROMPT: &str = "mark task 2 completed";
+
+/// A prompt whose answer streams for some seconds, so that others wait.
+const LONG_PROMPT: &str =
+	"Use no tool. Count from one to one hundred in words, one word on each line, and nothing else.";
 
 /// How long the whole exchange with Claude Code may take.
 const LIMIT: Duration = Duration::from_mins(5);
@@ -181,6 +187,77 @@ async fn real_agent_pi_keeps_the_thinking_level_of_a_session_across_a_restart() 
 	timeout(LIMIT, thinking_level_after_restart())
 		.await
 		.expect("Pi answered within the limit");
+}
+
+#[tokio::test]
+#[ignore = "runs Claude Code, signed in, with the tokens of the person who runs it"]
+async fn real_agent_claude_code_works_through_a_queue() {
+	timeout(LIMIT, queue("claude-code"))
+		.await
+		.expect("Claude Code answered within the limit");
+}
+
+#[tokio::test]
+#[ignore = "runs Pi, with the tokens of the person who runs it"]
+async fn real_agent_pi_works_through_a_queue() {
+	timeout(LIMIT, queue("pi")).await.expect("Pi answered within the limit");
+}
+
+/// Prompts wait while the agent counts, and run in their order. Then the person
+/// sends the last one of two now, which cuts the counting short. Every answer
+/// follows its own prompt, so nothing of a turn reaches the next one.
+async fn queue(agent: &str) {
+	let host = Host::start().await;
+	let models = host.models(agent).await;
+	let small = models
+		.iter()
+		.find(|model| return model.value.contains("haiku"))
+		.expect("the agent has a small model");
+
+	let mut client = Client::connect(&host.socket, "A").await;
+	let session = client.create_with(agent, json!({ "model": { "model": small.value } })).await;
+
+	let word = |word: &str| return format!("Reply with the single word {word}.");
+
+	client.prompt(&session, LONG_PROMPT).await;
+	client.prompt(&session, &word("blue")).await;
+	client.prompt(&session, &word("green")).await;
+
+	let finished = Some(StopReason::TurnEnded);
+	let ends = [client.end_of_turn().await, client.end_of_turn().await, client.end_of_turn().await];
+
+	client.prompt(&session, LONG_PROMPT).await;
+	client.prompt(&session, &word("red")).await;
+
+	let last = json!({ "session": session.identifier, "prompt": [{ "type": "text", "text": word("yellow") }] });
+	let last = client.call("session/prompt", last).await;
+
+	// The answer streams, so the cancel meets an agent that works.
+	client.answer_begins().await;
+
+	let last = json!({ "session": session.identifier, "message": last["message"] });
+	client.call("queue/send_now", last).await;
+
+	let later_ends = [client.end_of_turn().await, client.end_of_turn().await, client.end_of_turn().await];
+	let turns = client.answers(&session).await;
+
+	host.stop().await;
+
+	assert_eq!(ends, [finished.clone(), finished.clone(), finished.clone()]);
+	assert_eq!(later_ends, [Some(StopReason::Cancelled), finished.clone(), finished]);
+
+	let [counted, blue, green, cut, yellow, red] = turns.as_slice() else {
+		panic!("six prompts ran: {turns:?}");
+	};
+
+	assert!(
+		counted.contains("ninety") && !cut.contains("ninety"),
+		"the first count ended, the second did not: {turns:?}"
+	);
+
+	for (answer, word) in [(blue, "blue"), (green, "green"), (yellow, "yellow"), (red, "red")] {
+		assert!(answer.contains(word) && answer.len() < 20, "{word} has its own answer: {turns:?}");
+	}
 }
 
 /// The host lists the models of both agents after it detects them, each with
@@ -833,6 +910,53 @@ impl Client {
 				_ => {}
 			}
 		}
+	}
+
+	/// Reads updates until the agent thinks or answers.
+	async fn answer_begins(&mut self) {
+		loop {
+			if matches!(self.next_update().await, Update::SessionMessageChunk(_)) {
+				return;
+			}
+		}
+	}
+
+	/// What the agent answered to each prompt of the transcript, in lower case.
+	async fn answers(&mut self, session: &Session) -> Vec<String> {
+		self.watch(session).await;
+
+		let snapshot = loop {
+			if let Update::SessionSnapshot(snapshot) = self.next_update().await {
+				break snapshot;
+			}
+		};
+
+		let mut answers: Vec<String> = Vec::new();
+
+		for entry in &snapshot.transcript {
+			let TranscriptEntry::Message(message) = entry else {
+				continue;
+			};
+
+			if message.role == MessageRole::User {
+				answers.push(String::new());
+
+				continue;
+			}
+
+			let texts = message
+				.content
+				.iter()
+				.filter(|block| return matches!(block, ContentBlock::Text(_)))
+				.cloned()
+				.collect::<Vec<_>>();
+
+			if let Some(answer) = answers.last_mut() {
+				answer.push_str(&text(&texts).to_lowercase());
+			}
+		}
+
+		return answers;
 	}
 
 	/// Reads updates until the turn ends, and returns its stop reason.
