@@ -52,7 +52,7 @@ fn default_plugins_load_next_to_an_empty_state_directory() {
 
 	let declared: usize = DEFAULT_PLUGINS
 		.iter()
-		.map(|plugin| return Manifest::parse(plugin.manifest()).expect("a valid manifest").agents.len())
+		.map(|plugin| return Manifest::parse(plugin.manifest).expect("a valid manifest").agents.len())
 		.sum();
 
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
@@ -75,7 +75,7 @@ async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
 	let options = PluginOptions::new(PluginLimits::default(), environment()).with_runner(RUNNER);
 
 	let host = PluginHost::load_with_defaults(
-		&[EmbeddedPlugin::new("server", manifest, &[EmbeddedFile::new("server.js", server)])],
+		&[EmbeddedPlugin { name: "server", manifest, files: &[EmbeddedFile { path: "server.js", contents: server }] }],
 		None,
 		options,
 	)
@@ -96,15 +96,15 @@ async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
 #[test]
 fn every_default_plugin_carries_the_files_its_manifest_names() {
 	for plugin in DEFAULT_PLUGINS {
-		let manifest = Manifest::parse(plugin.manifest()).expect("a valid manifest");
+		let manifest = Manifest::parse(plugin.manifest).expect("a valid manifest");
 		let icons = manifest
 			.agents
 			.iter()
 			.filter_map(|agent| return agent.icon.as_ref().map(PathBuf::from));
 		let named: BTreeSet<PathBuf> = manifest.server.into_iter().chain(icons).collect();
-		let carried: BTreeSet<PathBuf> = plugin.files().iter().map(|file| return PathBuf::from(file.path())).collect();
+		let carried: BTreeSet<PathBuf> = plugin.files.iter().map(|file| return PathBuf::from(file.path)).collect();
 
-		assert_eq!(carried, named, "{}", plugin.name());
-		assert!(plugin.files().iter().all(|file| return !file.contents().is_empty()), "{}", plugin.name());
+		assert_eq!(carried, named, "{}", plugin.name);
+		assert!(plugin.files.iter().all(|file| return !file.contents.is_empty()), "{}", plugin.name);
 	}
 }

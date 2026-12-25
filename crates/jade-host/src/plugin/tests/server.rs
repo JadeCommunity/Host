@@ -197,11 +197,15 @@ fn runner_that_does_not_compile_is_named_as_the_reason() {
 async fn server_of_a_default_plugin_runs_from_memory() {
 	let manifest = server_manifest("server", "");
 	let source = detecting("() => 'from memory'");
-	let files = [EmbeddedFile::new("server.js", source.as_bytes())];
+	let files = [EmbeddedFile { path: "server.js", contents: source.as_bytes() }];
 	let options = PluginOptions::new(PluginLimits::default(), environment()).with_runner(runner_component());
 
-	let host = PluginHost::load_with_defaults(&[EmbeddedPlugin::new("server", &manifest, &files)], None, options)
-		.expect("the host loads");
+	let host = PluginHost::load_with_defaults(
+		&[EmbeddedPlugin { name: "server", manifest: &manifest, files: &files }],
+		None,
+		options,
+	)
+	.expect("the host loads");
 
 	assert_eq!(version(&host, "test").await.expect("an answer").as_deref(), Some("from memory"));
 }

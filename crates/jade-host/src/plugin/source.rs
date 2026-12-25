@@ -8,28 +8,11 @@ use std::path::PathBuf;
 /// A file of a plugin that the host program carries in memory.
 #[derive(Debug, Clone, Copy)]
 pub struct EmbeddedFile<'a> {
-	path: &'a str,
-	contents: &'a [u8],
-}
-
-impl<'a> EmbeddedFile<'a> {
-	/// A file at `path`, relative to the root of the plugin, with its `contents`.
-	#[must_use]
-	pub const fn new(path: &'a str, contents: &'a [u8]) -> Self {
-		return Self { path, contents };
-	}
-
 	/// The path of the file, relative to the root of the plugin.
-	#[must_use]
-	pub const fn path(&self) -> &'a str {
-		return self.path;
-	}
+	pub path: &'a str,
 
 	/// What the file holds.
-	#[must_use]
-	pub const fn contents(&self) -> &'a [u8] {
-		return self.contents;
-	}
+	pub contents: &'a [u8],
 }
 
 /// A plugin that the host program carries in memory: its manifest and the
@@ -39,36 +22,15 @@ impl<'a> EmbeddedFile<'a> {
 /// approved (D-0034).
 #[derive(Debug, Clone, Copy)]
 pub struct EmbeddedPlugin<'a> {
-	name: &'a str,
-	manifest: &'a str,
-	files: &'a [EmbeddedFile<'a>],
-}
-
-impl<'a> EmbeddedPlugin<'a> {
-	/// A plugin with the text of its `plugin.toml` and its other files. `name`
-	/// tells the person which plugin failed when the manifest cannot be read.
-	#[must_use]
-	pub const fn new(name: &'a str, manifest: &'a str, files: &'a [EmbeddedFile<'a>]) -> Self {
-		return Self { name, manifest, files };
-	}
-
-	/// The name that the failures of this plugin show.
-	#[must_use]
-	pub const fn name(&self) -> &'a str {
-		return self.name;
-	}
+	/// The name that the failures of this plugin show, so that the person knows
+	/// which one failed when the manifest cannot be read.
+	pub name: &'a str,
 
 	/// The text of the `plugin.toml`.
-	#[must_use]
-	pub const fn manifest(&self) -> &'a str {
-		return self.manifest;
-	}
+	pub manifest: &'a str,
 
 	/// The files of the plugin besides the manifest.
-	#[must_use]
-	pub const fn files(&self) -> &'a [EmbeddedFile<'a>] {
-		return self.files;
-	}
+	pub files: &'a [EmbeddedFile<'a>],
 }
 
 /// Where a plugin came from.

@@ -287,7 +287,7 @@ fn load_folder(loader: &Loader, folder: &Path) -> Result<Plugin, Box<PluginFailu
 }
 
 fn load_embedded(loader: &Loader, plugin: &EmbeddedPlugin) -> Result<Plugin, Box<PluginFailure>> {
-	let files = PluginFiles::Embedded(plugin.files());
+	let files = PluginFiles::Embedded(plugin.files);
 
-	return loader.load(&files, PluginOrigin::Embedded(plugin.name().to_owned()), Manifest::parse(plugin.manifest()));
+	return loader.load(&files, PluginOrigin::Embedded(plugin.name.to_owned()), Manifest::parse(plugin.manifest));
 }
