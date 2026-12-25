@@ -5,7 +5,7 @@ experimental = ["setup-scripts"]
 [profile.default]
 status-level = "slow"
 
-# The tests of jade-host build the packages of test-plugins. This script builds them once before the tests start, so
+# The tests of jade-host and of jade use the packages of test-plugins. This script builds them once before the tests start, so
 # that the process of each test does not run Cargo on target/test-plugins and wait for the others on its lock.
 [scripts.setup.test-plugins]
 command = [
@@ -21,5 +21,5 @@ command = [
 ]
 
 [[profile.default.scripts]]
-filter = "package(=jade-host)"
+filter = "package(=jade-host) | package(=jade)"
 setup = "test-plugins"

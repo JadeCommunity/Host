@@ -181,6 +181,16 @@ pub(super) fn agent_access(socket: &Path) -> io::Result<AgentAccess> {
 	return Ok(AgentAccess { program: env::current_exe()?, socket: path::absolute(socket)? });
 }
 
+/// The folder with the plugins that a test gives a debug build beside the default
+/// ones. A release build has none, because a person cannot add a plugin yet.
+fn test_plugins() -> Option<PathBuf> {
+	if !cfg!(debug_assertions) {
+		return None;
+	}
+
+	return env::var_os("JADE_TEST_PLUGINS").map(PathBuf::from);
+}
+
 /// Captures the environment and loads the plugins, which write to `log`. They
 /// get their settings from `configuration` and from `stored_settings`, the values
 /// that the profile keeps. The files that their agents read go to `agent_files`.
@@ -197,7 +207,7 @@ fn load(
 		.with_agent_files(agent_files)
 		.with_log(log);
 
-	let mut plugins = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, options)?;
+	let mut plugins = PluginHost::load_with_defaults(DEFAULT_PLUGINS, test_plugins().as_deref(), options)?;
 
 	plugins.configure(configuration, stored_settings);
 
