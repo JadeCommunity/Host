@@ -11,12 +11,14 @@ use crate::session_store::StoredSession;
 use crate::session_store::database::StoreChange;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::Answerer;
+use jade_protocol::PermissionContent;
 use jade_protocol::PermissionOption;
 use jade_protocol::PermissionOptionIdentifier;
 use jade_protocol::PermissionOptionKind;
 use jade_protocol::PermissionRequest;
 use jade_protocol::PermissionRequestIdentifier;
 use jade_protocol::PermissionRequestStatus;
+use jade_protocol::ProposedText;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
@@ -71,6 +73,37 @@ async fn a_request_that_waited_when_the_host_stopped_is_cancelled_after_the_rest
 	assert_eq!(snapshot.permission_requests, []);
 	assert_eq!(snapshot.turn.stop_reason, Some(StopReason::HostStopped));
 	assert_eq!(kept(&store, "stopped"), [Ask::Permission(request(PermissionRequestStatus::Cancelled, None))]);
+}
+
+#[tokio::test]
+async fn a_request_loses_what_it_approves_when_it_no_longer_waits() {
+	let host = TestHost::new(DEFAULT_RETENTION);
+	let session = host.create("waits");
+
+	let waiting = Ask::Permission(PermissionRequest {
+		detail: Some("Notes the date".to_owned()),
+		content: vec![PermissionContent::Plan(ProposedText { text: "Read".to_owned(), characters_left_out: None })],
+		..request(PermissionRequestStatus::Pending, None)
+	});
+
+	session.publish(&turn("waits", TurnState::Running));
+	session.publish(&waiting.update(&SessionIdentifier::new("waits")));
+
+	let store = Arc::new(SessionStore::open(&host.database()).expect("the store opens again"));
+
+	assert_eq!(kept(&store, "waits"), [waiting]);
+
+	let stored = store.sessions().expect("the sessions read").remove(0);
+
+	// The host reads what it kept of a session when somebody needs it, and then cancels what waited.
+	TestSession::restore(&store, stored).snapshot();
+
+	let cancelled = Ask::Permission(PermissionRequest {
+		detail: Some("Notes the date".to_owned()),
+		..request(PermissionRequestStatus::Cancelled, None)
+	});
+
+	assert_eq!(kept(&store, "waits"), [cancelled]);
 }
 
 #[tokio::test]
