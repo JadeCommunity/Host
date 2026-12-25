@@ -218,6 +218,7 @@ pub fn session() -> Session {
 		agent: AgentIdentifier::new("claude-code"),
 		agent_session: Some(AgentSessionIdentifier::new("3f0c6a52")),
 		project: Some(ProjectIdentifier::new("01JADE0PROJECT")),
+		parent: Some(SessionIdentifier::new("01JADE0PARENT")),
 		title: Some("List the files".to_owned()),
 		state: SessionState::Working,
 		waiting_for_person: true,
@@ -253,6 +254,7 @@ pub fn sessions() -> Vec<Session> {
 			return Session {
 				identifier: SessionIdentifier::new(format!("session-{index}")),
 				agent_session: None,
+				parent: None,
 				title: None,
 				state,
 				waiting_for_person: false,

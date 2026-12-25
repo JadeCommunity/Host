@@ -2,6 +2,7 @@
 
 use super::support::TestHost;
 use super::support::TestSession;
+use super::support::create_older_database;
 use super::support::details;
 use super::support::snapshot_of;
 use super::support::turn;
@@ -127,17 +128,7 @@ fn a_database_of_version_3_gains_the_requests() {
 	let directory = tempfile::tempdir().expect("a temporary folder");
 	let path = directory.path().join("sessions.sqlite");
 
-	drop(SessionStore::open(&path).expect("the store opens"));
-
-	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-
-	connection
-		.execute_batch(
-			"DROP TABLE requests; DROP TABLE settings; DROP TABLE images; DROP TABLE queued_prompts; PRAGMA user_version = 3;",
-		)
-		.expect("the database goes back to version 3");
-
-	drop(connection);
+	create_older_database(&path, 3);
 
 	let store = SessionStore::open(&path).expect("the store migrates");
 	let session = StoredSession {

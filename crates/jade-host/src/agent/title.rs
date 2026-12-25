@@ -221,6 +221,7 @@ mod tests {
 			agent: AgentIdentifier::new("agent"),
 			agent_session: None,
 			project: None,
+			parent: None,
 			title: title.map(str::to_owned),
 			state: SessionState::Active,
 			waiting_for_person: false,

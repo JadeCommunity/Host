@@ -41,7 +41,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
 /// runs the ones it lacks, and a new database runs all of them.
-const MIGRATIONS: [&str; 8] = [
+const MIGRATIONS: [&str; 9] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -50,6 +50,7 @@ const MIGRATIONS: [&str; 8] = [
 	OPTIONAL_PROJECT_MIGRATION,
 	IMAGES_SCHEMA,
 	QUEUE_SCHEMA,
+	PARENT_MIGRATION,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -155,6 +156,10 @@ UPDATE sessions SET optional_project = project;
 ALTER TABLE sessions DROP COLUMN project;
 ALTER TABLE sessions RENAME COLUMN optional_project TO project;
 ";
+
+/// The session whose agent started a session (T-0200). A session of before has
+/// none, because a person started it.
+const PARENT_MIGRATION: &str = "ALTER TABLE sessions ADD COLUMN parent TEXT;";
 
 /// The kind of a row of `requests` that holds a permission request.
 const PERMISSION_KIND: &str = "permission";
@@ -283,8 +288,8 @@ impl SessionStore {
 		let sessions = connection
 			.prepare(
 				"SELECT
-					identifier, agent, agent_session, project, plugin, folder, title, state, error, created_at,
-					updated_at, lines_added, lines_removed,
+					identifier, agent, agent_session, project, parent, plugin, folder, title, state, error,
+					created_at, updated_at, lines_added, lines_removed,
 					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier) AS has_queue,
 					max(
 						coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
@@ -317,13 +322,15 @@ impl SessionStore {
 
 		transaction.execute(
 			"INSERT INTO sessions
-				(identifier, agent, agent_session, project, plugin, folder, title, state, error, created_at, updated_at, lines_added, lines_removed)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+				(identifier, agent, agent_session, project, parent, plugin, folder, title, state, error, created_at,
+				updated_at, lines_added, lines_removed)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
 			params![
 				details.identifier.as_str(),
 				details.agent.as_str(),
 				details.agent_session.as_ref().map(AgentSessionIdentifier::as_str),
 				details.project.as_ref().map(ProjectIdentifier::as_str),
+				details.parent.as_ref().map(SessionIdentifier::as_str),
 				session.plugin,
 				session.folder.as_os_str().as_bytes(),
 				details.title,
@@ -622,11 +629,12 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 		agent: AgentIdentifier(row.get("agent")?),
 		agent_session: row.get::<_, Option<String>>("agent_session")?.map(AgentSessionIdentifier),
 		project: row.get::<_, Option<String>>("project")?.map(ProjectIdentifier),
+		parent: row.get::<_, Option<String>>("parent")?.map(SessionIdentifier),
 		title: row.get("title")?,
 		state: SessionState::from(row.get::<_, String>("state")?),
 		// Only a running agent asks the person, and none runs yet.
 		waiting_for_person: false,
-		// Only a session with a turn settles when it ends.
+		// Only a session with a turn, or with started sessions that work, settles later.
 		settles_after_turn: false,
 		// Every queue is paused when the host starts.
 		queue_paused: row.get("has_queue")?,

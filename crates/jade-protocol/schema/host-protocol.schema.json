@@ -4109,6 +4109,17 @@
 					"minimum": 0,
 					"type": "integer"
 				},
+				"parent": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The session whose agent started this one (T-0200). It never changes, and\nthe parent has none itself. Absent, a person started the session."
+				},
 				"project": {
 					"anyOf": [
 						{
