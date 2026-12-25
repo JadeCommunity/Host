@@ -37,6 +37,7 @@ mod record;
 mod run;
 mod sessions;
 mod standard_error;
+mod started;
 mod starts;
 mod thought;
 mod title;

@@ -69,6 +69,7 @@ pub use self::method::QueuedImage;
 pub use self::method::QueuedPromptParameters;
 pub use self::method::SessionBringBackError;
 pub use self::method::SessionCancelError;
+pub use self::method::SessionCancelStartedError;
 pub use self::method::SessionCloseError;
 pub use self::method::SessionCreateError;
 pub use self::method::SessionCreateParameters;

@@ -16,6 +16,7 @@ mod prompt_queue;
 pub mod script;
 mod server;
 mod settling;
+mod started;
 mod stopping;
 pub mod support;
 mod thought;

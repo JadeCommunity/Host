@@ -1,3 +1,4 @@
+use self::family::Family;
 use super::identifier::now;
 use super::identifier::random_identifier;
 use super::prompt::CheckedPrompt;
@@ -53,6 +54,7 @@ use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
+mod family;
 mod queue;
 
 /// What the host knows about one session, and the topic that tells its
@@ -68,6 +70,7 @@ pub(super) struct SessionRecord {
 	folder: PathBuf,
 	topic: Topic,
 	pick: SessionPick,
+	family: Family,
 	state: Mutex<RecordState>,
 
 	/// Held while an agent starts for the session, so that two clients that
@@ -106,6 +109,10 @@ struct RecordState {
 	/// a change of an option and the person who brings the session back need it
 	/// again.
 	releases_agent: bool,
+
+	/// Whether the session came to rest and its agent's task has not dealt with
+	/// what follows from it for other sessions.
+	rested: bool,
 }
 
 impl RecordState {
@@ -299,25 +306,27 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// Marks the session as settled in the index (D-0069), at once when it does
-	/// not work, and otherwise when its turn ends and no prompt of the queue
-	/// follows. The agent leaves then.
+	/// Settles the session as [`settle_alone`](Self::settle_alone) does, once no
+	/// session that its agent started works.
 	pub(super) fn settle(&self) {
 		let mut state = self.lock();
 
-		if state.cache.details().state == SessionState::Working {
+		// Under the lock, so that one that ends now finds the mark.
+		if self.has_working_started() {
 			self.set_settles_after_turn(&mut state, true);
 
 			return;
 		}
 
-		if state.cache.details().state != SessionState::Settled {
-			self.change_state(&mut state, SessionState::Settled);
-		}
-
-		// The session can have settled before, and have an agent for a change of an option.
-		state.releases_agent = true;
+		self.settle_now(&mut state);
 		drop(state);
+	}
+
+	/// Marks the session as settled in the index (D-0069), at once when it does
+	/// not work, and otherwise when its turn ends and no prompt of the queue
+	/// follows. The agent leaves then.
+	pub(super) fn settle_alone(&self) {
+		self.settle_now(&mut self.lock());
 	}
 
 	/// Makes a settled session active again (T-0146). A session that settles
@@ -338,6 +347,11 @@ impl SessionRecord {
 	/// session settled.
 	pub(super) fn releases_agent(&self) -> bool {
 		return self.lock().releases_agent;
+	}
+
+	/// Whether the session came to rest since the last call.
+	pub(super) fn take_rest(&self) -> bool {
+		return std::mem::take(&mut self.lock().rested);
 	}
 
 	/// The session needs its agent, also when it is settled.
@@ -504,12 +518,14 @@ impl SessionRecord {
 			folder,
 			topic,
 			pick,
+			family: Family::default(),
 			state: Mutex::new(RecordState {
 				cache,
 				asked_model: None,
 				sent_now: None,
 				goes_on: false,
 				releases_agent: false,
+				rested: false,
 			}),
 			starting: tokio::sync::Mutex::new(()),
 		};
@@ -610,11 +626,28 @@ impl SessionRecord {
 	}
 
 	/// The turn ended and none follows, so the session is active, or settles when
-	/// the person asked for it meanwhile.
+	/// the person asked for it meanwhile and nothing that it started works.
 	fn rest(&self, state: &mut RecordState) {
-		let settles = state.cache.details().settles_after_turn;
+		let settles = self.may_settle(state);
 
 		self.change_state(state, if settles { SessionState::Settled } else { SessionState::Active });
+		state.rested = true;
+	}
+
+	/// Settles a session without a turn, and marks one with a turn.
+	fn settle_now(&self, state: &mut RecordState) {
+		if state.cache.details().state == SessionState::Working {
+			self.set_settles_after_turn(state, true);
+
+			return;
+		}
+
+		if state.cache.details().state != SessionState::Settled {
+			self.change_state(state, SessionState::Settled);
+		}
+
+		// The session can have settled before, and have an agent for a change of an option.
+		state.releases_agent = true;
 	}
 
 	fn show_error(&self, state: &mut RecordState, error: Option<SessionError>) {
@@ -650,18 +683,20 @@ impl SessionRecord {
 	}
 
 	/// The update that changes the state of the session. A session that was to
-	/// settle after its turn has done so, or a new turn runs, so the mark goes
-	/// with the same update.
+	/// settle has done so, or a new turn runs, so the mark goes with the same
+	/// update. It stays on a session that rests and waits for those it started.
 	fn state_update(&self, details: &Session, state: SessionState) -> Update {
+		let loses_mark = details.settles_after_turn && state != SessionState::Active;
+
 		return Update::SessionDetails(SessionDetailsUpdate {
 			state: Some(state),
-			settles_after_turn: details.settles_after_turn.then_some(false),
+			settles_after_turn: loses_mark.then_some(false),
 			..self.changed_details()
 		});
 	}
 
-	/// Marks that the session settles when its turn ends, or takes the mark
-	/// away. Publishes nothing when it does not change.
+	/// Marks that the session settles when its turn ends and nothing that it
+	/// started works, or takes the mark away. Publishes nothing when it does not change.
 	fn set_settles_after_turn(&self, state: &mut RecordState, settles: bool) {
 		if state.cache.details().settles_after_turn == settles {
 			return;

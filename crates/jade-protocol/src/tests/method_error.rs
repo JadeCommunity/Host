@@ -32,6 +32,7 @@ use crate::QueueRemoveError;
 use crate::QueueSendNowError;
 use crate::SessionBringBackError;
 use crate::SessionCancelError;
+use crate::SessionCancelStartedError;
 use crate::SessionCloseError;
 use crate::SessionCreateError;
 use crate::SessionDeleteError;
@@ -232,6 +233,12 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 		(SessionCancelError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
 		(SessionCancelError::from(session_not_open()), error_code::SESSION_NOT_OPEN, "sessionNotOpen"),
 	])?;
+
+	assert_errors_round_trip(vec![(
+		SessionCancelStartedError::from(session_not_found()),
+		error_code::SESSION_NOT_FOUND,
+		"sessionNotFound",
+	)])?;
 
 	assert_errors_round_trip(vec![
 		(

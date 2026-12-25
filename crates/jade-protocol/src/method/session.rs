@@ -18,8 +18,8 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// The parameters of the methods that name only a session: `session/open`,
-/// `session/close`, `session/cancel`, `session/settle`,
-/// `session/bring_back` and `session/delete`.
+/// `session/close`, `session/cancel`, `session/cancel_started`,
+/// `session/settle`, `session/bring_back` and `session/delete`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionParameters {
@@ -290,6 +290,31 @@ method_error! {
 	}
 }
 
+/// `session/cancel_started`: cancels the running turn of every session that the
+/// agent of this one started (T-0200). The turn of this session goes on, as
+/// theirs do after `session/cancel` of this one.
+///
+/// The turns end as after `session/cancel`. A session that started none, or none
+/// that works, stays as it is.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionCancelStarted;
+
+impl Method for SessionCancelStarted {
+	const NAME: &'static str = "session/cancel_started";
+	const CHANGES_STATE: bool = true;
+
+	type Parameters = SessionParameters;
+	type Result = ();
+	type Error = SessionCancelStartedError;
+}
+
+method_error! {
+	/// The errors of `session/cancel_started`.
+	pub enum SessionCancelStartedError {
+		SessionNotFound,
+	}
+}
+
 /// `session/set_config_option`: changes a configuration option of a session
 /// (T-0010). The new list comes through the topic of the session.
 ///
@@ -340,6 +365,9 @@ method_error! {
 ///
 /// The agent process of a settled session ends, and the next prompt starts it
 /// again (T-0200).
+///
+/// A session whose agent started others waits until none of them works, and they
+/// settle with it.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSettle;
 
@@ -389,6 +417,9 @@ method_error! {
 /// When the agent's plugin cannot delete from the agent's history, the host
 /// settles the session instead and says so (D-0041, T-0011). The prompts of its
 /// queue are removed either way, and none of them runs (T-0021).
+///
+/// The sessions that its agent started settle too, each one when its turn ends
+/// (T-0200). A client says how many still work before the person confirms.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionDelete;
 
