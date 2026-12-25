@@ -1,3 +1,4 @@
+use super::host::HostSettings;
 use crate::plugin::Plugin;
 use crate::plugin::PluginOrigin;
 use crate::plugin::PluginSettings;
@@ -8,6 +9,7 @@ use crate::plugin::SettingValue;
 use crate::plugin::SettingsProblem;
 use jade_protocol::ArgumentsSettingControl;
 use jade_protocol::BooleanSettingControl;
+use jade_protocol::HOST_SETTINGS;
 use jade_protocol::IntegerSettingControl;
 use jade_protocol::NumberSettingControl;
 use jade_protocol::PluginIdentifier;
@@ -19,18 +21,31 @@ use jade_protocol::VariablesSettingControl;
 /// The settings of `plugin` as they are now, as clients receive them.
 pub(super) fn describe(plugin: &Plugin) -> jade_protocol::PluginSettings {
 	let manifest = plugin.manifest();
-	let settings = plugin.settings();
 
 	return jade_protocol::PluginSettings {
 		plugin: PluginIdentifier::new(manifest.identifier.as_str()),
 		version: manifest.version.to_string(),
 		built_in: matches!(plugin.origin(), PluginOrigin::Embedded(_)),
-		settings: settings
-			.all()
-			.iter()
-			.filter_map(|entry| return describe_setting(&settings, entry))
-			.collect(),
+		settings: describe_all(&plugin.settings()),
 	};
+}
+
+/// The settings of the host as they are now, as clients receive them.
+pub(super) fn describe_host(host: &HostSettings) -> jade_protocol::PluginSettings {
+	return jade_protocol::PluginSettings {
+		plugin: PluginIdentifier::new(HOST_SETTINGS),
+		version: env!("CARGO_PKG_VERSION").to_owned(),
+		built_in: true,
+		settings: describe_all(&host.current()),
+	};
+}
+
+fn describe_all(settings: &PluginSettings) -> Vec<jade_protocol::Setting> {
+	return settings
+		.all()
+		.iter()
+		.filter_map(|entry| return describe_setting(settings, entry))
+		.collect();
 }
 
 /// The value of a setting from a client, as the configuration file would hold

@@ -2404,7 +2404,7 @@
 			"type": "object"
 		},
 		"PluginSettings": {
-			"description": "The settings of one plugin, which a client draws as a form (D-0085,\nD-0102).",
+			"description": "The settings of one plugin, which a client draws as a form (D-0085,\nD-0102). Those of the host itself have the same shape.",
 			"properties": {
 				"builtIn": {
 					"description": "Whether the plugin comes with Jade, as the default plugins do (D-0084).",
@@ -5183,7 +5183,7 @@
 					]
 				},
 				"key": {
-					"description": "The key of the setting, as the configuration file writes it under\n`[plugins.<identifier>.settings]`.",
+					"description": "The key of the setting, as the configuration file writes it under\n`[plugins.<identifier>.settings]`. That of a setting of the host starts with\nits table, such as `sessions.started_at_once`.",
 					"type": "string"
 				},
 				"problem": {
@@ -5370,6 +5370,17 @@
 		"SettingListResult": {
 			"description": "The result of `setting/list`.",
 			"properties": {
+				"host": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PluginSettings"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The settings of the host itself (T-0200). Absent from a host that is older\nthan the field."
+				},
 				"plugins": {
 					"description": "The loaded plugins, ordered by identifier.",
 					"items": {
@@ -5487,7 +5498,8 @@
 					"type": "string"
 				},
 				"plugin": {
-					"$ref": "#/$defs/PluginIdentifier"
+					"$ref": "#/$defs/PluginIdentifier",
+					"description": "The plugin, or `host` for a setting of the host."
 				},
 				"value": {
 					"anyOf": [
@@ -5698,8 +5710,19 @@
 			"type": "object"
 		},
 		"SettingsSnapshot": {
-			"description": "The update of kind `settings/snapshot`: the settings of every plugin,\nwhich replace the list the client had.",
+			"description": "The update of kind `settings/snapshot`: the settings of every plugin and of\nthe host, which replace those the client had.",
 			"properties": {
+				"host": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PluginSettings"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The settings of the host itself (T-0200). Absent from a host that is older\nthan the field."
+				},
 				"plugins": {
 					"items": {
 						"$ref": "#/$defs/PluginSettings"
@@ -7097,6 +7120,25 @@
 				{
 					"allOf": [
 						{
+							"$ref": "#/$defs/PluginSettings"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "settings/host"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A setting of the host changed. They replace its settings whole."
+				},
+				{
+					"allOf": [
+						{
 							"$ref": "#/$defs/SettingsSnapshot"
 						},
 						{
@@ -7111,7 +7153,7 @@
 							"type": "object"
 						}
 					],
-					"description": "The settings of every plugin."
+					"description": "The settings of every plugin and of the host."
 				},
 				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
@@ -7143,6 +7185,7 @@
 									"projects/projectRemoved",
 									"projects/snapshot",
 									"settings/plugin",
+									"settings/host",
 									"settings/snapshot"
 								]
 							},

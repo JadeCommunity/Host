@@ -1,7 +1,10 @@
 use super::describe::describe;
+use super::describe::describe_host;
 use super::describe::to_toml;
+use super::host::HostSettings;
 use crate::agent_status::AgentStatuses;
 use crate::configuration::PluginConfiguration;
+use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginSettings;
 use crate::session_store::RequestFailure;
@@ -10,6 +13,8 @@ use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
+use jade_protocol::HOST_SETTINGS;
+use jade_protocol::PluginIdentifier;
 use jade_protocol::SettingListResult;
 use jade_protocol::SettingSetError;
 use jade_protocol::SettingSetParameters;
@@ -43,6 +48,7 @@ pub struct ProfileSettings {
 	/// What the configuration file says about each plugin, by identifier.
 	file: BTreeMap<String, PluginConfiguration>,
 
+	host: Arc<HostSettings>,
 	store: Arc<SessionStore>,
 	statuses: AgentStatuses,
 
@@ -54,16 +60,25 @@ pub struct ProfileSettings {
 	topic: Topic,
 }
 
+/// Whose settings a request changes.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+	Plugin(&'a Plugin),
+	Host(&'a HostSettings),
+}
+
 impl ProfileSettings {
 	/// The settings of the plugins of `plugins`, whose configuration file
 	/// says `file` about each one, by identifier, and whose profile keeps its
-	/// values in `store`. A change detects the agents of `statuses` again.
+	/// values in `store`. `host` has those of the host itself. A change of a plugin
+	/// detects the agents of `statuses` again.
 	///
 	/// The plugins already have their settings (see `PluginHost::configure`).
 	#[must_use]
 	pub fn new(
 		plugins: Arc<PluginHost>,
 		file: BTreeMap<String, PluginConfiguration>,
+		host: Arc<HostSettings>,
 		store: Arc<SessionStore>,
 		statuses: AgentStatuses,
 	) -> Arc<Self> {
@@ -74,7 +89,7 @@ impl ProfileSettings {
 				return settings.upgrade().map(|settings| return settings.snapshot());
 			});
 
-			return Self { plugins, file, store, statuses, changes: Mutex::new(()), topic };
+			return Self { plugins, file, host, store, statuses, changes: Mutex::new(()), topic };
 		});
 	}
 
@@ -84,23 +99,25 @@ impl ProfileSettings {
 		return &self.topic;
 	}
 
-	/// The settings of every plugin, and the sequence number of the topic
-	/// that they reflect.
+	/// The settings of every plugin and of the host, and the sequence number of
+	/// the topic that they reflect.
 	#[must_use]
 	pub fn list(&self) -> SettingListResult {
 		let changes = self.lock();
 
 		let plugins = self.plugins.plugins().map(describe).collect();
+		let host = Some(describe_host(&self.host));
 		let sequence = self.topic.latest_sequence();
 		drop(changes);
 
-		return SettingListResult { plugins, sequence };
+		return SettingListResult { plugins, host, sequence };
 	}
 
 	/// Keeps the value of `parameters` for its setting, or forgets the value
 	/// that the profile kept when it gives none, and returns the settings of
 	/// the plugin. The next call of the plugin reads the new value, and the
-	/// host detects the agents again in the background.
+	/// host detects the agents again in the background. A value of the host holds
+	/// at once.
 	///
 	/// # Errors
 	///
@@ -114,12 +131,12 @@ impl ProfileSettings {
 	) -> Result<jade_protocol::PluginSettings, RequestFailure<SettingSetError>> {
 		let SettingSetParameters { plugin: identifier, key, value } = parameters;
 
-		let plugin = self
-			.plugins
-			.plugin(identifier.as_str())
-			.ok_or_else(|| return RequestFailure::rejected(PluginNotFound { plugin: identifier.clone() }))?;
+		let owner = self.owner(identifier).map_err(RequestFailure::rejected)?;
 
-		let current = plugin.settings();
+		let current = match owner {
+			Owner::Plugin(plugin) => plugin.settings(),
+			Owner::Host(host) => host.current(),
+		};
 
 		let entry = current.entry(key).ok_or_else(|| {
 			return RequestFailure::rejected(SettingNotFound { plugin: identifier.clone(), key: key.clone() });
@@ -156,6 +173,19 @@ impl ProfileSettings {
 		}
 
 		let stored = self.store.plugin_settings(identifier.as_str())?;
+
+		let plugin = match owner {
+			Owner::Plugin(plugin) => plugin,
+			Owner::Host(host) => {
+				host.update(&stored);
+
+				let described = describe_host(host);
+				self.topic.publish(&Update::SettingsHost(described.clone()));
+
+				return Ok(described);
+			}
+		};
+
 		let file = self.file.get(identifier.as_str());
 
 		plugin.set_settings(PluginSettings::resolve(plugin.manifest(), file, Some(&stored)));
@@ -174,10 +204,24 @@ impl ProfileSettings {
 		return Ok(described);
 	}
 
-	fn snapshot(&self) -> Snapshot {
-		let SettingListResult { plugins, sequence } = self.list();
+	/// Whose settings `identifier` names.
+	fn owner(&self, identifier: &PluginIdentifier) -> Result<Owner<'_>, PluginNotFound> {
+		if identifier.as_str() == HOST_SETTINGS {
+			return Ok(Owner::Host(&self.host));
+		}
 
-		return Snapshot { sequence, payload: Payload::from(&Update::SettingsSnapshot(SettingsSnapshot { plugins })) };
+		return self
+			.plugins
+			.plugin(identifier.as_str())
+			.map(Owner::Plugin)
+			.ok_or_else(|| return PluginNotFound { plugin: identifier.clone() });
+	}
+
+	fn snapshot(&self) -> Snapshot {
+		let SettingListResult { plugins, host, sequence } = self.list();
+		let snapshot = SettingsSnapshot { plugins, host };
+
+		return Snapshot { sequence, payload: Payload::from(&Update::SettingsSnapshot(snapshot)) };
 	}
 
 	fn lock(&self) -> MutexGuard<'_, ()> {

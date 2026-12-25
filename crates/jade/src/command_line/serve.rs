@@ -22,6 +22,7 @@ use jade_host::project::add_project_methods;
 use jade_host::session_store::DATABASE_FILE_NAME;
 use jade_host::session_store::SessionStore;
 use jade_host::session_store::StoredSettings;
+use jade_host::settings::HostSettings;
 use jade_host::settings::ProfileSettings;
 use jade_host::settings::add_setting_methods;
 use jade_host::socket::LaterRouter;
@@ -37,6 +38,7 @@ use jade_host::status::add_host_status;
 use jade_host::status::host_status;
 use jade_host::stop::StopRequest;
 use jade_host::stop::add_host_stop;
+use jade_protocol::HOST_SETTINGS;
 use jade_protocol::location::socket_path_in;
 use std::future::pending;
 use std::io;
@@ -100,6 +102,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let projects = Projects::new(Arc::clone(&store));
 	let stored_settings = store.settings()?;
 	let file_settings = configuration.plugins.clone();
+	let host_settings = HostSettings::new(&configuration.sessions, &store.plugin_settings(HOST_SETTINGS)?);
 	let log = PluginLog::open(&state.logs().join(PLUGIN_LOG_FILE_NAME)).map_err(ServeError::PluginLog)?;
 
 	let sessions = Sessions::load(state.session_folders(DEFAULT_PROFILE)?, session_options, Arc::clone(&store))?;
@@ -128,7 +131,8 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		// The listings of the models go on in the background.
 		let listing = ListingOptions::new(state.listing());
 		let statuses = AgentStatuses::detect(Arc::clone(&plugins), Arc::clone(&environment), listing).await;
-		let settings = ProfileSettings::new(Arc::clone(&plugins), file_settings, store, statuses.clone());
+		let settings =
+			ProfileSettings::new(Arc::clone(&plugins), file_settings, host_settings, store, statuses.clone());
 
 		let work = sessions.clone();
 		let router = add_host_status(Router::new(), status, move || return work.work());

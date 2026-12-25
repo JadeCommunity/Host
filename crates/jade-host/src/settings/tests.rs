@@ -1,5 +1,6 @@
 //! The scenarios of T-0081, over the socket, with the driver of the tests.
 
+use super::HostSettings;
 use super::ProfileSettings;
 use super::add_setting_methods;
 use crate::agent::ListingOptions;
@@ -24,6 +25,7 @@ use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentListResult;
 use jade_protocol::AgentState;
 use jade_protocol::ErrorObject;
+use jade_protocol::HOST_SETTINGS;
 use jade_protocol::Plan;
 use jade_protocol::PluginSettings;
 use jade_protocol::SessionIdentifier;
@@ -89,7 +91,13 @@ fn driver_component() -> &'static Path {
 struct Fixture {
 	directory: TempDir,
 	configuration: Configuration,
+	served: Served,
+}
+
+/// What a host serves, and where.
+struct Served {
 	plugins: Arc<PluginHost>,
+	host: Arc<HostSettings>,
 	socket: PathBuf,
 	server: JoinHandle<()>,
 }
@@ -108,25 +116,21 @@ impl Fixture {
 		fs::write(plugin.join("plugin.toml"), MANIFEST).expect("the manifest");
 
 		let configuration = Configuration::parse(file).expect("a valid configuration");
-		let (plugins, socket, server) = serve(directory.path(), &configuration).await;
+		let served = serve(directory.path(), &configuration).await;
 
-		return Self { directory, configuration, plugins, socket, server };
+		return Self { directory, configuration, served };
 	}
 
 	/// Stops the host and starts another one on the same state directory.
 	async fn restart(&mut self) {
-		self.server.abort();
-		let _ = (&mut self.server).await;
+		self.served.server.abort();
+		let _ = (&mut self.served.server).await;
 
-		let (plugins, socket, server) = serve(self.directory.path(), &self.configuration).await;
-
-		self.plugins = plugins;
-		self.socket = socket;
-		self.server = server;
+		self.served = serve(self.directory.path(), &self.configuration).await;
 	}
 
 	async fn client(&self) -> Client {
-		return Client::connect(&self.socket, None).await;
+		return Client::connect(&self.served.socket, None).await;
 	}
 
 	/// The session database of the profile, which the host also has open.
@@ -139,14 +143,14 @@ impl Fixture {
 
 impl Drop for Fixture {
 	fn drop(&mut self) {
-		self.server.abort();
+		self.served.server.abort();
 	}
 }
 
 /// Loads the plugins of `root` with their settings from `configuration` and
 /// from the profile's database, detects the agents, and serves the methods of
 /// the settings and of the agents, as `jade serve` does.
-async fn serve(root: &Path, configuration: &Configuration) -> (Arc<PluginHost>, PathBuf, JoinHandle<()>) {
+async fn serve(root: &Path, configuration: &Configuration) -> Served {
 	let state = StateDirectory::open(root.join("s")).expect("the state directory");
 	let store =
 		Arc::new(SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store"));
@@ -161,7 +165,19 @@ async fn serve(root: &Path, configuration: &Configuration) -> (Arc<PluginHost>, 
 	let plugins = Arc::new(plugins);
 	let listing = ListingOptions::new(root.join("listing"));
 	let statuses = within(AgentStatuses::detect(Arc::clone(&plugins), Arc::new(environment()), listing)).await;
-	let settings = ProfileSettings::new(Arc::clone(&plugins), configuration.plugins.clone(), store, statuses.clone());
+
+	let host = HostSettings::new(
+		&configuration.sessions,
+		&store.plugin_settings(HOST_SETTINGS).expect("the stored settings read"),
+	);
+
+	let settings = ProfileSettings::new(
+		Arc::clone(&plugins),
+		configuration.plugins.clone(),
+		Arc::clone(&host),
+		store,
+		statuses.clone(),
+	);
 
 	let listener = UnixSocketListener::bind_in(&state).expect("the socket");
 	let socket = listener.path().to_path_buf();
@@ -171,7 +187,7 @@ async fn serve(root: &Path, configuration: &Configuration) -> (Arc<PluginHost>, 
 		let _ = server.serve(listener).await;
 	});
 
-	return (plugins, socket, server);
+	return Served { plugins, host, socket, server };
 }
 
 async fn set(client: &mut Client, key: &str, value: Option<Value>) -> Result<PluginSettings, ErrorObject> {
@@ -268,7 +284,7 @@ async fn settings_that_a_client_sets_survive_a_restart_and_reach_the_next_start_
 	let mut client = fixture.client().await;
 
 	let listed = listed(&mut client).await;
-	let plugin = fixture.plugins.plugin(PLUGIN).expect("the plugin");
+	let plugin = fixture.served.plugins.plugin(PLUGIN).expect("the plugin");
 	let launch = within(plugin.start_session(&start())).await;
 	let launch = launch.expect("the driver starts the session");
 	let agent = plugin
@@ -456,4 +472,74 @@ async fn settings_that_the_profile_keeps_and_no_longer_pass_their_check_show_the
 	assert!(effort_problem.contains("above the maximum 5"), "{effort_problem}");
 	assert_eq!((model.source.clone(), text(model)), (SettingSource::File, "small"));
 	assert!(model_problem.contains("expected a text"), "{model_problem}");
+}
+
+/// The limit of started sessions in `host`, and where it comes from.
+fn limit(host: &PluginSettings) -> (i64, SettingSource) {
+	let limit = setting(host, "sessions.started_at_once");
+
+	return (integer(limit), limit.source.clone());
+}
+
+async fn set_limit(client: &mut Client, sessions: Option<i64>) -> Result<PluginSettings, ErrorObject> {
+	let mut parameters = json!({ "plugin": HOST_SETTINGS, "key": "sessions.started_at_once" });
+
+	if let Some(sessions) = sessions {
+		parameters["value"] = json!({ "type": "integer", "value": sessions });
+	}
+
+	let result = client.call("setting/set", &parameters).await?;
+
+	return Ok(serde_json::from_value(result).expect("the settings of the host decode"));
+}
+
+#[tokio::test]
+async fn the_limit_of_started_sessions_is_a_setting_of_the_host_that_a_client_changes() {
+	let mut fixture = Fixture::new("").await;
+	let mut client = fixture.client().await;
+	let mut other = fixture.client().await;
+
+	other.subscribe_from("settings", None).await;
+
+	let Update::SettingsSnapshot(snapshot) = other.next_update().await else {
+		panic!("a subscription without a sequence number starts with a snapshot");
+	};
+
+	let changed = set_limit(&mut client, Some(12)).await.expect("the limit changes");
+	let too_many = set_limit(&mut client, Some(65)).await.expect_err("the limit has a maximum");
+
+	let Update::SettingsHost(told) = other.next_update().await else {
+		panic!("the change reaches the subscribers");
+	};
+
+	assert_eq!(snapshot.host.as_ref().map(limit), Some((8, SettingSource::Default)));
+	assert_eq!(limit(&changed), (12, SettingSource::Profile));
+	assert_eq!(told, changed);
+	assert_eq!(too_many.code, error_code::SETTING_VALUE_INVALID);
+	assert_eq!(fixture.served.host.started_at_once(), 12, "it holds at once");
+
+	drop((client, other));
+	fixture.restart().await;
+
+	assert_eq!(fixture.served.host.started_at_once(), 12);
+
+	let mut client = fixture.client().await;
+	let reset = set_limit(&mut client, None).await.expect("the limit goes back");
+
+	assert_eq!(limit(&reset), (8, SettingSource::Default));
+}
+
+#[tokio::test]
+async fn a_limit_of_started_sessions_in_the_file_wins() {
+	let fixture = Fixture::new(
+		"[sessions]
+started_at_once = 3
+",
+	)
+	.await;
+	let mut client = fixture.client().await;
+	let refused = set_limit(&mut client, Some(12)).await.expect_err("the file wins");
+
+	assert_eq!(refused.code, error_code::SETTING_SET_IN_FILE);
+	assert_eq!(fixture.served.host.started_at_once(), 3);
 }

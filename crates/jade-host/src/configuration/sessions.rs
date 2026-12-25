@@ -6,6 +6,14 @@ use std::time::Duration;
 /// (D-0080).
 pub const DEFAULT_START_LIMIT: Duration = Duration::from_secs(120);
 
+/// How many sessions that agents started have a turn at the same time, when
+/// nobody says it (D-0160).
+pub const DEFAULT_STARTED_AT_ONCE: u64 = 8;
+
+/// The most of them that a person can set. Each one is a process that takes 115
+/// to 245 MB, so more would not fit in the memory of any host today.
+pub const MAXIMUM_STARTED_AT_ONCE: u64 = 64;
+
 /// What the configuration file says about sessions, under `[sessions]`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +21,10 @@ pub struct SessionsConfiguration {
 	/// How many seconds the agent of a session has, once its process runs, to
 	/// write its first line.
 	pub start_limit_seconds: Option<u64>,
+
+	/// How many sessions that agents started have a turn at the same time. It wins
+	/// over what a client set.
+	pub started_at_once: Option<u64>,
 }
 
 impl SessionsConfiguration {
@@ -26,6 +38,16 @@ impl SessionsConfiguration {
 	pub(super) fn validate(&self) -> Result<(), ConfigurationError> {
 		if self.start_limit_seconds == Some(0) {
 			return Err(ConfigurationError::invalid("sessions.start_limit_seconds", "the limit must be at least 1"));
+		}
+
+		if self
+			.started_at_once
+			.is_some_and(|sessions| return sessions > MAXIMUM_STARTED_AT_ONCE)
+		{
+			return Err(ConfigurationError::invalid(
+				"sessions.started_at_once",
+				format!("the limit must be at most {MAXIMUM_STARTED_AT_ONCE}"),
+			));
 		}
 
 		return Ok(());

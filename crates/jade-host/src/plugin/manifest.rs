@@ -1,6 +1,7 @@
 use super::agent::AgentDeclaration;
 use super::error::ManifestError;
 use super::setting::Setting;
+use jade_protocol::HOST_SETTINGS;
 use semver::Version;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -157,6 +158,10 @@ impl Manifest {
 
 	fn validate(&self) -> Result<(), ManifestError> {
 		validate_identifier(&self.identifier)?;
+
+		if self.identifier == HOST_SETTINGS {
+			return Err(ManifestError::invalid("identifier", "the name stands for the host itself"));
+		}
 
 		if self.name.trim().is_empty() {
 			return Err(ManifestError::invalid("name", "the value cannot be empty"));

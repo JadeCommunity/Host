@@ -95,6 +95,7 @@ pub use self::setting::ArgumentsSettingControl;
 pub use self::setting::ArgumentsSettingValue;
 pub use self::setting::BooleanSettingControl;
 pub use self::setting::BooleanSettingValue;
+pub use self::setting::HOST_SETTINGS;
 pub use self::setting::IntegerSettingControl;
 pub use self::setting::IntegerSettingValue;
 pub use self::setting::NumberSettingControl;

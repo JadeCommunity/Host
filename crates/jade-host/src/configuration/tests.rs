@@ -181,3 +181,15 @@ start_limit_seconds = 0
 
 	assert!(error.to_string().contains("sessions.start_limit_seconds"), "{error}");
 }
+
+#[test]
+fn a_limit_of_started_sessions_that_no_host_can_run_is_an_error() {
+	let error = Configuration::parse("[sessions]\nstarted_at_once = 65\n").unwrap_err();
+
+	assert!(
+		error
+			.to_string()
+			.contains("sessions.started_at_once: the limit must be at most 64"),
+		"{error}"
+	);
+}
