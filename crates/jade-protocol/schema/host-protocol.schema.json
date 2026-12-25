@@ -4138,7 +4138,7 @@
 				},
 				"settlesAfterTurn": {
 					"default": false,
-					"description": "Whether the session settles when its turn ends and no prompt of the queue\nfollows, because the person settled it while the turn runs (D-0041). Only\na session with a turn has it set, and `session/bring_back` takes it away.\nThe host forgets it when it stops without ending the turn, and the session\nis active then.",
+					"description": "Whether the session settles when its turn ends and no prompt of the queue\nfollows, because the person settled it while the turn runs (D-0041). Only\na session with a turn has it set, or one whose started sessions still work\n(T-0200), and `session/bring_back` takes it away.\nThe host forgets it when it stops without ending the turn, and the session\nis active then.",
 					"type": "boolean"
 				},
 				"state": {
@@ -4209,6 +4209,24 @@
 					"properties": {
 						"reason": {
 							"const": "sessionNotOpen",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"SessionCancelStartedError": {
+			"description": "The errors of `session/cancel_started`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
 							"type": "string"
 						}
 					},
@@ -4635,7 +4653,7 @@
 			]
 		},
 		"SessionParameters": {
-			"description": "The parameters of the methods that name only a session: `session/open`,\n`session/close`, `session/cancel`, `session/settle`,\n`session/bring_back` and `session/delete`.",
+			"description": "The parameters of the methods that name only a session: `session/open`,\n`session/close`, `session/cancel`, `session/cancel_started`,\n`session/settle`, `session/bring_back` and `session/delete`.",
 			"properties": {
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -7459,6 +7477,18 @@
 			"changesState": true,
 			"error": {
 				"$ref": "#/$defs/SessionCancelError"
+			},
+			"params": {
+				"$ref": "#/$defs/SessionParameters"
+			},
+			"result": {
+				"type": "null"
+			}
+		},
+		"session/cancel_started": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/SessionCancelStartedError"
 			},
 			"params": {
 				"$ref": "#/$defs/SessionParameters"

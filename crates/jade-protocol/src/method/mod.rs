@@ -60,6 +60,8 @@ pub use self::session::SessionBringBack;
 pub use self::session::SessionBringBackError;
 pub use self::session::SessionCancel;
 pub use self::session::SessionCancelError;
+pub use self::session::SessionCancelStarted;
+pub use self::session::SessionCancelStartedError;
 pub use self::session::SessionClose;
 pub use self::session::SessionCloseError;
 pub use self::session::SessionCreate;

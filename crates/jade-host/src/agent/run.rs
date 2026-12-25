@@ -267,6 +267,8 @@ impl Run {
 				continue;
 			}
 
+			self.tell_rest();
+
 			if self.ending.is_none() && self.record.releases_agent() {
 				self.leave();
 			}
@@ -487,6 +489,15 @@ impl Run {
 		}
 	}
 
+	/// Tells the other sessions when this one came to rest.
+	fn tell_rest(&self) {
+		if self.record.take_rest()
+			&& let Some(sessions) = self.sessions.upgrade()
+		{
+			sessions.rested(&self.record);
+		}
+	}
+
 	/// The prompt of the queue that follows the turn that ended. An agent that
 	/// ends gets none, and the queue pauses.
 	fn next_prompt(&self) -> Option<Vec<PromptContent>> {
@@ -692,6 +703,7 @@ impl Run {
 
 		self.record.end_turn(Some(reason));
 		self.stop_queue();
+		self.tell_rest();
 
 		// An ask outside a turn waits too, and no agent is left to take its
 		// answer.

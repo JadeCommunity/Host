@@ -111,7 +111,7 @@ const SHUTDOWN_MARGIN: Duration = Duration::from_secs(2);
 /// host stopping (D-0042).
 #[derive(Clone)]
 pub struct Sessions {
-	inner: Arc<Inner>,
+	pub(super) inner: Arc<Inner>,
 }
 
 pub(super) struct Inner {
@@ -212,7 +212,17 @@ impl Sessions {
 		let index = SessionIndex::new(stored.iter().map(|session| return session.details.clone()).collect());
 		let storage = Storage { store, index };
 
-		let records = stored
+		// Oldest first, as the store gives them.
+		let started: Vec<(SessionIdentifier, SessionIdentifier)> = stored
+			.iter()
+			.filter_map(|session| {
+				let Session { identifier, parent, .. } = &session.details;
+
+				return parent.clone().map(|parent| return (parent, identifier.clone()));
+			})
+			.collect();
+
+		let records: HashMap<SessionIdentifier, Arc<SessionRecord>> = stored
 			.into_iter()
 			.map(|session| {
 				let identifier = session.details.identifier.clone();
@@ -220,6 +230,12 @@ impl Sessions {
 				return (identifier, SessionRecord::restore(session, &storage));
 			})
 			.collect();
+
+		for (parent, session) in &started {
+			if let (Some(parent), Some(session)) = (records.get(parent), records.get(session)) {
+				parent.add_started(Arc::clone(session));
+			}
+		}
 
 		let inner = Inner {
 			runtime: SetOnce::new(),
@@ -627,6 +643,9 @@ impl Sessions {
 	/// The agent of a settled session ends, because it takes memory and has nothing
 	/// to do. The next prompt starts it again.
 	///
+	/// A session whose agent started others waits until none of them works, and they
+	/// settle with it.
+	///
 	/// # Errors
 	///
 	/// Fails when no session has the identifier.
@@ -658,7 +677,8 @@ impl Sessions {
 	/// No plugin of M-0001 deletes from an agent's history (D-0080), so the
 	/// agent keeps it, and the session settles instead: the result says so,
 	/// and the cache stays. The prompts that wait go, because no agent has them,
-	/// and none may run in a session that the person deleted.
+	/// and none may run in a session that the person deleted. The sessions that its
+	/// agent started settle too, each one when its turn ends.
 	///
 	/// # Errors
 	///
@@ -667,7 +687,7 @@ impl Sessions {
 		let record = self.inner.record(session)?;
 
 		record.empty_queue();
-		self.inner.settle(&record);
+		self.inner.settle_with_started(&record);
 
 		return Ok(SessionDeleteResult { outcome: SessionDeleteOutcome::Settled });
 	}
@@ -968,15 +988,6 @@ impl AgentRuntime {
 }
 
 impl Inner {
-	/// Settles the session of `record`, and tells its agent, which leaves.
-	fn settle(&self, record: &SessionRecord) {
-		record.settle();
-
-		if let Some(run) = self.run(record.identifier()) {
-			let _ = run.send(Request::Settled);
-		}
-	}
-
 	/// Ends the agent of every other session of `plugin` that started before
 	/// the plugin lost its instance, since the plugin lost their state with it.
 	/// `message` says what failed.
@@ -1048,7 +1059,7 @@ impl Inner {
 		return taken;
 	}
 
-	fn record(&self, session: &SessionIdentifier) -> Result<Arc<SessionRecord>, SessionNotFound> {
+	pub(super) fn record(&self, session: &SessionIdentifier) -> Result<Arc<SessionRecord>, SessionNotFound> {
 		return self
 			.lock_records()
 			.get(session)
@@ -1057,7 +1068,7 @@ impl Inner {
 	}
 
 	/// The agent that runs a session, when one still runs.
-	fn run(&self, session: &SessionIdentifier) -> Option<RunHandle> {
+	pub(super) fn run(&self, session: &SessionIdentifier) -> Option<RunHandle> {
 		return self.lock_runs().get(session).filter(|run| return run.is_running()).cloned();
 	}
 
