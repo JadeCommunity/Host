@@ -33,7 +33,8 @@
 //!   the session of the call;
 //! - `{"type":"image"}` adds a message with an image, which the host refuses;
 //! - `{"type":"ask"}` asks for permission, with the request `request` and its
-//!   option `allow`;
+//!   option `allow`. The members `detail` and `content` go into the request as
+//!   they are;
 //! - `{"type":"question"}` asks the question `question`, a choice of one
 //!   of the options `yes` and `no`, or of both when `multiple` is true. It takes
 //!   a text of the person when `takesText` is true;
@@ -82,6 +83,7 @@ use jade_protocol::ImageSupport;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::MessageUpdate;
+use jade_protocol::PermissionContent;
 use jade_protocol::PermissionOption;
 use jade_protocol::PermissionOptionIdentifier;
 use jade_protocol::PermissionOptionKind;
@@ -135,13 +137,21 @@ enum Output {
 	Options { model: String, images: Option<ImageSupport> },
 	Update { update: serde_json::Value },
 	Image,
-	Ask,
+	Ask(AskedPermission),
 	Question(AskedChoice),
 	SignIn { hint: String },
 	Stop,
 	Trap,
 	Models(AgentOffer),
 	More { ask: String },
+}
+
+/// What an `ask` line says about its request.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AskedPermission {
+	detail: Option<String>,
+	content: Vec<PermissionContent>,
 }
 
 /// What the choice of a `question` line lets the person do.
@@ -363,7 +373,7 @@ fn translate(session: &str, state: &mut State, output: Output) -> Vec<Action> {
 				height: 1,
 			})]),
 		}))],
-		Output::Ask => vec![Action::AskPermission(to_json(&permission_request()))],
+		Output::Ask(asked) => vec![Action::AskPermission(to_json(&permission_request(asked)))],
 		Output::Question(asked) => vec![Action::AskQuestion(to_json(&question(&asked)))],
 		Output::SignIn { hint } => vec![Action::SignInRequired(hint)],
 		Output::Stop => vec![Action::Stop],
@@ -420,11 +430,13 @@ fn model_option(current: String, images: Option<ImageSupport>) -> ConfigurationO
 	};
 }
 
-fn permission_request() -> PermissionRequest {
+fn permission_request(asked: AskedPermission) -> PermissionRequest {
 	return PermissionRequest {
 		identifier: PermissionRequestIdentifier::new("request"),
 		tool_call: None,
 		title: "Run a command".to_owned(),
+		detail: asked.detail,
+		content: asked.content,
 		options: vec![PermissionOption {
 			identifier: PermissionOptionIdentifier::new("allow"),
 			name: "Allow".to_owned(),
