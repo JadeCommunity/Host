@@ -10,6 +10,7 @@ use super::setting::SettingKind;
 use super::setting::SettingValue;
 use crate::configuration::PluginConfiguration;
 use crate::environment::HostEnvironment;
+use jade_protocol::SettingSource;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -66,25 +67,14 @@ pub struct StandardSettings {
 	pub environment: BTreeMap<String, String>,
 }
 
-/// Where the value of a setting comes from (D-0085, D-0102).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingSource {
-	/// Nothing sets the setting, so it has its default.
-	Default,
-
-	/// The profile keeps a value that a client set.
-	Profile,
-
-	/// The configuration file sets the setting. It wins, and a client cannot
-	/// change it. A value that is not valid leaves the default in its place.
-	File,
-}
-
 /// A setting of a plugin, with its value and where the value comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingEntry {
 	pub setting: Setting,
 	pub value: SettingValue,
+
+	/// Where the value comes from (D-0085, D-0102). A value that is not valid
+	/// leaves the default in its place, and is still the source.
 	pub source: SettingSource,
 }
 
@@ -154,11 +144,10 @@ impl PluginSettings {
 			let value = setting.kind.check(supplied).unwrap_or_else(|reason| {
 				let (plugin, key) = (plugin.to_owned(), setting.key.clone());
 
-				problems.push(match source {
-					SettingSource::Profile => SettingsProblem::InvalidStoredValue { plugin, key, reason },
-					SettingSource::File | SettingSource::Default => {
-						SettingsProblem::InvalidValue { plugin, key, reason }
-					}
+				problems.push(if source == SettingSource::Profile {
+					SettingsProblem::InvalidStoredValue { plugin, key, reason }
+				} else {
+					SettingsProblem::InvalidValue { plugin, key, reason }
 				});
 
 				return setting.default.clone();
@@ -203,14 +192,10 @@ impl PluginSettings {
 		return &self.entries;
 	}
 
-	/// The value of the setting with this key, declared or standard.
+	/// The setting with this key, declared or standard.
 	#[must_use]
-	pub fn get(&self, key: &str) -> Option<&SettingValue> {
-		return self
-			.entries
-			.iter()
-			.find(|entry| return entry.setting.key == key)
-			.map(|entry| return &entry.value);
+	pub fn entry(&self, key: &str) -> Option<&SettingEntry> {
+		return self.entries.iter().find(|entry| return entry.setting.key == key);
 	}
 
 	/// The standard settings of the plugin's agent. They are empty for a plugin

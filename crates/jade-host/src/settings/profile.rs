@@ -4,7 +4,6 @@ use crate::agent_status::AgentStatuses;
 use crate::configuration::PluginConfiguration;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginSettings;
-use crate::plugin::SettingSource;
 use crate::session_store::RequestFailure;
 use crate::session_store::SessionStore;
 use crate::socket::DEFAULT_RETENTION;
@@ -14,6 +13,7 @@ use crate::socket::Topic;
 use jade_protocol::SettingListResult;
 use jade_protocol::SettingSetError;
 use jade_protocol::SettingSetParameters;
+use jade_protocol::SettingSource;
 use jade_protocol::SettingsSnapshot;
 use jade_protocol::Update;
 use jade_protocol::method::reason::PluginNotFound;
@@ -121,13 +121,9 @@ impl ProfileSettings {
 
 		let current = plugin.settings();
 
-		let entry = current
-			.all()
-			.iter()
-			.find(|entry| return entry.setting.key == *key)
-			.ok_or_else(|| {
-				return RequestFailure::rejected(SettingNotFound { plugin: identifier.clone(), key: key.clone() });
-			})?;
+		let entry = current.entry(key).ok_or_else(|| {
+			return RequestFailure::rejected(SettingNotFound { plugin: identifier.clone(), key: key.clone() });
+		})?;
 
 		if entry.source == SettingSource::File {
 			return Err(RequestFailure::rejected(SettingSetInFile { plugin: identifier.clone(), key: key.clone() }));

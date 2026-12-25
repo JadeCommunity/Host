@@ -4,7 +4,6 @@ use crate::plugin::PluginSettings;
 use crate::plugin::Setting;
 use crate::plugin::SettingEntry;
 use crate::plugin::SettingKind;
-use crate::plugin::SettingSource;
 use crate::plugin::SettingValue;
 use crate::plugin::SettingsProblem;
 use jade_protocol::ArgumentsSettingControl;
@@ -69,11 +68,7 @@ fn describe_setting(settings: &PluginSettings, entry: &SettingEntry) -> Option<j
 		key: setting.key.clone(),
 		title: setting.title.clone(),
 		description: Some(setting.description.clone()).filter(|description| return !description.is_empty()),
-		source: match source {
-			SettingSource::Default => jade_protocol::SettingSource::Default,
-			SettingSource::Profile => jade_protocol::SettingSource::Profile,
-			SettingSource::File => jade_protocol::SettingSource::File,
-		},
+		source: source.clone(),
 		control: control(setting, value)?,
 		problem: problem(settings, &setting.key),
 	});

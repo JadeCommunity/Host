@@ -12,11 +12,11 @@ use crate::plugin::PluginHost;
 use crate::plugin::PluginSettings;
 use crate::plugin::ProgramAccess;
 use crate::plugin::SettingKind;
-use crate::plugin::SettingSource;
 use crate::plugin::SettingValue;
 use crate::plugin::SettingsProblem;
 use crate::plugin::bindings::jade::host::programs::Host;
 use crate::plugin::bindings::jade::host::programs::Limits;
+use jade_protocol::SettingSource;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -97,11 +97,16 @@ fn resolve_with_profile(body: &str, file: &str, profile: &str) -> PluginSettings
 	return PluginSettings::resolve(&manifest(body), configuration.plugins.get("my-plugin"), Some(&profile));
 }
 
+/// The value of the setting `key`.
+fn value<'settings>(settings: &'settings PluginSettings, key: &str) -> Option<&'settings SettingValue> {
+	return settings.entry(key).map(|entry| return &entry.value);
+}
+
 fn keys_and_sources(settings: &PluginSettings) -> Vec<(&str, SettingSource)> {
 	return settings
 		.all()
 		.iter()
-		.map(|entry| return (entry.setting.key.as_str(), entry.source))
+		.map(|entry| return (entry.setting.key.as_str(), entry.source.clone()))
 		.collect();
 }
 
@@ -251,7 +256,7 @@ fn manifest_refuses_a_key_with_a_space() {
 fn setting_is_its_default_when_the_file_says_nothing() {
 	let settings = resolve(VERBOSE, "");
 
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(false)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(false)));
 	assert_eq!(settings.problems(), []);
 }
 
@@ -259,7 +264,7 @@ fn setting_is_its_default_when_the_file_says_nothing() {
 fn setting_takes_the_value_from_the_file() {
 	let settings = resolve(VERBOSE, "[plugins.my-plugin.settings]\nverbose = true\n");
 
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(true)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(true)));
 	assert_eq!(settings.problems(), []);
 }
 
@@ -281,7 +286,7 @@ fn setting_of_the_wrong_type_takes_its_default_and_names_the_plugin_and_the_key(
 
 	let message = settings.problems()[0].to_string();
 
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(false)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(false)));
 	assert_eq!(settings.problems().len(), 1);
 
 	assert!(
@@ -295,7 +300,7 @@ fn setting_of_the_wrong_type_takes_its_default_and_names_the_plugin_and_the_key(
 fn integer_out_of_range_takes_its_default_and_reports_a_problem() {
 	let settings = resolve(LIMIT, "[plugins.my-plugin.settings]\nlimit = 50\n");
 
-	assert_eq!(settings.get("limit"), Some(&SettingValue::Integer(5)));
+	assert_eq!(value(&settings, "limit"), Some(&SettingValue::Integer(5)));
 	assert!(matches!(&settings.problems()[0], SettingsProblem::InvalidValue { key, .. } if key == "limit"));
 }
 
@@ -307,9 +312,9 @@ fn integer_setting_refuses_a_float_and_number_setting_takes_an_integer() {
 		"[plugins.my-plugin.settings]\nratio = 2\n",
 	);
 
-	assert_eq!(float.get("limit"), Some(&SettingValue::Integer(5)));
+	assert_eq!(value(&float, "limit"), Some(&SettingValue::Integer(5)));
 	assert_eq!(float.problems().len(), 1);
-	assert_eq!(number.get("ratio"), Some(&SettingValue::Number(2.0)));
+	assert_eq!(value(&number, "ratio"), Some(&SettingValue::Number(2.0)));
 	assert_eq!(number.problems(), []);
 }
 
@@ -327,8 +332,8 @@ choices = [{ value = "fast", label = "Fast" }, { value = "safe", label = "Safe" 
 	let valid = resolve(body, "[plugins.my-plugin.settings]\nmode = \"safe\"\n");
 	let invalid = resolve(body, "[plugins.my-plugin.settings]\nmode = \"slow\"\n");
 
-	assert_eq!(valid.get("mode"), Some(&SettingValue::Text("safe".to_owned())));
-	assert_eq!(invalid.get("mode"), Some(&SettingValue::Text("fast".to_owned())));
+	assert_eq!(value(&valid, "mode"), Some(&SettingValue::Text("safe".to_owned())));
+	assert_eq!(value(&invalid, "mode"), Some(&SettingValue::Text("fast".to_owned())));
 	assert_eq!(invalid.problems().len(), 1);
 }
 
@@ -338,7 +343,7 @@ fn key_that_the_plugin_does_not_declare_is_a_problem_that_names_the_key() {
 
 	let message = settings.problems()[0].to_string();
 
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(false)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(false)));
 	assert!(matches!(&settings.problems()[0], SettingsProblem::UnknownSetting { key, .. } if key == "verbos"));
 	assert!(message.contains("verbos"), "{message}");
 }
@@ -395,8 +400,8 @@ fn standard_settings_follow_the_declared_ones_with_their_defaults() {
 		]
 	);
 
-	assert_eq!(settings.get("program"), Some(&SettingValue::Text("claude".to_owned())));
-	assert_eq!(settings.get("arguments"), Some(&SettingValue::Arguments(Vec::new())));
+	assert_eq!(value(&settings, "program"), Some(&SettingValue::Text("claude".to_owned())));
+	assert_eq!(value(&settings, "arguments"), Some(&SettingValue::Arguments(Vec::new())));
 }
 
 #[test]
@@ -416,7 +421,7 @@ fn value_from_the_file_has_the_file_as_its_source() {
 		]
 	);
 
-	assert_eq!(settings.get("arguments"), Some(&SettingValue::Arguments(vec!["--fast".to_owned()])));
+	assert_eq!(value(&settings, "arguments"), Some(&SettingValue::Arguments(vec!["--fast".to_owned()])));
 }
 
 #[test]
@@ -424,7 +429,7 @@ fn value_from_the_file_that_is_not_valid_keeps_the_file_as_its_source_with_the_d
 	let settings = resolve(VERBOSE, "[plugins.my-plugin.settings]\nverbose = \"yes\"\n");
 
 	assert_eq!(keys_and_sources(&settings), [("verbose", SettingSource::File)]);
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(false)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(false)));
 }
 
 #[test]
@@ -441,7 +446,7 @@ fn value_that_the_profile_keeps_has_the_profile_as_its_source() {
 		]
 	);
 
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(true)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(true)));
 	assert_eq!(settings.standard().program.as_deref(), Some("/bin/sh"));
 	assert_eq!(settings.problems(), []);
 }
@@ -451,7 +456,7 @@ fn value_from_the_file_wins_over_the_one_that_the_profile_keeps() {
 	let settings = resolve_with_profile(VERBOSE, "[plugins.my-plugin.settings]\nverbose = false\n", "verbose = true\n");
 
 	assert_eq!(keys_and_sources(&settings), [("verbose", SettingSource::File)]);
-	assert_eq!(settings.get("verbose"), Some(&SettingValue::Boolean(false)));
+	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(false)));
 }
 
 #[test]
@@ -461,7 +466,7 @@ fn value_that_the_profile_keeps_and_that_is_no_longer_valid_takes_the_default_an
 	let message = settings.problems()[0].to_string();
 
 	assert_eq!(keys_and_sources(&settings), [("limit", SettingSource::Profile)]);
-	assert_eq!(settings.get("limit"), Some(&SettingValue::Integer(5)));
+	assert_eq!(value(&settings, "limit"), Some(&SettingValue::Integer(5)));
 	assert!(
 		matches!(&settings.problems()[0], SettingsProblem::InvalidStoredValue { plugin, key, .. } if plugin == "my-plugin" && key == "limit")
 	);
@@ -612,7 +617,7 @@ fn host_reports_settings_for_a_plugin_that_is_not_loaded_and_keeps_running() {
 	assert!(message.contains("gone"), "{message}");
 	assert_eq!(
 		host.plugin("my-plugin")
-			.and_then(|plugin| return plugin.settings().get("verbose").cloned()),
+			.and_then(|plugin| return value(&plugin.settings(), "verbose").cloned()),
 		Some(SettingValue::Boolean(true))
 	);
 }
