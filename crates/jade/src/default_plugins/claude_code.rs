@@ -141,7 +141,7 @@ async fn claude_code_shows_as_missing_with_its_install_hint() {
 	let launch = claude_code(&host).launch(AGENT).expect("the plugin declares the agent");
 	let (_, declaration) = host
 		.agents()
-		.find(|(plugin, _)| return *plugin == PLUGIN)
+		.find(|(plugin, _)| return plugin.manifest().identifier == PLUGIN)
 		.expect("the agent is declared");
 
 	assert!(matches!(launch.availability(&environment), Availability::Missing { .. }));

@@ -27,7 +27,7 @@ fn plugin_without_a_component_lists_its_agent() {
 
 	let agents: Vec<(&str, &str)> = host
 		.agents()
-		.map(|(plugin, agent)| return (plugin, agent.identifier.as_str()))
+		.map(|(plugin, agent)| return (plugin.manifest().identifier.as_str(), agent.identifier.as_str()))
 		.collect();
 
 	assert_eq!(agents, [("agents", "claude-code")]);

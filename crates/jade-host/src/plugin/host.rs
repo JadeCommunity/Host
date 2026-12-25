@@ -195,14 +195,12 @@ impl PluginHost {
 		return &self.failures;
 	}
 
-	/// The agents that the loaded plugins declare, with the identifier of the
-	/// plugin that declares each. Listing them runs no plugin.
-	pub fn agents(&self) -> impl Iterator<Item = (&str, &AgentDeclaration)> {
-		return self.plugins.values().flat_map(|plugin| {
-			let identifier = plugin.manifest().identifier.as_str();
-
-			return plugin.manifest().agents.iter().map(move |agent| return (identifier, agent));
-		});
+	/// The agents that the loaded plugins declare, each with its plugin. Listing
+	/// them runs no plugin.
+	pub fn agents(&self) -> impl Iterator<Item = (&Plugin, &AgentDeclaration)> {
+		return self
+			.plugins()
+			.flat_map(|plugin| return plugin.manifest().agents.iter().map(move |agent| return (plugin, agent)));
 	}
 }
 

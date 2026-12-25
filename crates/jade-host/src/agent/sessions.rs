@@ -126,12 +126,6 @@ pub(super) struct Inner {
 	plugin_failures: Mutex<HashMap<String, u64>>,
 }
 
-/// An agent that a loaded plugin declares and drives.
-struct FoundAgent<'a> {
-	plugin: &'a Plugin,
-	declaration: &'a AgentDeclaration,
-}
-
 impl Sessions {
 	/// The sessions of `store`, whose agents come from `plugins` and run
 	/// with `environment` (D-0043), in the folders that `projects` gives. A
@@ -238,12 +232,12 @@ impl Sessions {
 			None => self.inner.session_folders.join(identifier.as_str()),
 		};
 
-		let agent = self
+		let (plugin, declaration) = self
 			.inner
 			.find_agent(&parameters.agent)
 			.ok_or_else(|| return AgentNotFound { agent: parameters.agent.clone() })?;
 
-		self.inner.check_ready(&agent, &parameters.agent).await?;
+		self.inner.check_ready(plugin, declaration, &parameters.agent).await?;
 
 		if let Some(choice) = &parameters.model {
 			check_offered(&self.inner.statuses.models(&parameters.agent), &parameters.agent, choice)?;
@@ -272,7 +266,7 @@ impl Sessions {
 			lines_removed: 0,
 		};
 
-		let plugin = agent.plugin.manifest().identifier.clone();
+		let plugin = plugin.manifest().identifier.clone();
 		let pick = SessionPick { model: parameters.model.clone(), mode: parameters.mode.clone() };
 		let record = SessionRecord::create(details, plugin, folder, pick, &self.inner.storage);
 
@@ -666,12 +660,12 @@ impl Sessions {
 			return Err(missing_folder(project, record.folder()).into());
 		}
 
-		let agent = self
+		let (plugin, declaration) = self
 			.inner
 			.find_agent(&details.agent)
 			.ok_or_else(|| return not_ready(&details.agent, AgentState::Missing, None))?;
 
-		self.inner.check_ready(&agent, &details.agent).await?;
+		self.inner.check_ready(plugin, declaration, &details.agent).await?;
 
 		self.start(&record, details.agent_session).await;
 		drop(guard);
@@ -847,27 +841,29 @@ impl Inner {
 		return self.lock_runs().get(session).filter(|run| return run.is_running()).cloned();
 	}
 
-	fn find_agent(&self, agent: &AgentIdentifier) -> Option<FoundAgent<'_>> {
-		let (plugin, declaration) = self
+	/// An agent that a loaded plugin declares and drives, with its plugin.
+	fn find_agent(&self, agent: &AgentIdentifier) -> Option<(&Plugin, &AgentDeclaration)> {
+		return self
 			.plugins
 			.agents()
-			.find(|(_, declaration)| return declaration.identifier == agent.as_str())?;
-
-		let plugin = self.plugins.plugin(plugin).filter(|plugin| return plugin.has_driver())?;
-
-		return Some(FoundAgent { plugin, declaration });
+			.find(|(_, declaration)| return declaration.identifier == agent.as_str())
+			.filter(|(plugin, _)| return plugin.has_driver());
 	}
 
 	/// Checks that the agent's program is on the host's PATH (D-0043) and that
 	/// its plugin supports the installed version (D-0080).
-	async fn check_ready(&self, found: &FoundAgent<'_>, agent: &AgentIdentifier) -> Result<(), AgentNotReady> {
-		let launch = found
-			.plugin
+	async fn check_ready(
+		&self,
+		plugin: &Plugin,
+		declaration: &AgentDeclaration,
+		agent: &AgentIdentifier,
+	) -> Result<(), AgentNotReady> {
+		let launch = plugin
 			.launch(agent.as_str())
 			.ok_or_else(|| return not_ready(agent, AgentState::Missing, None))?;
 
 		if let Availability::Missing { .. } = launch.availability(&self.environment) {
-			return Err(not_ready(agent, AgentState::Missing, found.declaration.install_hint.clone()));
+			return Err(not_ready(agent, AgentState::Missing, declaration.install_hint.clone()));
 		}
 
 		return self.statuses.check_supported(agent).await;
