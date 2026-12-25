@@ -61,13 +61,6 @@ impl Shutdown {
 	}
 }
 
-/// What the host builds after it holds the socket: the captured environment
-/// and the plugins, with their settings read from the configuration.
-struct Loaded {
-	environment: HostEnvironment,
-	plugins: PluginHost,
-}
-
 /// Runs the host until a signal ends it, or until a client asks it to stop
 /// while no session works.
 ///
@@ -103,7 +96,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 
 	let loading = tokio::task::spawn_blocking(move || return load(&configuration, &stored_settings, log));
 
-	let loaded = tokio::select! {
+	let (environment, plugins) = tokio::select! {
 		() = shutdown.wait() => return Ok(()),
 		loaded = loading => loaded??,
 	};
@@ -112,12 +105,12 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		version: env!("CARGO_PKG_VERSION"),
 		state_directory: &state,
 		socket: listener.path(),
-		plugins: &loaded.plugins,
-		environment: &loaded.environment,
+		plugins: &plugins,
+		environment: &environment,
 	});
 
-	let plugins = Arc::new(loaded.plugins);
-	let environment = Arc::new(loaded.environment);
+	let plugins = Arc::new(plugins);
+	let environment = Arc::new(environment);
 
 	// Detecting runs each plugin's code, so a client that connects meanwhile
 	// waits in the socket's queue, as it does while the plugins load. The
@@ -161,10 +154,14 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	return result;
 }
 
-/// Loads the plugins, and gives them their settings from `configuration` and
-/// from `stored_settings`, the values that the profile keeps. They write to
-/// `log`.
-fn load(configuration: &Configuration, stored_settings: &StoredSettings, log: PluginLog) -> Result<Loaded, ServeError> {
+/// Captures the environment and loads the plugins, which write to `log`. They
+/// get their settings from `configuration` and from `stored_settings`, the values
+/// that the profile keeps.
+fn load(
+	configuration: &Configuration,
+	stored_settings: &StoredSettings,
+	log: PluginLog,
+) -> Result<(HostEnvironment, PluginHost), ServeError> {
 	let environment = HostEnvironment::capture(&CaptureOptions::default(), &configuration.environment);
 
 	let options = PluginOptions::new(PluginLimits::default(), environment.clone())
@@ -175,5 +172,5 @@ fn load(configuration: &Configuration, stored_settings: &StoredSettings, log: Pl
 
 	plugins.configure(configuration, stored_settings);
 
-	return Ok(Loaded { environment, plugins });
+	return Ok((environment, plugins));
 }

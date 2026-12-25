@@ -300,9 +300,9 @@ impl SessionRecord {
 		self.publish_turn(&mut state, TurnState::Idle, reason, times);
 		self.sync_waiting(&mut state);
 
-		let session_state = state_after_turn(state.cache.details().settles_after_turn);
+		let settles = state.cache.details().settles_after_turn;
 
-		self.change_state(&mut state, session_state);
+		self.change_state(&mut state, if settles { SessionState::Settled } else { SessionState::Active });
 		drop(state);
 	}
 
@@ -612,16 +612,6 @@ impl SessionRecord {
 		// so a panic leaves the state usable.
 		return self.state.lock().unwrap_or_else(PoisonError::into_inner);
 	}
-}
-
-/// The state of a session whose turn ended: settled when the person settled it
-/// during the turn, and active otherwise.
-const fn state_after_turn(settles: bool) -> SessionState {
-	if settles {
-		return SessionState::Settled;
-	}
-
-	return SessionState::Active;
 }
 
 /// The topic of a session, whose snapshots `record` takes.
