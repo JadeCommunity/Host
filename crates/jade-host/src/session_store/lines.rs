@@ -1,6 +1,6 @@
+use crate::line_diff::LineDiff;
 use jade_protocol::Diff;
 use similar::ChangeTag;
-use similar::TextDiff;
 use std::ops::AddAssign;
 use std::ops::SubAssign;
 
@@ -13,13 +13,19 @@ pub struct LineCount {
 
 impl LineCount {
 	/// The lines that turn `old` into `new`. A file with no old text is new,
-	/// so all its lines are added.
+	/// so all its lines are added. Of texts that are too long to compare, every
+	/// line that is not at their common beginning or end counts.
 	#[must_use]
 	pub fn between(old: Option<&str>, new: &str) -> Self {
+		let lines = match LineDiff::between(old.unwrap_or_default(), new) {
+			LineDiff::Compared(lines) => lines,
+			LineDiff::TooLong { removed, added } => return Self { added: added as u64, removed: removed as u64 },
+		};
+
 		let mut count = Self::default();
 
-		for change in TextDiff::from_lines(old.unwrap_or_default(), new).iter_all_changes() {
-			match change.tag() {
+		for (tag, _) in lines {
+			match tag {
 				ChangeTag::Insert => count.added += 1,
 				ChangeTag::Delete => count.removed += 1,
 				ChangeTag::Equal => {}

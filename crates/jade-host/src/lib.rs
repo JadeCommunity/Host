@@ -4,6 +4,7 @@ pub mod agent;
 pub mod agent_status;
 pub mod configuration;
 pub mod environment;
+mod line_diff;
 pub mod plugin;
 mod process;
 pub mod project;

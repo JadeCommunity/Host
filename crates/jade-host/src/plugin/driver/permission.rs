@@ -1,10 +1,10 @@
 //! How much of what a permission request approves reaches the person (T-0186).
 
+use crate::line_diff::LineDiff;
 use jade_protocol::PermissionContent;
 use jade_protocol::ProposedChange;
 use jade_protocol::ProposedText;
 use similar::ChangeTag;
-use similar::TextDiff;
 
 /// The most bytes that the texts of a request take together.
 ///
@@ -61,7 +61,8 @@ fn shorten_change(change: &mut ProposedChange, room: usize) -> usize {
 /// Two texts end after the last line that fits, in the order in which a diff
 /// shows their lines. With a cut of each text on its own, lines at the end of one
 /// would have no counterpart in the other, and would look like lines that the
-/// change adds or removes.
+/// change adds or removes. For the same reason nothing stays of two texts that
+/// are too long to compare.
 fn ends(old: &str, new: &str, room: usize) -> (usize, usize) {
 	if old.len() + new.len() <= room {
 		return (old.len(), new.len());
@@ -71,13 +72,17 @@ fn ends(old: &str, new: &str, room: usize) -> (usize, usize) {
 		return (old.floor_char_boundary(room), new.floor_char_boundary(room));
 	}
 
+	let LineDiff::Compared(lines) = LineDiff::between(old, new) else {
+		return (0, 0);
+	};
+
 	let mut old_end = 0;
 	let mut new_end = 0;
 
-	for line in TextDiff::from_lines(old, new).iter_all_changes() {
-		let length = line.value().len();
+	for (tag, line) in lines {
+		let length = line.len();
 
-		let (old_next, new_next) = match line.tag() {
+		let (old_next, new_next) = match tag {
 			ChangeTag::Equal => (old_end + length, new_end + length),
 			ChangeTag::Delete => (old_end + length, new_end),
 			ChangeTag::Insert => (old_end, new_end + length),
@@ -168,6 +173,15 @@ mod tests {
 			shortened(contents),
 			[plan(&full, None), change(Some(""), "", Some(10)), change(Some(""), "", None)]
 		);
+	}
+
+	#[test]
+	fn a_change_that_is_too_long_to_compare_shows_nothing_and_says_so() {
+		let old: String = (0..60_000).map(|number| return format!("{number}\n")).collect();
+		let new: String = (0..60_000).rev().map(|number| return format!("{number}\n")).collect();
+		let missing = (old.len() + new.len()) as u64;
+
+		assert_eq!(shortened(vec![change(Some(&old), &new, None)]), [change(Some(""), "", Some(missing))]);
 	}
 
 	#[test]
