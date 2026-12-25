@@ -255,6 +255,33 @@ async fn a_request_with_too_many_answers_ends_the_agent_with_an_error() {
 	);
 }
 
+/// A path that is cut is the path of another file (T-0206).
+#[tokio::test]
+async fn a_change_of_a_path_that_is_too_long_ends_the_agent_and_asks_nobody() {
+	let path = format!("/work/{}", "a".repeat(4096));
+	let change = json!({ "type": "change", "path": path, "newText": "one\n", "scope": "wholeFile" });
+
+	let fixture = Fixture::new(&json!({ "prompt": [print(&json!({ "type": "ask", "content": [change] }))] }));
+	let mut client = fixture.client_named("A").await;
+	let session = client.create("first").await;
+
+	client
+		.prompt(&session.identifier, "Write it")
+		.await
+		.expect("the prompt is sent");
+
+	let updates = client.updates_until(ends_turn).await;
+	let error = updates.iter().find_map(error_of).expect("the session shows an error");
+
+	assert!(error.message.contains("a path of 4102 bytes, and a path has at most 4096"), "{}", error.message);
+	assert!(
+		!updates
+			.iter()
+			.any(|update| return matches!(update, Update::SessionPermissionRequest(_))),
+		"{updates:?}"
+	);
+}
+
 #[tokio::test]
 async fn a_second_answer_is_refused_because_the_request_was_answered() {
 	let fixture = Fixture::new(&asking("ask"));

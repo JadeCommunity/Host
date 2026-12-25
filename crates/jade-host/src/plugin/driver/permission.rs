@@ -22,6 +22,14 @@ const MAXIMUM_CONTENT_LENGTH: usize = 128 * 1024;
 /// The most answers that a request offers. An agent offers a handful.
 const MAXIMUM_ANSWERS: usize = 100;
 
+/// The most changes, plans and arguments of a request together. A change of a
+/// whole project can have hundreds of files.
+const MAXIMUM_CONTENTS: usize = 1000;
+
+/// The most bytes of the path of a proposed change. Linux opens no longer one, and
+/// macOS stops at 1 KiB.
+const MAXIMUM_PATH_LENGTH: usize = 4 * 1024;
+
 /// Keeps `request` within what a request carries. Each text that is too long says
 /// how much of it is missing.
 ///
@@ -30,15 +38,39 @@ const MAXIMUM_ANSWERS: usize = 100;
 ///
 /// # Errors
 ///
-/// Refuses a request with more than [`MAXIMUM_ANSWERS`]. Without one of them the
-/// person would choose among others than the agent offered, and the one that
-/// refuses can be the last.
+/// Refuses what the person could not judge without its end:
+///
+/// - more than [`MAXIMUM_ANSWERS`], because they would choose among others than
+///   the agent offered, and the one that refuses can be the last;
+/// - more than [`MAXIMUM_CONTENTS`], because they would allow what they never saw;
+/// - a path of more than [`MAXIMUM_PATH_LENGTH`], because a path that is cut is
+///   the path of another file.
 pub(super) fn bound(request: &mut PermissionRequest) -> Result<(), String> {
 	let answers = request.options.len();
 
 	if answers > MAXIMUM_ANSWERS {
 		return Err(format!(
 			"the permission request offers {answers} answers, and a request takes at most {MAXIMUM_ANSWERS}"
+		));
+	}
+
+	let contents = request.content.len();
+
+	if contents > MAXIMUM_CONTENTS {
+		return Err(format!(
+			"the permission request has {contents} contents, and a request takes at most {MAXIMUM_CONTENTS}"
+		));
+	}
+
+	if let Some(length) = request
+		.content
+		.iter()
+		.filter_map(path_length)
+		.find(|length| return *length > MAXIMUM_PATH_LENGTH)
+	{
+		return Err(format!(
+			"the permission request has a change of a path of {length} bytes, and a path has at most \
+			 {MAXIMUM_PATH_LENGTH}"
 		));
 	}
 
@@ -51,6 +83,14 @@ pub(super) fn bound(request: &mut PermissionRequest) -> Result<(), String> {
 	shorten(&mut request.content);
 
 	return Ok(());
+}
+
+/// The bytes of the path that `content` changes, when it is a change.
+const fn path_length(content: &PermissionContent) -> Option<usize> {
+	return match content {
+		PermissionContent::Change(change) => Some(change.path.len()),
+		_ => None,
+	};
 }
 
 /// Shortens the contents of a request that take more than
@@ -135,6 +175,8 @@ fn ends(old: &str, new: &str, room: usize) -> (usize, usize) {
 mod tests {
 	use super::MAXIMUM_ANSWERS;
 	use super::MAXIMUM_CONTENT_LENGTH;
+	use super::MAXIMUM_CONTENTS;
+	use super::MAXIMUM_PATH_LENGTH;
 	use super::bound;
 	use super::shorten;
 	use crate::plugin::driver::shortening::MAXIMUM_ASKED_LENGTH;
@@ -258,6 +300,60 @@ mod tests {
 		assert_eq!(
 			bound(&mut request("Run ls", answers(MAXIMUM_ANSWERS + 1))),
 			Err("the permission request offers 101 answers, and a request takes at most 100".to_owned())
+		);
+	}
+
+	#[test]
+	fn a_request_with_too_many_contents_is_refused_and_loses_none() {
+		let changing = |count: usize| {
+			return PermissionRequest {
+				content: vec![change(None, "one", None); count],
+				..request("Edit", Vec::new())
+			};
+		};
+
+		let mut whole = changing(MAXIMUM_CONTENTS);
+
+		assert_eq!(bound(&mut whole), Ok(()));
+		assert_eq!(whole, changing(MAXIMUM_CONTENTS));
+
+		assert_eq!(
+			bound(&mut changing(MAXIMUM_CONTENTS + 1)),
+			Err("the permission request has 1001 contents, and a request takes at most 1000".to_owned())
+		);
+	}
+
+	#[test]
+	fn a_path_is_whole_or_the_request_is_refused() {
+		let changing = |path: String| {
+			let long = PermissionContent::Change(ProposedChange {
+				path,
+				old_text: None,
+				new_text: "one".to_owned(),
+				scope: ChangeScope::WholeFile,
+				characters_left_out: None,
+			});
+
+			// The change that a person would read last.
+			return PermissionRequest {
+				content: vec![change(None, "one", None), plan("Read", None), long],
+				..request("Edit", Vec::new())
+			};
+		};
+
+		let path = format!("/{}", "é".repeat(MAXIMUM_PATH_LENGTH / 2 - 1));
+		let longest = format!("{path}a");
+
+		assert_eq!(longest.len(), MAXIMUM_PATH_LENGTH);
+
+		let mut whole = changing(longest.clone());
+
+		assert_eq!(bound(&mut whole), Ok(()));
+		assert_eq!(whole, changing(longest));
+
+		assert_eq!(
+			bound(&mut changing(format!("{path}é"))),
+			Err("the permission request has a change of a path of 4097 bytes, and a path has at most 4096".to_owned())
 		);
 	}
 

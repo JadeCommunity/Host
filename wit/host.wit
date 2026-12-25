@@ -308,7 +308,8 @@ interface driver {
         /// contents to 128 KiB together and the name of an option to 4 KiB, and
         /// tells the person how much is missing. The driver does not hear of it:
         /// each option keeps its identifier, and the answer names that. The host
-        /// refuses the action when it has more than 100 options.
+        /// refuses the action when it has more than 100 options or 1000 contents,
+        /// or a change whose path is longer than 4 KiB.
         ask-permission(string),
         /// Asks the person a question, with the JSON of a pending `Question`.
         /// The answer comes back as a command.
