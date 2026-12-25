@@ -8,6 +8,9 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 use thiserror::Error;
+use tokio::sync::Mutex;
+use tokio::sync::oneshot;
+use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::timeout;
 
 /// How long a listing may run before the host stops the agent, when the host
@@ -59,6 +62,9 @@ pub enum ListingError {
 
 	#[error("the agent did not list its models within {limit:?}")]
 	TimedOut { limit: Duration },
+
+	#[error("another listing of the agent took its place")]
+	Replaced,
 }
 
 /// Runs `agent` of `plugin` once, as its driver says, and returns the models
@@ -69,12 +75,23 @@ pub enum ListingError {
 /// driver each line of output, to which the driver can answer with more input,
 /// until it returns the offer (T-0177). Then the host closes the input, and the
 /// agent has a short grace to end on its own before the host kills it.
+///
+/// A driver keeps one listing for each agent, so the listing holds `turn` while it
+/// talks with the driver. It ends without an offer when `replaced` resolves,
+/// because another listing took its place.
 pub async fn list_models(
 	plugin: &Plugin,
 	agent: &str,
 	environment: &HostEnvironment,
 	options: &ListingOptions,
+	turn: &Mutex<()>,
+	mut replaced: oneshot::Receiver<()>,
 ) -> Result<AgentOffer, ListingError> {
+	let talking = tokio::select! {
+		talking = turn.lock() => talking,
+		_ = &mut replaced => return Err(ListingError::Replaced),
+	};
+
 	let listing = plugin.list_models(agent).await?;
 	let launch = plugin.listing_launch(agent, &listing).ok_or(ListingError::UnknownAgent)?;
 
@@ -101,15 +118,24 @@ pub async fn list_models(
 		return Err(ListingError::Ended);
 	};
 
-	let offer = timeout(options.limit, reading)
-		.await
-		.map_err(|_| return ListingError::TimedOut { limit: options.limit })??;
+	let offer = tokio::select! {
+		read = timeout(options.limit, reading) => {
+			Ok(read.map_err(|_| return ListingError::TimedOut { limit: options.limit })??)
+		}
+		_ = &mut replaced => Err(ListingError::Replaced),
+	};
 
+	drop(talking);
 	process.close_input();
 
 	// The output is read to its end, so that an agent that still writes does not wait for the host.
 	let ending = async { while process.output.recv().await.is_some() {} };
 	let _ = timeout(EXIT_GRACE, ending).await;
 
-	return Ok(offer);
+	// The other listing can have stored its offer while this agent ended.
+	if replaced.try_recv() == Err(TryRecvError::Closed) {
+		return Err(ListingError::Replaced);
+	}
+
+	return offer;
 }
