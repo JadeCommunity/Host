@@ -18,13 +18,11 @@ impl SessionStore {
 	pub fn settings(&self) -> Result<StoredSettings, StoreError> {
 		let connection = self.lock();
 
-		let mut statement = connection.prepare_cached("SELECT plugin, key, value FROM settings")?;
+		let rows: Vec<(String, String, String)> = connection
+			.prepare_cached("SELECT plugin, key, value FROM settings")?
+			.query_map([], |row| return Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+			.collect::<Result<_, _>>()?;
 
-		let rows = statement
-			.query_map([], |row| return Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get(2)?)))?
-			.collect::<Result<Vec<(String, String, String)>, rusqlite::Error>>()?;
-
-		drop(statement);
 		drop(connection);
 
 		let mut settings = StoredSettings::new();
@@ -45,13 +43,11 @@ impl SessionStore {
 	pub fn plugin_settings(&self, plugin: &str) -> Result<BTreeMap<String, toml::Value>, StoreError> {
 		let connection = self.lock();
 
-		let mut statement = connection.prepare_cached("SELECT key, value FROM settings WHERE plugin = ?1")?;
+		let rows: Vec<(String, String)> = connection
+			.prepare_cached("SELECT key, value FROM settings WHERE plugin = ?1")?
+			.query_map([plugin], |row| return Ok((row.get(0)?, row.get(1)?)))?
+			.collect::<Result<_, _>>()?;
 
-		let rows = statement
-			.query_map([plugin], |row| return Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-			.collect::<Result<Vec<(String, String)>, rusqlite::Error>>()?;
-
-		drop(statement);
 		drop(connection);
 
 		return rows

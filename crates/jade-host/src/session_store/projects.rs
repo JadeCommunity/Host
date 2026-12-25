@@ -33,14 +33,11 @@ impl SessionStore {
 	pub fn projects(&self) -> Result<Vec<StoredProject>, StoreError> {
 		let connection = self.lock();
 
-		let mut statement =
-			connection.prepare_cached(&format!("SELECT {COLUMNS} FROM projects ORDER BY created_at, identifier"))?;
-
-		let projects = statement
+		let projects = connection
+			.prepare_cached(&format!("SELECT {COLUMNS} FROM projects ORDER BY created_at, identifier"))?
 			.query_map([], read_project)?
-			.collect::<Result<Vec<StoredProject>, rusqlite::Error>>()?;
+			.collect::<Result<_, _>>()?;
 
-		drop(statement);
 		drop(connection);
 
 		return Ok(projects);
