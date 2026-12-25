@@ -28,7 +28,7 @@ use tokio::time::timeout;
 
 /// How long the host has to answer. A host that is still loading its plugins
 /// answers once it serves, and loading takes a few seconds.
-pub(super) const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// How long a host has to stop after the signal. It needs at most the grace
 /// that its agents get to end, and two seconds more.
@@ -37,6 +37,14 @@ const STOP_LIMIT: Duration = Duration::from_secs(30);
 /// How long to wait before looking again for a host that is starting or
 /// stopping.
 pub(super) const RETRY_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Waits for `work` with the host of a state directory, and fails when it takes
+/// longer than [`PATIENCE`].
+pub(super) async fn in_time<Done>(state_directory: &Path, work: impl Future<Output = Done>) -> Result<Done, HostError> {
+	return timeout(PATIENCE, work).await.map_err(|_| {
+		return HostError::TimedOut { socket: socket_path_in(state_directory), seconds: PATIENCE.as_secs() };
+	});
+}
 
 /// The host of a state directory, as a command finds it.
 pub(super) enum Host {

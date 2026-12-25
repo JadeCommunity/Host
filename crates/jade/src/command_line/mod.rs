@@ -11,11 +11,10 @@ use std::process::ExitCode;
 
 pub use self::error::CommandLineError;
 pub use self::error::HostError;
+pub use self::error::NoStateDirectory;
 pub use self::error::RequestError;
 pub use self::error::RestartError;
 pub use self::error::ServeError;
-pub use self::error::StatusError;
-pub use self::error::StopError;
 pub use self::report::StatusReport;
 pub use self::state_directory::ChosenStateDirectory;
 pub use self::state_directory::STATE_DIRECTORY_VARIABLE;

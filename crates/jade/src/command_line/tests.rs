@@ -1,10 +1,9 @@
 use super::Command;
 use super::CommandLine;
+use super::HostError;
 use super::StateDirectoryArguments;
 use super::StateDirectorySource;
-use super::StatusError;
 use super::StatusReport;
-use super::StopError;
 use clap::Parser;
 use clap::error::ErrorKind;
 use jade_protocol::FailedPlugin;
@@ -201,7 +200,7 @@ async fn status_without_a_host_is_an_error_that_says_so() {
 
 	let error = command_line.execute().await.expect_err("no host runs");
 
-	assert!(matches!(error, super::CommandLineError::Status(StatusError::NoHost { .. })), "{error}");
+	assert!(matches!(error, super::CommandLineError::Host(HostError::NoHost { .. })), "{error}");
 	assert!(error.to_string().contains("no host runs"), "{error}");
 }
 
@@ -218,6 +217,6 @@ async fn stop_without_a_host_is_an_error_that_says_so() {
 
 	let error = command_line.execute().await.expect_err("no host runs");
 
-	assert!(matches!(error, super::CommandLineError::Stop(StopError::NoHost { .. })), "{error}");
+	assert!(matches!(error, super::CommandLineError::Host(HostError::NoHost { .. })), "{error}");
 	assert!(error.to_string().contains("no host runs"), "{error}");
 }

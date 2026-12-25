@@ -1,3 +1,4 @@
+use super::NoStateDirectory;
 use clap::Args;
 use jade_protocol::location::default_state_directory;
 use std::env;
@@ -24,12 +25,16 @@ pub struct StateDirectoryArguments {
 
 impl StateDirectoryArguments {
 	/// The path that was asked for, the one of [`STATE_DIRECTORY_VARIABLE`], or
-	/// the default one, in this order. `None` when nothing names one and the
-	/// default cannot be found, because neither `XDG_STATE_HOME` nor `HOME` is
-	/// usable.
-	#[must_use]
-	pub fn resolve(&self) -> Option<ChosenStateDirectory> {
-		return self.choose(env::var_os(STATE_DIRECTORY_VARIABLE), default_state_directory);
+	/// the default one, in this order.
+	///
+	/// # Errors
+	///
+	/// Fails when nothing names one and the default cannot be found, because
+	/// neither `XDG_STATE_HOME` nor `HOME` is usable.
+	pub fn resolve(&self) -> Result<ChosenStateDirectory, NoStateDirectory> {
+		return self
+			.choose(env::var_os(STATE_DIRECTORY_VARIABLE), default_state_directory)
+			.ok_or(NoStateDirectory);
 	}
 
 	/// Like [`resolve`](Self::resolve), with the value of the variable and the
