@@ -76,6 +76,9 @@ pub enum ServeError {
 	#[error("the plugins: {0}")]
 	Plugins(#[from] PluginHostError),
 
+	#[error("cannot find the folder for the files of the agents: {0}")]
+	AgentFiles(#[source] io::Error),
+
 	#[error("cannot open the log of the plugins: {0}")]
 	PluginLog(#[source] io::Error),
 

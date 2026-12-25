@@ -1,3 +1,4 @@
+use super::agent_files;
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::settings;
@@ -80,7 +81,7 @@ impl Plugin {
 		loader: &Loader,
 		files: &PluginFiles,
 		origin: PluginOrigin,
-		manifest: Manifest,
+		mut manifest: Manifest,
 	) -> Result<Self, LoadError> {
 		if !manifest.targets_supported_host_api() {
 			let supported: Vec<String> = SUPPORTED_HOST_API
@@ -95,6 +96,8 @@ impl Plugin {
 		}
 
 		let runtime = Runtime::load(loader.engine, &loader.runner, files, &manifest)?;
+
+		agent_files::place(files, &mut manifest, loader.agent_files.as_deref())?;
 
 		return Ok(Self {
 			settings: RwLock::new(Arc::new(PluginSettings::defaults(&manifest))),

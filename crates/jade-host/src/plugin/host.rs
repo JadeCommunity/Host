@@ -124,6 +124,7 @@ impl PluginHost {
 			limits: options.limits,
 			environment: Arc::new(options.environment),
 			log: options.log,
+			agent_files: options.agent_files,
 			plugins: BTreeMap::new(),
 			failures: Vec::new(),
 		};
@@ -211,6 +212,7 @@ pub(super) struct Loader<'a> {
 	pub(super) limits: PluginLimits,
 	pub(super) environment: Arc<HostEnvironment>,
 	pub(super) log: PluginLog,
+	pub(super) agent_files: Option<PathBuf>,
 	plugins: BTreeMap<String, Plugin>,
 	failures: Vec<PluginFailure>,
 }

@@ -1,6 +1,7 @@
 use super::limits::PluginLimits;
 use super::log::PluginLog;
 use crate::environment::HostEnvironment;
+use std::path::PathBuf;
 
 /// What a host gives its plugins to run with.
 #[derive(Debug, Clone)]
@@ -9,6 +10,7 @@ pub struct PluginOptions<'a> {
 	pub(super) environment: HostEnvironment,
 	pub(super) runner: Option<&'a [u8]>,
 	pub(super) log: PluginLog,
+	pub(super) agent_files: Option<PathBuf>,
 }
 
 impl<'a> PluginOptions<'a> {
@@ -16,7 +18,7 @@ impl<'a> PluginOptions<'a> {
 	/// search for the programs their manifests name.
 	#[must_use]
 	pub fn new(limits: PluginLimits, environment: HostEnvironment) -> Self {
-		return Self { limits, environment, runner: None, log: PluginLog::default() };
+		return Self { limits, environment, runner: None, log: PluginLog::default(), agent_files: None };
 	}
 
 	/// Runs the plugins that have a `server.js` in `component`, the component of
@@ -24,6 +26,16 @@ impl<'a> PluginOptions<'a> {
 	#[must_use]
 	pub const fn with_runner(mut self, component: &'a [u8]) -> Self {
 		self.runner = Some(component);
+
+		return self;
+	}
+
+	/// Writes the files that the agents of default plugins read into `folder`, which
+	/// is an absolute path. Without it, a default plugin with such files does not
+	/// load.
+	#[must_use]
+	pub fn with_agent_files(mut self, folder: PathBuf) -> Self {
+		self.agent_files = Some(folder);
 
 		return self;
 	}

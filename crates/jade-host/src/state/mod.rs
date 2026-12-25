@@ -145,6 +145,13 @@ impl StateDirectory {
 		return self.path.join("listing");
 	}
 
+	/// The folder with the files that the agents of the default plugins read, one
+	/// folder for each plugin (T-0200). The host writes them when it starts.
+	#[must_use]
+	pub fn agent_files(&self) -> PathBuf {
+		return self.path.join("agent-files");
+	}
+
 	/// The folder of a profile.
 	#[must_use]
 	pub fn profile(&self, name: &str) -> PathBuf {
