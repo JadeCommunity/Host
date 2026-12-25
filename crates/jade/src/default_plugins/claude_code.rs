@@ -101,7 +101,7 @@ async fn claude_code_shows_as_installed_with_its_version() {
 	let (host, environment) = host(folder.path());
 
 	let launch = claude_code(&host).launch(AGENT).expect("the plugin declares the agent");
-	let status = within(host.detect(PLUGIN, AGENT)).await.expect("detection runs");
+	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
 	assert!(matches!(launch.availability(&environment), Availability::Found(path) if path.ends_with("claude")));
 	assert_eq!(status.version.as_deref(), Some("2.1.332"));
@@ -114,7 +114,7 @@ async fn claude_code_that_is_signed_out_needs_a_sign_in_with_the_command_that_do
 	let folder = folder_with_claude_exiting("2.1.332 (Claude Code)", 1);
 	let (host, _) = host(folder.path());
 
-	let status = within(host.detect(PLUGIN, AGENT)).await.expect("detection runs");
+	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
 	let SignIn::Required { hint } = status.sign_in else {
 		panic!("claude auth status exits with 1 when Claude Code is signed out");
@@ -128,7 +128,7 @@ async fn claude_code_whose_sign_in_command_fails_in_another_way_says_nothing_abo
 	let folder = folder_with_claude_exiting("2.1.332 (Claude Code)", 2);
 	let (host, _) = host(folder.path());
 
-	let status = within(host.detect(PLUGIN, AGENT)).await.expect("detection runs");
+	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
 	assert_eq!(status.sign_in, SignIn::Unknown);
 }
@@ -152,7 +152,7 @@ async fn claude_code_shows_as_missing_with_its_install_hint() {
 	assert_eq!(declaration.configuration_variable.as_deref(), Some("CLAUDE_CONFIG_DIR"));
 	assert_eq!(declaration.program, "claude");
 
-	let status = within(host.detect(PLUGIN, AGENT)).await.expect("detection runs");
+	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
 	assert_eq!(status.version, None);
 }
@@ -162,7 +162,7 @@ async fn claude_code_older_than_the_oldest_supported_version_needs_an_update() {
 	let folder = folder_with_claude("2.1.331 (Claude Code)");
 	let (host, _) = host(folder.path());
 
-	let status = within(host.detect(PLUGIN, AGENT)).await.expect("detection runs");
+	let status = within(claude_code(&host).detect(AGENT)).await.expect("detection runs");
 
 	assert_eq!(status.version.as_deref(), Some("2.1.331"));
 

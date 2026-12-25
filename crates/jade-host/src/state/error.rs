@@ -17,10 +17,6 @@ pub enum StateError {
 	#[error("the version file {} is not valid: {content:?}", path.display())]
 	InvalidVersion { path: PathBuf, content: String },
 
-	/// The directory has no version file.
-	#[error("the state directory {} has no version file", path.display())]
-	MissingVersion { path: PathBuf },
-
 	/// No migration takes the directory forward from `from`.
 	#[error("no migration from version {from}")]
 	MissingMigration { from: u32 },

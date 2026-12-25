@@ -9,6 +9,7 @@ use jade_host::plugin::Manifest;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
 use jade_host::plugin::PluginOptions;
+use jade_host::plugin::PluginOrigin;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -32,7 +33,10 @@ fn every_default_plugin_loads_with_no_plugin_folder() {
 	assert!(!DEFAULT_PLUGINS.is_empty());
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
 	assert_eq!(host.plugins().count(), DEFAULT_PLUGINS.len());
-	assert!(host.plugins().all(|plugin| return plugin.is_approved()));
+	assert!(
+		host.plugins()
+			.all(|plugin| return matches!(plugin.origin(), PluginOrigin::Embedded(_)))
+	);
 }
 
 #[test]
@@ -77,7 +81,12 @@ async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
 	)
 	.expect("the plugin host loads");
 
-	let status = host.detect("server", "test").await.expect("the plugin answers");
+	let status = host
+		.plugin("server")
+		.expect("the plugin loaded")
+		.detect("test")
+		.await
+		.expect("the plugin answers");
 
 	assert_eq!(status.version.as_deref(), Some("test"));
 }

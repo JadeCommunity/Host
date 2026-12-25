@@ -1,6 +1,7 @@
 use super::support::Plugins;
 use super::support::behavior_component;
 use super::support::driver_component;
+use super::support::loaded;
 use super::support::within;
 use crate::configuration::Configuration;
 use crate::plugin::CallError;
@@ -551,7 +552,9 @@ async fn detection_gets_the_settings() {
 		&BTreeMap::new(),
 	);
 
-	let status = within(host.detect("driver", "settings")).await.expect("the call works");
+	let status = within(loaded(&host, "driver").detect("settings"))
+		.await
+		.expect("the call works");
 
 	assert_eq!(status.version.as_deref(), Some("model=small,effort=3"));
 	assert_eq!(status.support, VersionSupport::Supported);
@@ -564,7 +567,7 @@ async fn detection_says_when_the_version_is_not_supported() {
 
 	let host = plugins.load();
 
-	let status = within(host.detect("driver", "old")).await.expect("the call works");
+	let status = within(loaded(&host, "driver").detect("old")).await.expect("the call works");
 
 	assert_eq!(status.version.as_deref(), Some("0.1.0"));
 	assert_eq!(status.support, VersionSupport::Unsupported { hint: "Update the agent to 1.0.0 or later.".to_owned() });

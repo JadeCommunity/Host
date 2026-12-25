@@ -2,6 +2,7 @@ use super::support::Plugins;
 use super::support::behavior_component;
 use super::support::behavior_manifest;
 use super::support::environment;
+use super::support::loaded;
 use super::support::within;
 use crate::plugin::EmbeddedFile;
 use crate::plugin::EmbeddedPlugin;
@@ -59,9 +60,9 @@ fn defaults_load_next_to_an_empty_plugin_folder() {
 }
 
 #[test]
-fn default_plugin_comes_approved_and_a_folder_plugin_does_not() {
+fn plugin_says_whether_the_host_carries_it_or_a_folder_has_it() {
 	let plugins = Plugins::new();
-	plugins.add("other", &AGENTS.replace("\"agents\"", "\"other\""));
+	let path = plugins.add("other", &AGENTS.replace("\"agents\"", "\"other\""));
 
 	let host = PluginHost::load_with_defaults(
 		&[EmbeddedPlugin::new("agents", AGENTS, &[])],
@@ -74,8 +75,7 @@ fn default_plugin_comes_approved_and_a_folder_plugin_does_not() {
 	let folder = host.plugin("other").expect("the folder plugin loaded");
 
 	assert_eq!(default.origin(), &PluginOrigin::Embedded("agents".to_owned()));
-	assert!(default.is_approved());
-	assert!(!folder.is_approved());
+	assert_eq!(folder.origin(), &PluginOrigin::Folder(path));
 }
 
 #[test]
@@ -137,7 +137,7 @@ async fn default_plugin_runs_its_component_from_memory() {
 	let host = load(&[EmbeddedPlugin::new("behavior", &manifest, &files)]);
 
 	assert!(host.failures().is_empty(), "{:?}", host.failures());
-	assert!(within(host.detect("behavior", "count")).await.is_ok());
+	assert!(within(loaded(&host, "behavior").detect("count")).await.is_ok());
 }
 
 #[test]
@@ -160,5 +160,8 @@ fn folder_plugin_cannot_take_the_identifier_of_a_default_plugin() {
 	));
 
 	assert!(matches!(failure.origin, PluginOrigin::Folder(_)));
-	assert!(host.plugin("agents").is_some_and(|plugin| return plugin.is_approved()));
+	assert!(
+		host.plugin("agents")
+			.is_some_and(|plugin| return matches!(plugin.origin(), PluginOrigin::Embedded(_)))
+	);
 }

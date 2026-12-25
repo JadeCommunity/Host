@@ -1,5 +1,6 @@
 use super::support::Plugins;
 use super::support::behavior_manifest;
+use super::support::loaded;
 use super::support::within;
 use crate::plugin::CallError;
 use crate::plugin::PluginHost;
@@ -24,7 +25,7 @@ async fn call_that_never_returns_stops_at_the_time_limit() {
 	let host = host(&plugins);
 	let start = Instant::now();
 
-	let result = within(host.detect("behavior", "loop")).await;
+	let result = within(loaded(&host, "behavior").detect("loop")).await;
 
 	assert!(matches!(result, Err(CallError::TimeLimit { .. })), "{result:?}");
 	assert!(start.elapsed() < Duration::from_secs(10));
@@ -36,12 +37,16 @@ async fn host_answers_other_requests_after_a_call_that_never_returns() {
 	plugins.add_with_component("other", &behavior_manifest("other", "0.7.0", "\"programs\"", ""));
 	let host = host(&plugins);
 
-	within(host.detect("behavior", "loop")).await.expect_err("the call is stopped");
+	within(loaded(&host, "behavior").detect("loop"))
+		.await
+		.expect_err("the call is stopped");
 
-	let same = within(host.detect("behavior", "count"))
+	let same = within(loaded(&host, "behavior").detect("count"))
 		.await
 		.expect("the plugin answers again");
-	let other = within(host.detect("other", "count")).await.expect("the other plugin answers");
+	let other = within(loaded(&host, "other").detect("count"))
+		.await
+		.expect("the other plugin answers");
 
 	assert_eq!(same.version.as_deref(), Some("1"));
 	assert_eq!(other.version.as_deref(), Some("1"));
@@ -52,14 +57,16 @@ async fn instance_that_failed_a_call_is_replaced_by_a_new_one() {
 	let plugins = Plugins::new();
 	let host = host(&plugins);
 
-	within(host.detect("behavior", "count")).await.expect("the first call");
-	within(host.detect("behavior", "loop")).await.expect_err("the call is stopped");
+	within(loaded(&host, "behavior").detect("count")).await.expect("the first call");
+	within(loaded(&host, "behavior").detect("loop"))
+		.await
+		.expect_err("the call is stopped");
 
 	let plugin = host.plugin("behavior").expect("the plugin loaded");
 
 	assert!(!within(plugin.has_instance()).await);
 
-	within(host.detect("behavior", "count"))
+	within(loaded(&host, "behavior").detect("count"))
 		.await
 		.expect("the plugin answers again");
 
@@ -71,7 +78,7 @@ async fn call_that_allocates_past_the_cap_fails() {
 	let plugins = Plugins::new();
 	let host = host(&plugins);
 
-	let result = within(host.detect("behavior", "allocate")).await;
+	let result = within(loaded(&host, "behavior").detect("allocate")).await;
 
 	assert!(matches!(result, Err(CallError::MemoryLimit { limit: MEMORY_BYTES })), "{result:?}");
 }
@@ -81,9 +88,11 @@ async fn host_keeps_running_after_a_call_that_allocates_too_much() {
 	let plugins = Plugins::new();
 	let host = host(&plugins);
 
-	within(host.detect("behavior", "allocate")).await.expect_err("the call fails");
+	within(loaded(&host, "behavior").detect("allocate"))
+		.await
+		.expect_err("the call fails");
 
-	let status = within(host.detect("behavior", "count"))
+	let status = within(loaded(&host, "behavior").detect("count"))
 		.await
 		.expect("the plugin answers again");
 
@@ -97,7 +106,9 @@ async fn call_within_the_memory_cap_succeeds() {
 	let host =
 		plugins.load_with(PluginLimits { memory_bytes: 512 * 1024 * 1024, call_duration: Duration::from_secs(30) });
 
-	let status = within(host.detect("behavior", "allocate")).await.expect("the allocation fits");
+	let status = within(loaded(&host, "behavior").detect("allocate"))
+		.await
+		.expect("the allocation fits");
 
 	assert_eq!(status.version.as_deref(), Some("268435456"));
 }
@@ -108,7 +119,7 @@ async fn call_that_sleeps_stops_at_the_limit_and_names_it() {
 	let host = host(&plugins);
 	let start = Instant::now();
 
-	let result = within(host.detect("behavior", "sleep")).await;
+	let result = within(loaded(&host, "behavior").detect("sleep")).await;
 
 	let Err(error @ CallError::TimeLimit { limit }) = result else {
 		panic!("{result:?}");
@@ -128,8 +139,8 @@ async fn host_answers_while_a_plugin_sleeps() {
 	let start = Instant::now();
 
 	let (sleeping, other) = within(async {
-		return tokio::join!(host.detect("behavior", "sleep"), async {
-			let status = host.detect("other", "count").await;
+		return tokio::join!(loaded(&host, "behavior").detect("sleep"), async {
+			let status = loaded(&host, "other").detect("count").await;
 
 			return (status, start.elapsed());
 		});
@@ -153,8 +164,8 @@ async fn host_answers_while_a_plugin_loops() {
 
 	// The test runs on one thread, so the other call can only run when the loop gives control back.
 	let (looping, other) = within(async {
-		return tokio::join!(host.detect("behavior", "loop"), async {
-			let status = host.detect("other", "count").await;
+		return tokio::join!(loaded(&host, "behavior").detect("loop"), async {
+			let status = loaded(&host, "other").detect("count").await;
 
 			return (status, start.elapsed());
 		});
@@ -174,13 +185,13 @@ async fn call_after_a_cancelled_one_runs_on_a_new_instance() {
 	let host = host(&plugins);
 	let plugin = host.plugin("behavior").expect("the plugin loaded");
 
-	within(host.detect("behavior", "sleep"))
+	within(loaded(&host, "behavior").detect("sleep"))
 		.await
 		.expect_err("the call is cancelled");
 
 	assert!(!within(plugin.has_instance()).await);
 
-	within(host.detect("behavior", "count")).await.expect("the next call");
+	within(loaded(&host, "behavior").detect("count")).await.expect("the next call");
 
 	assert_eq!(plugin.instantiation_count(), 2);
 }
@@ -190,14 +201,16 @@ async fn state_of_the_instance_is_gone_after_a_cancelled_call() {
 	let plugins = Plugins::new();
 	let host = host(&plugins);
 
-	let first = within(host.detect("behavior", "count")).await.expect("the first call");
-	let second = within(host.detect("behavior", "count")).await.expect("the second call");
+	let first = within(loaded(&host, "behavior").detect("count")).await.expect("the first call");
+	let second = within(loaded(&host, "behavior").detect("count"))
+		.await
+		.expect("the second call");
 
-	within(host.detect("behavior", "sleep"))
+	within(loaded(&host, "behavior").detect("sleep"))
 		.await
 		.expect_err("the call is cancelled");
 
-	let third = within(host.detect("behavior", "count"))
+	let third = within(loaded(&host, "behavior").detect("count"))
 		.await
 		.expect("the call after the cancelled one");
 
@@ -219,7 +232,7 @@ async fn program_that_outlives_the_call_is_ended() {
 	let request = format!("run\nsh\n-c\n{script}");
 	let start = Instant::now();
 
-	let result = within(host.detect("behavior", &request)).await;
+	let result = within(loaded(&host, "behavior").detect(&request)).await;
 
 	assert!(matches!(result, Err(CallError::TimeLimit { .. })), "{result:?}");
 	assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());

@@ -117,19 +117,7 @@ impl State {
 	}
 }
 
-impl Default for Topic {
-	fn default() -> Self {
-		return Self::with_retention(DEFAULT_RETENTION);
-	}
-}
-
 impl Topic {
-	/// A topic that keeps the last [`DEFAULT_RETENTION`] updates.
-	#[must_use]
-	pub fn new() -> Self {
-		return Self::default();
-	}
-
 	/// A topic that keeps the last `retention` updates, and at least one.
 	#[must_use]
 	pub fn with_retention(retention: usize) -> Self {

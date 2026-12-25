@@ -96,10 +96,6 @@ pub enum LoadError {
 /// A failure of a call into a plugin.
 #[derive(Debug, Error)]
 pub enum CallError {
-	/// No loaded plugin has this identifier.
-	#[error("no loaded plugin has the identifier {identifier}")]
-	UnknownPlugin { identifier: String },
-
 	/// The plugin has a manifest, and neither a server nor a component.
 	#[error("the plugin {identifier} has no code")]
 	NoCode { identifier: String },

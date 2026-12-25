@@ -10,7 +10,6 @@
 use crate::configuration::EnvironmentChanges;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Duration;
 
 pub use self::error::CaptureError;
@@ -95,17 +94,5 @@ impl HostEnvironment {
 	#[must_use]
 	pub const fn fallback(&self) -> Option<&CaptureError> {
 		return self.fallback.as_ref();
-	}
-
-	/// Whether the host runs with the environment of the service because the
-	/// shell failed.
-	#[must_use]
-	pub const fn is_fallback(&self) -> bool {
-		return self.fallback.is_some();
-	}
-
-	/// Sets the environment of `command` to exactly these variables.
-	pub fn configure<'command>(&self, command: &'command mut Command) -> &'command mut Command {
-		return command.env_clear().envs(&self.variables);
 	}
 }

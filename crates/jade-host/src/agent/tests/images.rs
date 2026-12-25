@@ -174,7 +174,7 @@ async fn an_image_reaches_the_agent_between_the_texts_of_the_person() {
 #[tokio::test]
 async fn a_prompt_can_be_only_an_image_and_the_next_text_titles_its_session() {
 	let (fixture, mut client, session) = session_on("large").await;
-	let title = || return fixture.sessions.session(&session).expect("the session exists").title;
+	let title = || return fixture.sessions.open(&session).expect("the session exists").title;
 
 	let updates = turn(&mut client, &session, &[image(PNG, &png(1, 1, 0))]).await;
 	let first = title();

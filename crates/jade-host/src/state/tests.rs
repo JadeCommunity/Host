@@ -8,6 +8,8 @@ use super::Migration;
 use super::RotatingLog;
 use super::StateDirectory;
 use super::StateError;
+use super::backup;
+use super::version;
 use std::error::Error;
 use std::fs;
 use std::fs::File;
@@ -63,11 +65,11 @@ fn creates_the_directory_when_missing() -> TestResult {
 
 	let state = StateDirectory::open(&path)?;
 
-	assert_eq!(state.version()?, CURRENT_VERSION);
+	assert_eq!(version::read(state.path())?, Some(CURRENT_VERSION));
 	assert_eq!(fs::read_to_string(path.join("version"))?, "1\n");
 	assert!(path.join("logs").is_dir());
 	assert!(path.join("profiles/Default").is_dir());
-	assert_eq!(state.backups()?.len(), 0);
+	assert_eq!(backup::list(state.path())?.len(), 0);
 
 	return Ok(());
 }
@@ -123,8 +125,8 @@ fn opening_twice_changes_nothing() -> TestResult {
 	StateDirectory::open(root.path())?;
 	let state = StateDirectory::open(root.path())?;
 
-	assert_eq!(state.version()?, CURRENT_VERSION);
-	assert_eq!(state.backups()?.len(), 0);
+	assert_eq!(version::read(state.path())?, Some(CURRENT_VERSION));
+	assert_eq!(backup::list(state.path())?.len(), 0);
 
 	return Ok(());
 }
@@ -138,10 +140,10 @@ fn migrates_an_older_directory_and_copies_the_databases() -> TestResult {
 
 	let state = StateDirectory::open_with(root.path(), 3, MIGRATIONS)?;
 
-	assert_eq!(state.version()?, 3);
+	assert_eq!(version::read(state.path())?, Some(3));
 	assert_eq!(fs::read_to_string(root.path().join("host.sqlite"))?, "host;1->2;2->3;");
 
-	let backups = state.backups()?;
+	let backups = backup::list(state.path())?;
 
 	assert_eq!(backups.len(), 1);
 	assert_eq!(fs::read_to_string(backups[0].join("host.sqlite"))?, "host;");
@@ -161,7 +163,7 @@ fn a_migration_does_not_copy_what_agents_keep_in_the_folders_of_sessions() -> Te
 	fs::write(folder.join("project.sqlite"), "of the agent;")?;
 
 	let state = StateDirectory::open_with(root.path(), 3, MIGRATIONS)?;
-	let copy = &state.backups()?[0];
+	let copy = &backup::list(state.path())?[0];
 
 	assert!(copy.join("version").is_file());
 	assert!(!copy.join("profiles/Default/session-folders").exists());
@@ -195,7 +197,7 @@ fn keeps_at_most_three_copies() -> TestResult {
 		StateDirectory::open_with(root.path(), version, &migrations)?;
 	}
 
-	let backups = StateDirectory::open_with(root.path(), 7, &migrations)?.backups()?;
+	let backups = backup::list(StateDirectory::open_with(root.path(), 7, &migrations)?.path())?;
 
 	assert_eq!(backups.len(), BACKUP_COUNT);
 	assert!(backups[0].ends_with("000004-version-4"), "{backups:?}");
@@ -235,7 +237,7 @@ fn failed_migration_keeps_the_old_version_and_the_copy() -> TestResult {
 
 	let state = StateDirectory::open_with(root.path(), 1, &[])?;
 
-	assert_eq!(state.backups()?.len(), 1);
+	assert_eq!(backup::list(state.path())?.len(), 1);
 
 	return Ok(());
 }
@@ -480,7 +482,7 @@ fn directory_opens_while_the_lock_is_held() -> TestResult {
 
 	let _lock = HostLock::acquire(&directory)?;
 
-	assert_eq!(StateDirectory::open(&directory)?.version()?, CURRENT_VERSION);
+	assert_eq!(version::read(StateDirectory::open(&directory)?.path())?, Some(CURRENT_VERSION));
 
 	return Ok(());
 }

@@ -132,15 +132,6 @@ impl StateDirectory {
 		return &self.path;
 	}
 
-	/// The version recorded in the directory.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the version file cannot be read or is invalid.
-	pub fn version(&self) -> Result<u32, StateError> {
-		return version::read(&self.path)?.ok_or_else(|| StateError::MissingVersion { path: self.path.clone() });
-	}
-
 	/// The folder of the logs.
 	#[must_use]
 	pub fn logs(&self) -> PathBuf {
@@ -177,15 +168,6 @@ impl StateDirectory {
 		let resolved = fs::canonicalize(&profile).map_err(|source| StateError::io(&profile, source))?;
 
 		return Ok(resolved.join(SESSION_FOLDERS));
-	}
-
-	/// The copies made before migrations, oldest first.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the folder cannot be read.
-	pub fn backups(&self) -> Result<Vec<PathBuf>, StateError> {
-		return backup::list(&self.path);
 	}
 }
 

@@ -1,4 +1,5 @@
 use super::Caller;
+use super::DEFAULT_RETENTION;
 use super::Router;
 use super::Server;
 use super::SocketError;
@@ -276,7 +277,7 @@ fn router(topic: &Topic, runs: &Arc<AtomicUsize>) -> Router {
 }
 
 fn start() -> Result<(Host, Topic, Arc<AtomicUsize>), Box<dyn Error>> {
-	let topic = Topic::new();
+	let topic = Topic::with_retention(DEFAULT_RETENTION);
 	let runs = Arc::new(AtomicUsize::new(0));
 	let host = Host::start(router(&topic, &runs))?;
 
@@ -885,7 +886,7 @@ async fn socket_does_not_remove_a_file_that_is_not_a_socket() -> TestResult {
 
 #[tokio::test]
 async fn socket_topic_numbers_updates_from_one() {
-	let topic = Topic::new();
+	let topic = Topic::with_retention(DEFAULT_RETENTION);
 
 	assert_eq!(topic.latest_sequence(), 0);
 	assert_eq!(topic.publish(json!("a")), 1);
@@ -1140,8 +1141,8 @@ async fn socket_sends_a_snapshot_that_does_not_fit_in_a_frame_in_parts() -> Test
 /// has filled its places in the queue when the short one comes.
 #[tokio::test]
 async fn socket_sends_an_update_of_another_topic_between_the_parts_of_a_long_one() -> TestResult {
-	let long = Topic::new();
-	let other = Topic::new();
+	let long = Topic::with_retention(DEFAULT_RETENTION);
+	let other = Topic::with_retention(DEFAULT_RETENTION);
 	let host = Host::start(router(&long, &Arc::default()).topic("other", other.clone()))?;
 	let mut client = connect_with_parts(&host).await?;
 
@@ -1212,7 +1213,7 @@ async fn socket_closes_a_subscription_whose_update_does_not_fit_for_a_client_tha
 
 #[tokio::test]
 async fn socket_answers_with_an_error_when_the_result_does_not_fit_in_a_frame() -> TestResult {
-	let topic = Topic::new();
+	let topic = Topic::with_retention(DEFAULT_RETENTION);
 	let router = router(&topic, &Arc::default()).query("long", |_| async move { Ok(json!(long_text())) });
 	let host = Host::start(router)?;
 	let mut client = host.connect_initialized().await?;

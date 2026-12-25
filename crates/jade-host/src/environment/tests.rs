@@ -76,7 +76,7 @@ fn agent_only_on_the_shell_path_is_found() -> TestResult {
 	assert_eq!(environment.find_program("missing"), None);
 
 	let status = retry_while_busy(
-		|| return environment.configure(&mut Command::new("agent")).status(),
+		|| return Command::new("agent").env_clear().envs(environment.variables()).status(),
 		|result| return matches!(result, Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy),
 	)?;
 
@@ -163,8 +163,9 @@ fn changes_replace_and_remove_variables() -> TestResult {
 
 	let output = retry_while_busy(
 		|| {
-			return environment
-				.configure(&mut Command::new("/bin/sh"))
+			return Command::new("/bin/sh")
+				.env_clear()
+				.envs(environment.variables())
 				.args(["-c", "echo \"$HOME:${JADE_REMOVED-unset}\""])
 				.output();
 		},
@@ -190,7 +191,7 @@ fn changes_apply_in_the_fallback_too() {
 		service(),
 	);
 
-	assert!(environment.is_fallback());
+	assert!(environment.fallback().is_some());
 	assert_eq!(environment.variables().get("HOME").map(String::as_str), Some("/replaced"));
 	assert_eq!(environment.variables().get("PATH"), None);
 }

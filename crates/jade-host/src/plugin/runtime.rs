@@ -240,7 +240,7 @@ impl Runtime {
 			.has_export(Export::Driver)
 			.then(|| return driver::GuestIndices::new(&instance))
 			.transpose()
-			.map_err(|error| return missing_export(Export::Driver.name(), &error))?;
+			.map_err(|error| return missing_export("driver", &error))?;
 
 		return Ok(Self { engine: engine.clone(), instance, agents, driver, script: None });
 	}
@@ -267,7 +267,7 @@ impl Running {
 
 	/// Calls `agents.detect`. The plugin reaches its programs, and asking for
 	/// the program of its agent runs `agent_program` (see
-	/// [`ProgramAccess::with_agent`]).
+	/// [`ProgramAccess::set_agent`]).
 	pub(super) async fn detect(
 		&mut self,
 		agent: &str,

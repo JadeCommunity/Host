@@ -176,7 +176,7 @@ async fn a_permission_request_of_the_agent_stays_pending() {
 		};
 	});
 
-	let details = fixture.sessions.session(&session.identifier).expect("the session exists");
+	let details = fixture.sessions.open(&session.identifier).expect("the session exists");
 
 	assert_eq!(request, Some(PermissionRequestStatus::Pending));
 	assert_eq!(turns(&updates), [(TurnState::Running, None), (TurnState::WaitingForAnswer, None)]);
