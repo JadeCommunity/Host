@@ -7283,6 +7283,7 @@
 					]
 				},
 				"title": {
+					"description": "What the tool call does. The host shortens a long one, which then ends with\nan ellipsis.",
 					"type": [
 						"string",
 						"null"

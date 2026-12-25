@@ -131,6 +131,8 @@ pub struct ToolCallUpdate {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub parent: Option<ToolCallIdentifier>,
 
+	/// What the tool call does. The host shortens a long one, which then ends with
+	/// an ellipsis.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub title: Option<String>,
 

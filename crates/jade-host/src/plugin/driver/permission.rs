@@ -1,10 +1,14 @@
 //! How much of what a permission request approves reaches the person (T-0186).
 
+use super::shortening::MAXIMUM_NAME_LENGTH;
 use super::shortening::add_left_out;
 use super::shortening::cut;
+use super::shortening::shorten_asked;
 use super::shortening::shorten_text;
+use super::shortening::shorten_words;
 use crate::line_diff::LineDiff;
 use jade_protocol::PermissionContent;
+use jade_protocol::PermissionRequest;
 use jade_protocol::ProposedChange;
 use similar::ChangeTag;
 
@@ -15,12 +19,46 @@ use similar::ChangeTag;
 /// and the store keeps it.
 const MAXIMUM_CONTENT_LENGTH: usize = 128 * 1024;
 
+/// The most answers that a request offers. An agent offers a handful.
+const MAXIMUM_ANSWERS: usize = 100;
+
+/// Keeps `request` within what a request carries. Each text that is too long says
+/// how much of it is missing.
+///
+/// An answer keeps its identifier, its kind and its place, whatever its name
+/// loses, so it does what the agent offered.
+///
+/// # Errors
+///
+/// Refuses a request with more than [`MAXIMUM_ANSWERS`]. Without one of them the
+/// person would choose among others than the agent offered, and the one that
+/// refuses can be the last.
+pub(super) fn bound(request: &mut PermissionRequest) -> Result<(), String> {
+	let answers = request.options.len();
+
+	if answers > MAXIMUM_ANSWERS {
+		return Err(format!(
+			"the permission request offers {answers} answers, and a request takes at most {MAXIMUM_ANSWERS}"
+		));
+	}
+
+	shorten_asked(&mut request.title, request.detail.as_mut(), &mut request.characters_left_out);
+
+	for option in &mut request.options {
+		add_left_out(&mut option.characters_left_out, shorten_words(&mut option.name, MAXIMUM_NAME_LENGTH));
+	}
+
+	shorten(&mut request.content);
+
+	return Ok(());
+}
+
 /// Shortens the contents of a request that take more than
 /// [`MAXIMUM_CONTENT_LENGTH`] together. Each one says how much of it is missing,
 /// and none goes away, so the person still sees every file that would change.
 ///
 /// A content of a type that this host does not know stays as it came.
-pub(super) fn shorten(contents: &mut [PermissionContent]) {
+fn shorten(contents: &mut [PermissionContent]) {
 	let mut room = MAXIMUM_CONTENT_LENGTH;
 
 	for content in contents {
@@ -95,12 +133,133 @@ fn ends(old: &str, new: &str, room: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
+	use super::MAXIMUM_ANSWERS;
 	use super::MAXIMUM_CONTENT_LENGTH;
+	use super::bound;
 	use super::shorten;
+	use crate::plugin::driver::shortening::MAXIMUM_ASKED_LENGTH;
+	use crate::plugin::driver::shortening::MAXIMUM_COMMAND_LENGTH;
+	use crate::plugin::driver::shortening::MAXIMUM_NAME_LENGTH;
 	use jade_protocol::ChangeScope;
 	use jade_protocol::PermissionContent;
+	use jade_protocol::PermissionOption;
+	use jade_protocol::PermissionOptionIdentifier;
+	use jade_protocol::PermissionOptionKind;
+	use jade_protocol::PermissionRequest;
+	use jade_protocol::PermissionRequestIdentifier;
+	use jade_protocol::PermissionRequestStatus;
 	use jade_protocol::ProposedChange;
 	use jade_protocol::ProposedText;
+
+	fn request(title: &str, options: Vec<PermissionOption>) -> PermissionRequest {
+		return PermissionRequest {
+			identifier: PermissionRequestIdentifier::new("request"),
+			tool_call: None,
+			title: title.to_owned(),
+			detail: None,
+			characters_left_out: None,
+			content: Vec::new(),
+			options,
+			status: PermissionRequestStatus::Pending,
+			selected_option: None,
+			answered_by: None,
+		};
+	}
+
+	fn option(identifier: &str, name: &str, kind: PermissionOptionKind) -> PermissionOption {
+		return PermissionOption {
+			identifier: PermissionOptionIdentifier::new(identifier),
+			name: name.to_owned(),
+			kind,
+			characters_left_out: None,
+		};
+	}
+
+	/// `text` without its end, as the host keeps it in `room` bytes.
+	fn cut_to(text: &str, room: usize) -> String {
+		return format!("{}…", &text[..room - '…'.len_utf8()]);
+	}
+
+	#[test]
+	fn a_request_for_the_longest_command_stays_whole() {
+		let command = "a".repeat(MAXIMUM_COMMAND_LENGTH);
+		let answers = vec![option("allow", &"b".repeat(MAXIMUM_NAME_LENGTH), PermissionOptionKind::AllowOnce)];
+
+		let whole = PermissionRequest {
+			detail: Some("c".repeat(MAXIMUM_ASKED_LENGTH)),
+			..request(&format!("Run {command}"), answers)
+		};
+
+		let mut bounded = whole.clone();
+
+		assert_eq!(bound(&mut bounded), Ok(()));
+		assert_eq!(bounded, whole);
+	}
+
+	#[test]
+	fn a_long_title_and_a_long_detail_say_how_much_is_missing() {
+		let long = "a".repeat(MAXIMUM_ASKED_LENGTH + 10);
+		let kept = cut_to(&long, MAXIMUM_ASKED_LENGTH);
+
+		let mut asked = PermissionRequest { detail: Some(long.clone()), ..request(&long, Vec::new()) };
+
+		assert_eq!(bound(&mut asked), Ok(()));
+		assert_eq!((asked.title, asked.detail), (kept.clone(), Some(kept)));
+		assert_eq!(asked.characters_left_out, Some(26), "each of them loses 13 characters");
+
+		let mut asked = PermissionRequest { characters_left_out: Some(5), ..request(&long, Vec::new()) };
+
+		assert_eq!(bound(&mut asked), Ok(()));
+		assert_eq!(asked.characters_left_out, Some(18), "the plugin left some out");
+	}
+
+	#[test]
+	fn an_answer_with_a_long_name_still_does_what_the_agent_offered() {
+		let long = format!("Reject {}", "a".repeat(MAXIMUM_NAME_LENGTH));
+
+		let mut asked = request(
+			"Run ls",
+			vec![
+				option("allow", "Allow", PermissionOptionKind::AllowOnce),
+				option("always", &long, PermissionOptionKind::AllowAlways),
+				option("reject", &long, PermissionOptionKind::RejectOnce),
+			],
+		);
+
+		let shortened = |identifier, kind| {
+			return PermissionOption {
+				characters_left_out: Some(10),
+				..option(identifier, &cut_to(&long, MAXIMUM_NAME_LENGTH), kind)
+			};
+		};
+
+		assert_eq!(bound(&mut asked), Ok(()));
+
+		assert_eq!(
+			asked.options,
+			[
+				option("allow", "Allow", PermissionOptionKind::AllowOnce),
+				shortened("always", PermissionOptionKind::AllowAlways),
+				shortened("reject", PermissionOptionKind::RejectOnce),
+			]
+		);
+	}
+
+	#[test]
+	fn a_request_with_too_many_answers_is_refused_and_loses_none() {
+		let answers = |count: usize| {
+			return (0..count)
+				.map(|index| return option(&index.to_string(), "Allow", PermissionOptionKind::AllowOnce))
+				.collect();
+		};
+
+		assert_eq!(bound(&mut request("Run ls", answers(MAXIMUM_ANSWERS))), Ok(()));
+
+		assert_eq!(
+			bound(&mut request("Run ls", answers(MAXIMUM_ANSWERS + 1))),
+			Err("the permission request offers 101 answers, and a request takes at most 100".to_owned())
+		);
+	}
 
 	fn plan(text: &str, characters_left_out: Option<u64>) -> PermissionContent {
 		return PermissionContent::Plan(ProposedText { text: text.to_owned(), characters_left_out });
