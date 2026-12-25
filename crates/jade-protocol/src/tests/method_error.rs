@@ -52,7 +52,7 @@ use std::fmt::Debug;
 
 /// Puts each error in an error object, checks its code and its reason, and
 /// reads it back.
-fn assert_errors_round_trip<E>(errors: Vec<(E, i64, &str)>) -> TestResult
+pub fn assert_errors_round_trip<E>(errors: Vec<(E, i64, &str)>) -> TestResult
 where
 	E: MethodError + PartialEq + Debug,
 {

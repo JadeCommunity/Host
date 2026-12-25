@@ -7,6 +7,8 @@ use super::thought::time_piece;
 use super::title::is_blank;
 use super::title::title_for;
 use crate::session_store::Ask;
+use crate::session_store::Besides;
+use crate::session_store::ReportMarks;
 use crate::session_store::Requests;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
@@ -26,6 +28,7 @@ use jade_protocol::ContentBlock;
 use jade_protocol::ImageSupport;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
+use jade_protocol::MessageSender;
 use jade_protocol::MessageUpdate;
 use jade_protocol::ModelChoice;
 use jade_protocol::Plan;
@@ -56,6 +59,8 @@ use std::sync::Weak;
 
 mod family;
 mod queue;
+mod reading;
+mod report;
 
 /// What the host knows about one session, and the topic that tells its
 /// subscribers. The task of the session's agent changes it, and the methods
@@ -110,9 +115,53 @@ struct RecordState {
 	/// again.
 	releases_agent: bool,
 
-	/// Whether the session came to rest and its agent's task has not dealt with
-	/// what follows from it for other sessions.
-	rested: bool,
+	/// Whether a turn ended and its agent's task has not dealt with what follows
+	/// from it for other sessions.
+	ended_turn: bool,
+
+	/// Whether the person deleted the session.
+	standing: Standing,
+
+	/// What the parent of the session heard of it.
+	report_marks: ReportMarks,
+
+	/// The last turn that the parent stopped itself, by its prompt.
+	stopped_by_parent: Option<MessageIdentifier>,
+}
+
+/// Whether the person wants a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+	Kept,
+
+	/// The person deleted it, and the agent keeps its history (D-0080). Until they
+	/// write to it or bring it back, no report wakes it, and it settles whatever
+	/// those that it started do.
+	Deleted,
+}
+
+/// A turn that starts, with the message that starts it.
+struct TurnStart<'a> {
+	message: MessageIdentifier,
+	content: Vec<ContentBlock>,
+
+	/// The images of a prompt that did not wait. Those of one that did are in the
+	/// store already.
+	images: &'a [StoredImage],
+
+	/// Who wrote the blocks, when no person did.
+	senders: Vec<MessageSender>,
+
+	/// The sessions whose reports the message has, each with the last turn that it
+	/// tells about.
+	reported: &'a [(SessionIdentifier, MessageIdentifier)],
+}
+
+impl TurnStart<'_> {
+	/// A turn that a text of the person starts.
+	const fn new(message: MessageIdentifier, content: Vec<ContentBlock>) -> Self {
+		return Self { message, content, images: &[], senders: Vec::new(), reported: &[] };
+	}
 }
 
 impl RecordState {
@@ -159,7 +208,7 @@ impl SessionRecord {
 				Arc::clone(&storage.index),
 			);
 
-			return Self::from_cache(cache, plugin, folder, topic, pick);
+			return Self::from_cache(cache, plugin, folder, topic, pick, ReportMarks::default());
 		});
 	}
 
@@ -176,7 +225,9 @@ impl SessionRecord {
 				Arc::clone(&storage.index),
 			);
 
-			return Self::from_cache(cache, stored.plugin, stored.folder, topic, SessionPick::default());
+			let StoredSession { plugin, folder, report_marks, .. } = stored;
+
+			return Self::from_cache(cache, plugin, folder, topic, SessionPick::default(), report_marks);
 		});
 	}
 
@@ -225,7 +276,8 @@ impl SessionRecord {
 	/// From the details, the host takes the agent's session and the title. The
 	/// state of the session, its error, whether it waits for the person and
 	/// whether it settles after its turn are the host's own. A blank title says
-	/// that the agent has none, so the session keeps the title it has (T-0153).
+	/// that the agent has none, so the session keeps the title it has (T-0153). A
+	/// started session keeps the one that its parent gave (T-0200).
 	///
 	/// The thoughts of a message get the times that the host saw (T-0181).
 	pub(super) fn apply_driver_update(&self, mut update: Update) {
@@ -235,7 +287,10 @@ impl SessionRecord {
 			Update::SessionDetails(details) => {
 				let update = SessionDetailsUpdate {
 					agent_session: details.agent_session.clone(),
-					title: details.title.clone().filter(|title| return !is_blank(title)),
+					title: details
+						.title
+						.clone()
+						.filter(|title| return !is_blank(title) && state.cache.details().parent.is_none()),
 					updated_at: Some(details.updated_at.unwrap_or_else(now)),
 					..SessionDetailsUpdate::new(self.identifier.clone())
 				};
@@ -267,7 +322,13 @@ impl SessionRecord {
 		let message = MessageIdentifier::new(random_identifier());
 		let mut state = self.lock();
 
-		self.start_turn(&mut state, &message, prompt.content.clone(), &prompt.images);
+		let start = TurnStart {
+			images: &prompt.images,
+			senders: prompt.senders.clone(),
+			..TurnStart::new(message.clone(), prompt.content.clone())
+		};
+
+		self.start_turn(&mut state, start);
 		drop(state);
 
 		return message;
@@ -297,8 +358,9 @@ impl SessionRecord {
 		self.publish_turn(&mut state, TurnState::Idle, reason, times);
 		self.sync_waiting(&mut state);
 		self.follow_turn(&mut state);
+		state.ended_turn = true;
 
-		// The session works on when a prompt follows, so no client takes it for done.
+		// The session works on when a prompt or a report follows, so no client takes it for done.
 		if !state.goes_on {
 			self.rest(&mut state);
 		}
@@ -306,13 +368,15 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// Settles the session as [`settle_alone`](Self::settle_alone) does, once no
-	/// session that its agent started works.
+	/// Marks the session as settled in the index (D-0069), at once when it does
+	/// not work, and otherwise when its turn ends and no prompt of the queue
+	/// follows. The agent leaves then. It waits until no session that its agent
+	/// started works and no report is about to wake it.
 	pub(super) fn settle(&self) {
 		let mut state = self.lock();
 
 		// Under the lock, so that one that ends now finds the mark.
-		if self.has_working_started() {
+		if self.expects_reports(&state) || state.can_take_reports() {
 			self.set_settles_after_turn(&mut state, true);
 
 			return;
@@ -322,11 +386,15 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// Marks the session as settled in the index (D-0069), at once when it does
-	/// not work, and otherwise when its turn ends and no prompt of the queue
-	/// follows. The agent leaves then.
-	pub(super) fn settle_alone(&self) {
-		self.settle_now(&mut self.lock());
+	/// Settles the session because the person deleted it, as [`settle`](Self::settle)
+	/// does but whatever those that it started do. No report wakes it any more.
+	pub(super) fn settle_deleted(&self) {
+		let mut state = self.lock();
+
+		state.standing = Standing::Deleted;
+		self.find_reports(&mut state);
+		self.settle_now(&mut state);
+		drop(state);
 	}
 
 	/// Makes a settled session active again (T-0146). A session that settles
@@ -334,6 +402,7 @@ impl SessionRecord {
 	pub(super) fn bring_back(&self) {
 		let mut state = self.lock();
 
+		state.standing = Standing::Kept;
 		self.set_settles_after_turn(&mut state, false);
 
 		if state.cache.details().state == SessionState::Settled {
@@ -349,9 +418,9 @@ impl SessionRecord {
 		return self.lock().releases_agent;
 	}
 
-	/// Whether the session came to rest since the last call.
-	pub(super) fn take_rest(&self) -> bool {
-		return std::mem::take(&mut self.lock().rested);
+	/// Whether a turn of the session ended since the last call.
+	pub(super) fn take_ended_turn(&self) -> bool {
+		return std::mem::take(&mut self.lock().ended_turn);
 	}
 
 	/// The session needs its agent, also when it is settled.
@@ -511,7 +580,67 @@ impl SessionRecord {
 		return SessionPick::default();
 	}
 
-	fn from_cache(cache: SessionCache, plugin: String, folder: PathBuf, topic: Topic, pick: SessionPick) -> Self {
+	/// What a session starts with that the agent of this one starts: the model and
+	/// the effort that it names, or else those that hold here now, and the permission
+	/// mode of this one. `models` are those in the list of the agent.
+	///
+	/// The effort goes with the model only when the model has it.
+	pub(super) fn pick_for_started(
+		&self,
+		model: Option<String>,
+		effort: Option<String>,
+		models: &[AgentModel],
+	) -> SessionPick {
+		let mut state = self.lock();
+		let options = state.options();
+		let picked = self.pick.model.as_ref();
+
+		let current = |category: &ConfigurationOptionCategory| {
+			return options
+				.iter()
+				.find(|option| return option.category == *category)
+				.and_then(|option| {
+					return match &option.control {
+						ConfigurationOptionControl::Select(control) => Some(control.current_value.clone()),
+						_ => None,
+					};
+				});
+		};
+
+		let model = model
+			.or_else(|| return current(&ConfigurationOptionCategory::Model))
+			.or_else(|| return picked.map(|choice| return choice.model.clone()));
+
+		let mode = current(&ConfigurationOptionCategory::Mode).or_else(|| return self.pick.mode.clone());
+
+		let inherited_effort = current(&ConfigurationOptionCategory::ThinkingLevel)
+			.or_else(|| return picked.and_then(|choice| return choice.effort.clone()));
+
+		drop(state);
+
+		let Some(model) = model else {
+			return SessionPick { model: None, mode };
+		};
+
+		let has = |effort: &String| {
+			return models.iter().any(|known| {
+				return known.value == model && known.efforts.iter().any(|offered| return offered.value == *effort);
+			});
+		};
+
+		let effort = effort.or_else(|| return inherited_effort.filter(has));
+
+		return SessionPick { model: Some(ModelChoice { model, effort }), mode };
+	}
+
+	fn from_cache(
+		cache: SessionCache,
+		plugin: String,
+		folder: PathBuf,
+		topic: Topic,
+		pick: SessionPick,
+		report_marks: ReportMarks,
+	) -> Self {
 		return Self {
 			identifier: cache.details().identifier.clone(),
 			plugin,
@@ -525,7 +654,10 @@ impl SessionRecord {
 				sent_now: None,
 				goes_on: false,
 				releases_agent: false,
-				rested: false,
+				ended_turn: false,
+				standing: Standing::Kept,
+				report_marks,
+				stopped_by_parent: None,
 			}),
 			starting: tokio::sync::Mutex::new(()),
 		};
@@ -587,28 +719,32 @@ impl SessionRecord {
 	/// prompt, until its agent gives another (T-0153). A settled session becomes
 	/// active again.
 	///
-	/// The update of the message takes a prompt that waited out of the queue. All
-	/// of it is one write, so a host that crashes leaves the prompt waiting, or in
-	/// the transcript with a turn that was interrupted.
-	fn start_turn(
-		&self,
-		state: &mut RecordState,
-		message: &MessageIdentifier,
-		content: Vec<ContentBlock>,
-		images: &[StoredImage],
-	) {
+	/// The update of the message takes a prompt and the reports that waited out of
+	/// the queue. All of it is one write, so a host that crashes leaves them
+	/// waiting, or in the transcript with a turn that was interrupted.
+	fn start_turn(&self, state: &mut RecordState, start: TurnStart<'_>) {
+		let TurnStart { message, content, images, senders, reported } = start;
+
+		let pause_ends = self.pause_ends_with(state, &message);
 		let details = state.cache.details();
 		let title = title_for(details, &content);
 		let times = TurnTimes { prompt: message.clone(), started_at: now(), ended_at: None, stop_reason: None };
 
-		let mut updates = Vec::with_capacity(4);
+		let asked = details
+			.parent
+			.as_ref()
+			.is_some_and(|parent| return senders.iter().any(|sender| return sender.session == *parent));
+
+		let mut updates = Vec::with_capacity(5);
+
+		updates.extend(pause_ends);
 
 		updates.push(Update::SessionMessage(MessageUpdate {
 			session: self.identifier.clone(),
 			message: message.clone(),
 			role: MessageRole::User,
 			content: Some(content),
-			senders: Vec::new(),
+			senders,
 		}));
 
 		if title.is_some() {
@@ -618,12 +754,30 @@ impl SessionRecord {
 		updates.push(self.turn_update(TurnState::Running, None, Some(times)));
 
 		// A session that goes on with its queue works already, and may be about to settle after the last prompt.
-		if details.state != SessionState::Working {
-			updates.push(self.state_update(details, SessionState::Working));
+		let comes_back = details.state != SessionState::Working;
+
+		if comes_back {
+			// A person who writes wants the session back, and a report only finishes what they settled.
+			let keeps_mark = !reported.is_empty();
+
+			updates.push(self.state_update(details, SessionState::Working, keeps_mark));
 		}
 
-		state.cache.publish_together(&updates, images);
+		let asked_turn = asked.then_some(&message);
+
+		state
+			.cache
+			.publish_together(&updates, Besides { images, asked_turn, reported_turns: reported });
+
+		if asked {
+			state.report_marks.asked = Some(message);
+		}
+
 		state.releases_agent = false;
+
+		if comes_back {
+			state.standing = Standing::Kept;
+		}
 	}
 
 	/// The turn ended and none follows, so the session is active, or settles when
@@ -632,7 +786,6 @@ impl SessionRecord {
 		let settles = self.may_settle(state);
 
 		self.change_state(state, if settles { SessionState::Settled } else { SessionState::Active });
-		state.rested = true;
 	}
 
 	/// Settles a session without a turn, and marks one with a turn.
@@ -674,7 +827,9 @@ impl SessionRecord {
 	fn change_state(&self, state: &mut RecordState, session_state: SessionState) {
 		state.releases_agent = session_state == SessionState::Settled;
 
-		let update = self.state_update(state.cache.details(), session_state);
+		// A session that rests and waits for those that it started still settles after them.
+		let keeps_mark = session_state == SessionState::Active;
+		let update = self.state_update(state.cache.details(), session_state, keeps_mark);
 
 		state.cache.publish(&update);
 	}
@@ -683,11 +838,10 @@ impl SessionRecord {
 		return Update::SessionTurn(TurnUpdate { session: self.identifier.clone(), state, stop_reason, times });
 	}
 
-	/// The update that changes the state of the session. A session that was to
-	/// settle has done so, or a new turn runs, so the mark goes with the same
-	/// update. It stays on a session that rests and waits for those it started.
-	fn state_update(&self, details: &Session, state: SessionState) -> Update {
-		let loses_mark = details.settles_after_turn && state != SessionState::Active;
+	/// The update that changes the state of the session. Unless it `keeps_mark`, a
+	/// session that was to settle later is so no longer, with the same update.
+	fn state_update(&self, details: &Session, state: SessionState, keeps_mark: bool) -> Update {
+		let loses_mark = details.settles_after_turn && !keeps_mark;
 
 		return Update::SessionDetails(SessionDetailsUpdate {
 			state: Some(state),

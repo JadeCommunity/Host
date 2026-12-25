@@ -13,7 +13,6 @@ use jade_protocol::MessageUpdate;
 use jade_protocol::Plan;
 use jade_protocol::PromptQueue;
 use jade_protocol::QueuePause;
-use jade_protocol::QueuedPrompt;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionSnapshot;
@@ -121,8 +120,8 @@ pub struct SessionContent {
 
 impl SessionContent {
 	/// The content that the store kept: a transcript, its extras, the asks of the
-	/// agent and the prompts that wait.
-	pub fn new(transcript: Vec<TranscriptEntry>, extras: Extras, asks: Vec<Ask>, prompts: Vec<QueuedPrompt>) -> Self {
+	/// agent and what waits.
+	pub fn new(transcript: Vec<TranscriptEntry>, extras: Extras, asks: Vec<Ask>, queue: PromptQueue) -> Self {
 		let positions = transcript
 			.iter()
 			.enumerate()
@@ -147,20 +146,25 @@ impl SessionContent {
 			lines += count;
 		}
 
-		return Self {
-			transcript,
-			positions,
-			extras,
-			requests: Requests::new(asks),
-			queue: PromptQueue { prompts, ..PromptQueue::default() },
-			diff_lines,
-			lines,
-		};
+		return Self { transcript, positions, extras, requests: Requests::new(asks), queue, diff_lines, lines };
 	}
 
 	/// The lines that the diffs of the session added and removed.
 	pub const fn lines(&self) -> LineCount {
 		return self.lines;
+	}
+
+	/// The entries of the transcript from the message `identifier` on, or none when
+	/// the transcript does not have it.
+	pub fn entries_from(&self, identifier: &MessageIdentifier) -> &[TranscriptEntry] {
+		let position = self.positions.get(&EntryKey::Message(identifier.clone()));
+
+		return position.map_or(&[], |position| return &self.transcript[*position..]);
+	}
+
+	/// Every entry of the transcript.
+	pub fn transcript(&self) -> &[TranscriptEntry] {
+		return &self.transcript;
 	}
 
 	/// The entry of the transcript at `position`.

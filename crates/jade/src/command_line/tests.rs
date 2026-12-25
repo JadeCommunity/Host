@@ -3,6 +3,7 @@ use super::CommandLine;
 use super::StateDirectoryArguments;
 use super::StateDirectorySource;
 use super::StatusReport;
+use super::serve::agent_access;
 use clap::Parser;
 use clap::error::ErrorKind;
 use jade_protocol::FailedPlugin;
@@ -11,6 +12,7 @@ use jade_protocol::HostStatusResult;
 use jade_protocol::LoadedPlugin;
 use jade_protocol::PluginIdentifier;
 use std::ffi::OsString;
+use std::path::Path;
 use std::path::PathBuf;
 
 fn status() -> HostStatusResult {
@@ -184,4 +186,13 @@ fn no_subcommand_prints_the_help() {
 	let error = CommandLine::try_parse_from(["jade"]).expect_err("a subcommand is required");
 
 	assert_eq!(error.kind(), ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand);
+}
+
+/// The agents of a host run in other folders than the host.
+#[test]
+fn an_agent_finds_a_host_whose_state_directory_is_relative() {
+	let access = agent_access(Path::new("state/host.sock")).expect("the paths are found");
+
+	assert!(access.program.is_absolute());
+	assert!(access.socket.is_absolute() && access.socket.ends_with("state/host.sock"), "{access:?}");
 }

@@ -1,3 +1,4 @@
+use super::identity::AgentIdentity;
 use super::output::Line;
 use super::output::LineReader;
 use super::standard_error::StandardErrorTail;
@@ -47,12 +48,18 @@ pub(super) struct AgentProcess {
 
 impl AgentProcess {
 	/// Starts `launch` in `folder`, with the host's environment under the
-	/// variables of the launch (D-0043).
+	/// variables of the launch (D-0043), and with `identity` for an agent that can
+	/// ask the host something (T-0200).
 	///
 	/// # Errors
 	///
 	/// Fails when the program is not there or cannot start.
-	pub(super) fn spawn(launch: &AgentLaunch, folder: &Path, environment: &HostEnvironment) -> io::Result<Self> {
+	pub(super) fn spawn(
+		launch: &AgentLaunch,
+		folder: &Path,
+		environment: &HostEnvironment,
+		identity: Option<AgentIdentity>,
+	) -> io::Result<Self> {
 		let program = match launch.availability(environment) {
 			Availability::Found(path) => path,
 			Availability::Missing { .. } => {
@@ -76,6 +83,8 @@ impl AgentProcess {
 			.process_group(0)
 			.kill_on_drop(true);
 
+		AgentIdentity::give_to(identity.as_ref(), &mut command);
+
 		let mut child = command.spawn()?;
 		let group = Group::of(&child);
 
@@ -89,8 +98,8 @@ impl AgentProcess {
 
 		let tasks = [
 			tokio::spawn(write_input(standard_input, inputs)),
-			tokio::spawn(read_output(LineReader::new(standard_output, OUTPUT_LINE_BYTES), lines)),
-			tokio::spawn(standard_error.clone().read(standard_error_stream)),
+			tokio::spawn(read_output(LineReader::new(standard_output, OUTPUT_LINE_BYTES), lines, identity.clone())),
+			tokio::spawn(standard_error.clone().read(standard_error_stream, identity)),
 		];
 
 		return Ok(Self { child, output, input: Some(input), standard_error, tasks, group });
@@ -156,11 +165,15 @@ async fn write_input(mut standard_input: ChildStdin, mut inputs: mpsc::Unbounded
 }
 
 /// Sends the lines of the agent's output until it ends or nobody reads them.
-async fn read_output<R>(mut reader: LineReader<R>, lines: mpsc::Sender<Line>)
+async fn read_output<R>(mut reader: LineReader<R>, lines: mpsc::Sender<Line>, identity: Option<AgentIdentity>)
 where
 	R: tokio::io::AsyncRead + Unpin,
 {
-	while let Some(line) = reader.next_line().await {
+	while let Some(mut line) = reader.next_line().await {
+		if let Some(identity) = &identity {
+			identity.hide_in(&mut line.text);
+		}
+
 		if lines.send(line).await.is_err() {
 			return;
 		}

@@ -1,3 +1,4 @@
+use super::identity::AgentIdentity;
 use super::output::LineReader;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -21,11 +22,16 @@ pub(super) struct StandardErrorTail {
 }
 
 impl StandardErrorTail {
-	/// Reads `stream` to its end, and keeps its last lines.
-	pub(super) async fn read(self, stream: impl AsyncRead + Unpin) {
+	/// Reads `stream` to its end, and keeps its last lines, without the secret of
+	/// `identity`.
+	pub(super) async fn read(self, stream: impl AsyncRead + Unpin, identity: Option<AgentIdentity>) {
 		let mut reader = LineReader::new(stream, LINE_BYTES);
 
-		while let Some(line) = reader.next_line().await {
+		while let Some(mut line) = reader.next_line().await {
+			if let Some(identity) = &identity {
+				identity.hide_in(&mut line.text);
+			}
+
 			let mut lines = self.lock();
 
 			if lines.len() == KEPT_LINES {

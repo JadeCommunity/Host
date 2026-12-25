@@ -225,6 +225,602 @@
 			],
 			"description": "Whether an agent can run sessions on the host (D-0044, D-0080, T-0013)."
 		},
+		"AgentToolIntroduceError": {
+			"description": "The errors of `agent_tool/introduce`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/CallerNotFound",
+					"properties": {
+						"reason": {
+							"const": "callerNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"AgentToolIntroduceResult": {
+			"description": "The result of `agent_tool/introduce`.",
+			"properties": {
+				"parent": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The session that started it. Only a session without one starts others."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier",
+					"description": "The session whose agent asks."
+				}
+			},
+			"required": [
+				"session"
+			],
+			"type": "object"
+		},
+		"AgentToolListError": {
+			"description": "The errors of `agent_tool/list`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/CallerNotFound",
+					"properties": {
+						"reason": {
+							"const": "callerNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"AgentToolListResult": {
+			"description": "The result of `agent_tool/list`.",
+			"properties": {
+				"sessions": {
+					"description": "Those that the person has not settled, oldest first.",
+					"items": {
+						"$ref": "#/$defs/StartedSession"
+					},
+					"type": "array"
+				},
+				"settled": {
+					"description": "How many the person settled.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"sessions",
+				"settled"
+			],
+			"type": "object"
+		},
+		"AgentToolMessageError": {
+			"description": "The errors of `agent_tool/message`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/CallerNotFound",
+					"properties": {
+						"reason": {
+							"const": "callerNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotStartedByCaller",
+					"properties": {
+						"reason": {
+							"const": "sessionNotStartedByCaller",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ParentUnavailable",
+					"properties": {
+						"reason": {
+							"const": "parentUnavailable",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/StartedLimitReached",
+					"properties": {
+						"reason": {
+							"const": "startedLimitReached",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/PromptTooLarge",
+					"properties": {
+						"reason": {
+							"const": "promptTooLarge",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/QueueFull",
+					"properties": {
+						"reason": {
+							"const": "queueFull",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotOpen",
+					"properties": {
+						"reason": {
+							"const": "sessionNotOpen",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/AgentNotReady",
+					"properties": {
+						"reason": {
+							"const": "agentNotReady",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ProjectFolderMissing",
+					"properties": {
+						"reason": {
+							"const": "projectFolderMissing",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"AgentToolMessageParameters": {
+			"description": "The parameters of `agent_tool/message`.",
+			"properties": {
+				"secret": {
+					"$ref": "#/$defs/SessionSecret"
+				},
+				"session": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "A session that the caller started. Left out, the one that started the\ncaller."
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"secret",
+				"text"
+			],
+			"type": "object"
+		},
+		"AgentToolMessageResult": {
+			"description": "The result of `agent_tool/message`.",
+			"properties": {
+				"queued": {
+					"description": "Whether the text waits in the queue of the session, because a turn runs or\nthe queue is paused.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"queued"
+			],
+			"type": "object"
+		},
+		"AgentToolParameters": {
+			"description": "The parameters of the methods that say only who asks: `agent_tool/introduce`\nand `agent_tool/list`.",
+			"properties": {
+				"secret": {
+					"$ref": "#/$defs/SessionSecret"
+				}
+			},
+			"required": [
+				"secret"
+			],
+			"type": "object"
+		},
+		"AgentToolReadError": {
+			"description": "The errors of `agent_tool/read`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/CallerNotFound",
+					"properties": {
+						"reason": {
+							"const": "callerNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotStartedByCaller",
+					"properties": {
+						"reason": {
+							"const": "sessionNotStartedByCaller",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"AgentToolReadParameters": {
+			"description": "The parameters of `agent_tool/read`.",
+			"properties": {
+				"messages": {
+					"description": "How many messages at most, the newest ones.",
+					"format": "uint32",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"secret": {
+					"$ref": "#/$defs/SessionSecret"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"secret",
+				"session",
+				"messages"
+			],
+			"type": "object"
+		},
+		"AgentToolReadResult": {
+			"description": "The result of `agent_tool/read`.",
+			"properties": {
+				"messages": {
+					"description": "Oldest first.",
+					"items": {
+						"$ref": "#/$defs/ReadMessage"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"messages"
+			],
+			"type": "object"
+		},
+		"AgentToolStartError": {
+			"description": "The errors of `agent_tool/start`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/CallerNotFound",
+					"properties": {
+						"reason": {
+							"const": "callerNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/StartsNoSession",
+					"properties": {
+						"reason": {
+							"const": "startsNoSession",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/StartedLimitReached",
+					"properties": {
+						"reason": {
+							"const": "startedLimitReached",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/NameEmpty",
+					"properties": {
+						"reason": {
+							"const": "nameEmpty",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/PromptTooLarge",
+					"properties": {
+						"reason": {
+							"const": "promptTooLarge",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ModelNotOffered",
+					"properties": {
+						"reason": {
+							"const": "modelNotOffered",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/AgentNotReady",
+					"properties": {
+						"reason": {
+							"const": "agentNotReady",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ProjectFolderMissing",
+					"properties": {
+						"reason": {
+							"const": "projectFolderMissing",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionStartFailed",
+					"properties": {
+						"reason": {
+							"const": "sessionStartFailed",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/HostStopping",
+					"properties": {
+						"reason": {
+							"const": "hostStopping",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"AgentToolStartParameters": {
+			"description": "The parameters of `agent_tool/start`.",
+			"properties": {
+				"brief": {
+					"description": "What the session has to do.",
+					"type": "string"
+				},
+				"effort": {
+					"description": "The `value` of one of the efforts of the model. Without it, the session gets\nthe effort of the caller, when the model has it.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"model": {
+					"description": "The `value` of one of the models of the agent. Without it, the session gets\nthe model that the caller has now.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"secret": {
+					"$ref": "#/$defs/SessionSecret"
+				},
+				"title": {
+					"description": "The title of the session, which stays. The person sees it in the list.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"secret",
+				"title",
+				"brief"
+			],
+			"type": "object"
+		},
+		"AgentToolStartResult": {
+			"description": "The result of `agent_tool/start`.",
+			"properties": {
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session"
+			],
+			"type": "object"
+		},
+		"AgentToolStopError": {
+			"description": "The errors of `agent_tool/stop`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/CallerNotFound",
+					"properties": {
+						"reason": {
+							"const": "callerNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionNotStartedByCaller",
+					"properties": {
+						"reason": {
+							"const": "sessionNotStartedByCaller",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"AgentToolStopParameters": {
+			"description": "The parameters of `agent_tool/stop`.",
+			"properties": {
+				"secret": {
+					"$ref": "#/$defs/SessionSecret"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"secret",
+				"session"
+			],
+			"type": "object"
+		},
+		"AgentToolStopResult": {
+			"description": "The result of `agent_tool/stop`.",
+			"properties": {
+				"stopped": {
+					"description": "Whether a turn ran. Without one, a report that waits still comes.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"stopped"
+			],
+			"type": "object"
+		},
 		"AgentsSnapshot": {
 			"description": "The update of kind `agents/snapshot`: every agent, which replaces the list\nthe client had.",
 			"properties": {
@@ -349,6 +945,10 @@
 			"required": [
 				"value"
 			],
+			"type": "object"
+		},
+		"CallerNotFound": {
+			"description": "No agent that runs has the secret, as after its session closed (T-0200), or the\nperson deleted the session of that agent. The error does not repeat the secret.",
 			"type": "object"
 		},
 		"Capabilities": {
@@ -1826,6 +2426,10 @@
 			"required": [
 				"value"
 			],
+			"type": "object"
+		},
+		"ParentUnavailable": {
+			"description": "No session started the one of the caller, or the person settled or deleted that\none, so nobody reads the message.",
 			"type": "object"
 		},
 		"PermissionAnswerError": {
@@ -3989,6 +4593,23 @@
 			],
 			"type": "object"
 		},
+		"ReadMessage": {
+			"description": "A message of a session, as text.",
+			"properties": {
+				"role": {
+					"$ref": "#/$defs/MessageRole",
+					"description": "One of the role `user` is of the person, or starts with a line of the host\nthat says which session wrote it."
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"role",
+				"text"
+			],
+			"type": "object"
+		},
 		"Request": {
 			"description": "A JSON-RPC 2.0 request.",
 			"properties": {
@@ -4687,6 +5308,18 @@
 			],
 			"type": "object"
 		},
+		"SessionNotStartedByCaller": {
+			"description": "The caller started no session with the identifier, whether or not there is\none.",
+			"properties": {
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session"
+			],
+			"type": "object"
+		},
 		"SessionOpenError": {
 			"description": "The errors of `session/open`.",
 			"oneOf": [
@@ -5001,6 +5634,10 @@
 			],
 			"type": "object"
 		},
+		"SessionSecret": {
+			"description": "The secret of the process of an agent, which it has for as long as it runs.\nNo log and no error shows it, so its debug text hides it too.",
+			"type": "string"
+		},
 		"SessionSetConfigurationOptionError": {
 			"description": "The errors of `session/set_config_option`.",
 			"oneOf": [
@@ -5206,6 +5843,23 @@
 				"turn",
 				"permissionRequests",
 				"questions"
+			],
+			"type": "object"
+		},
+		"SessionStartFailed": {
+			"description": "The host made the session, and its agent did not start. The session is\nsettled, and shows the same problem.",
+			"properties": {
+				"problem": {
+					"description": "What went wrong.",
+					"type": "string"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"problem"
 			],
 			"type": "object"
 		},
@@ -5854,6 +6508,106 @@
 			"required": [
 				"session",
 				"slashCommands"
+			],
+			"type": "object"
+		},
+		"StartedLimitReached": {
+			"description": "As many started sessions have a turn as the host lets work at once (D-0160).\nThose that wait for the person do not count.",
+			"properties": {
+				"maximum": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"maximum"
+			],
+			"type": "object"
+		},
+		"StartedSession": {
+			"description": "A started session, as its parent sees it.",
+			"properties": {
+				"cost": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Cost"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "What the session cost so far, when its agent says it."
+				},
+				"error": {
+					"description": "What stopped the agent of the session.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"queued": {
+					"description": "How many messages wait in its queue.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				},
+				"since": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Timestamp"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "When the turn that runs started, or the last one ended."
+				},
+				"state": {
+					"$ref": "#/$defs/SessionState"
+				},
+				"stopReason": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/StopReason"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "How the last turn ended. Absent while one runs, and for one that failed."
+				},
+				"title": {
+					"type": "string"
+				},
+				"waitsForPerson": {
+					"description": "The title of the permission request or the question that waits for the\nperson.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"session",
+				"title",
+				"state",
+				"queued"
+			],
+			"type": "object"
+		},
+		"StartsNoSession": {
+			"description": "Another session started the one of the caller, and such a session starts none\nitself (D-0160).",
+			"properties": {
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session"
 			],
 			"type": "object"
 		},
@@ -7431,6 +8185,78 @@
 			},
 			"result": {
 				"$ref": "#/$defs/AgentListResult"
+			}
+		},
+		"agent_tool/introduce": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/AgentToolIntroduceError"
+			},
+			"params": {
+				"$ref": "#/$defs/AgentToolParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/AgentToolIntroduceResult"
+			}
+		},
+		"agent_tool/list": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/AgentToolListError"
+			},
+			"params": {
+				"$ref": "#/$defs/AgentToolParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/AgentToolListResult"
+			}
+		},
+		"agent_tool/message": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/AgentToolMessageError"
+			},
+			"params": {
+				"$ref": "#/$defs/AgentToolMessageParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/AgentToolMessageResult"
+			}
+		},
+		"agent_tool/read": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/AgentToolReadError"
+			},
+			"params": {
+				"$ref": "#/$defs/AgentToolReadParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/AgentToolReadResult"
+			}
+		},
+		"agent_tool/start": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/AgentToolStartError"
+			},
+			"params": {
+				"$ref": "#/$defs/AgentToolStartParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/AgentToolStartResult"
+			}
+		},
+		"agent_tool/stop": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/AgentToolStopError"
+			},
+			"params": {
+				"$ref": "#/$defs/AgentToolStopParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/AgentToolStopResult"
 			}
 		},
 		"host/status": {

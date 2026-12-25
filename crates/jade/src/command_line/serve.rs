@@ -2,6 +2,7 @@ use super::ServeArguments;
 use super::ServeError;
 use crate::default_plugins::DEFAULT_PLUGINS;
 use crate::default_plugins::RUNNER;
+use jade_host::agent::AgentAccess;
 use jade_host::agent::AgentRuntime;
 use jade_host::agent::ListingOptions;
 use jade_host::agent::SessionOptions;
@@ -40,8 +41,11 @@ use jade_host::stop::StopRequest;
 use jade_host::stop::add_host_stop;
 use jade_protocol::HOST_SETTINGS;
 use jade_protocol::location::socket_path_in;
+use std::env;
 use std::future::pending;
 use std::io;
+use std::path;
+use std::path::Path;
 use std::sync::Arc;
 use tokio::select;
 use tokio::signal::unix::Signal;
@@ -105,7 +109,13 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let host_settings = HostSettings::new(&configuration.sessions, &store.plugin_settings(HOST_SETTINGS)?);
 	let log = PluginLog::open(&state.logs().join(PLUGIN_LOG_FILE_NAME)).map_err(ServeError::PluginLog)?;
 
-	let sessions = Sessions::load(state.session_folders(DEFAULT_PROFILE)?, session_options, Arc::clone(&store))?;
+	let sessions = Sessions::load(
+		state.session_folders(DEFAULT_PROFILE)?,
+		session_options,
+		Arc::clone(&host_settings),
+		Arc::clone(&store),
+	)?;
+
 	let stop = StopRequest::default();
 	let later = LaterRouter::new();
 	let router = add_host_stop(Router::new().later(later.clone()), &sessions, &stop);
@@ -138,7 +148,10 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		let router = add_host_status(Router::new(), status, move || return work.work());
 
 		later.serve(add_setting_methods(add_agent_methods(router, &statuses), &settings));
-		sessions.run_agents_with(AgentRuntime { plugins, environment, statuses });
+		// Without it the host runs, and no agent starts another.
+		let access = agent_access(&socket).ok();
+
+		sessions.run_agents_with(AgentRuntime { plugins, environment, statuses, access });
 
 		// A host whose plugins cannot load stops, and otherwise it goes on.
 		return pending().await;
@@ -156,6 +169,12 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	sessions.shutdown().await;
 
 	return result;
+}
+
+/// Where an agent finds this host, which listens on `socket`. The agents run in
+/// other folders, so none of the paths is relative.
+pub(super) fn agent_access(socket: &Path) -> io::Result<AgentAccess> {
+	return Ok(AgentAccess { program: env::current_exe()?, socket: path::absolute(socket)? });
 }
 
 /// Captures the environment and loads the plugins, which write to `log`. They

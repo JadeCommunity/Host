@@ -144,3 +144,21 @@ pub const QUEUED_PROMPT_NOT_FOUND: i64 = -32041;
 
 /// The queue of the session has as many prompts as it takes.
 pub const QUEUE_FULL: i64 = -32042;
+
+/// No agent that runs has the secret.
+pub const CALLER_NOT_FOUND: i64 = -32043;
+
+/// A started session starts none itself.
+pub const STARTS_NO_SESSION: i64 = -32044;
+
+/// As many started sessions work as the host lets.
+pub const STARTED_LIMIT_REACHED: i64 = -32045;
+
+/// The agent of a new session did not start.
+pub const SESSION_START_FAILED: i64 = -32046;
+
+/// The caller started no session with the identifier.
+pub const SESSION_NOT_STARTED_BY_CALLER: i64 = -32047;
+
+/// No session started the one of the caller, or it is settled.
+pub const PARENT_UNAVAILABLE: i64 = -32048;

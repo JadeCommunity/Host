@@ -10,15 +10,18 @@ use super::model::SessionContent;
 use super::model::apply_details;
 use super::queue::SavedQueue;
 use super::queue::images_of;
+use super::reports::ReportMarks;
 use super::requests::Ask;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::ImageIdentifier;
 use jade_protocol::MessageIdentifier;
+use jade_protocol::PromptQueue;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionError;
+use jade_protocol::SessionIdentifier;
 use jade_protocol::Update;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -67,6 +70,13 @@ struct Unsaved {
 
 	/// The images of prompts that the person removed.
 	dropped_images: BTreeSet<ImageIdentifier>,
+
+	/// The last turn that the parent asked for, by its prompt.
+	asked_turn: Option<MessageIdentifier>,
+
+	/// The turns of started sessions that this one heard about, oldest first, so
+	/// that the last one of a session stays.
+	reported_turns: Vec<(SessionIdentifier, MessageIdentifier)>,
 }
 
 impl Unsaved {
@@ -112,6 +122,21 @@ impl Unsaved {
 	}
 }
 
+/// What a write saves besides its updates.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Besides<'a> {
+	/// The images that the updates name.
+	pub images: &'a [StoredImage],
+
+	/// The turn that starts because the parent of the session asked for it, by its
+	/// prompt.
+	pub asked_turn: Option<&'a MessageIdentifier>,
+
+	/// The started sessions whose reports the updates have, each with the last
+	/// turn that they tell about.
+	pub reported_turns: &'a [(SessionIdentifier, MessageIdentifier)],
+}
+
 /// An update that the topic has, and what it changed.
 struct Published<'a> {
 	update: &'a Update,
@@ -131,7 +156,13 @@ impl SessionCache {
 		store: Arc<SessionStore>,
 		index: Arc<SessionIndex>,
 	) -> Self {
-		let stored = StoredSession { details, plugin: plugin.to_owned(), folder: folder.to_path_buf(), sequence: 0 };
+		let stored = StoredSession {
+			details,
+			plugin: plugin.to_owned(),
+			folder: folder.to_path_buf(),
+			sequence: 0,
+			report_marks: ReportMarks::default(),
+		};
 
 		let inserted = store.insert(&stored);
 		index.upsert(&stored.details);
@@ -176,13 +207,13 @@ impl SessionCache {
 	/// message streams: its chunks are merged into the message, which the
 	/// store saves when another update comes.
 	pub fn publish(&mut self, update: &Update) {
-		self.publish_together(std::slice::from_ref(update), &[]);
+		self.publish_together(std::slice::from_ref(update), Besides::default());
 	}
 
 	/// Publishes updates as [`publish`](Self::publish) does, one after the other,
-	/// and saves them in one write, with the images that they name. A host that
-	/// crashes leaves all of them or none.
-	pub fn publish_together(&mut self, updates: &[Update], images: &[StoredImage]) {
+	/// and saves them in one write with what comes besides them. A host that crashes
+	/// leaves all of it or nothing.
+	pub fn publish_together(&mut self, updates: &[Update], besides: Besides<'_>) {
 		let mut published = Vec::with_capacity(updates.len());
 
 		for update in updates {
@@ -202,7 +233,7 @@ impl SessionCache {
 			published.push(Published { update, change, sequence, payload });
 		}
 
-		self.save(&published, images);
+		self.save(&published, besides);
 
 		if published.iter().any(|published| return published.change == Change::Details) {
 			self.index.upsert(&self.details);
@@ -286,7 +317,20 @@ impl SessionCache {
 		}));
 	}
 
-	fn save(&mut self, published: &[Published<'_>], images: &[StoredImage]) {
+	/// Saves that this session does not want to hear about the turns of `started`,
+	/// one that it started, up to `turn`.
+	pub fn save_reported(&mut self, started: SessionIdentifier, turn: MessageIdentifier) {
+		self.unsaved.reported_turns.push((started, turn));
+
+		let change = StoreChange { reported_turns: &self.unsaved.reported_turns, ..StoreChange::default() };
+
+		match self.store.write(&self.details.identifier, &change) {
+			Ok(()) => self.unsaved.reported_turns.clear(),
+			Err(error) => self.report(&error),
+		}
+	}
+
+	fn save(&mut self, published: &[Published<'_>], besides: Besides<'_>) {
 		let mut requests = BTreeSet::new();
 		let mut streams_on = true;
 
@@ -305,6 +349,12 @@ impl SessionCache {
 			streams_on &= streaming.is_some() && streaming == self.unsaved.streaming.as_ref();
 			self.unsaved.streaming = streaming.cloned();
 		}
+
+		if let Some(turn) = besides.asked_turn {
+			self.unsaved.asked_turn = Some(turn.clone());
+		}
+
+		self.unsaved.reported_turns.extend_from_slice(besides.reported_turns);
 
 		let sequence = published.last().map_or_default(|published| return published.sequence);
 
@@ -332,7 +382,9 @@ impl SessionCache {
 				.content
 				.as_ref()
 				.map_or_default(|content| return asks_at(content, &requests)),
-			images,
+			images: besides.images,
+			asked_turn: self.unsaved.asked_turn.as_ref(),
+			reported_turns: &self.unsaved.reported_turns,
 			queue: self.content.as_ref().and_then(|content| return self.unsaved.queue(content)),
 		};
 
@@ -342,6 +394,8 @@ impl SessionCache {
 				self.unsaved.queue = false;
 				self.unsaved.queued_prompts.clear();
 				self.unsaved.dropped_images.clear();
+				self.unsaved.asked_turn = None;
+				self.unsaved.reported_turns.clear();
 
 				if saves_cache {
 					self.unsaved.entries.clear();
@@ -374,7 +428,8 @@ impl SessionCache {
 			}
 		};
 
-		let mut content = SessionContent::new(stored.transcript, stored.extras, stored.requests, stored.queue);
+		let queue = PromptQueue { prompts: stored.queue, reports: stored.reports, paused: None };
+		let mut content = SessionContent::new(stored.transcript, stored.extras, stored.requests, queue);
 
 		// The store has the newest details already, and an update of the log
 		// would take them back.

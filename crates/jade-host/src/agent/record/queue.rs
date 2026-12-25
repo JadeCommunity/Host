@@ -6,12 +6,18 @@
 //! that crashes at any moment finds each prompt in one of the two: one that
 //! waits still waits, in a paused queue, and one that may have reached the agent
 //! is in the transcript, with its turn interrupted, and nothing sends it again.
+//!
+//! A prompt of the person goes before those of other sessions, so that no agent
+//! makes the person wait. The reports of the sessions that this one started wait
+//! beside the prompts and go after them, as [`report`](super::report) says.
 
 use super::RecordState;
 use super::SessionRecord;
+use super::TurnStart;
 use crate::agent::identifier::random_identifier;
 use crate::agent::prompt::CheckedPrompt;
 use crate::agent::prompt::length_of;
+use crate::session_store::Besides;
 use crate::session_store::RequestFailure;
 use crate::session_store::StoreError;
 use base64::Engine;
@@ -24,6 +30,7 @@ use jade_protocol::MAXIMUM_QUEUED_PROMPTS;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::PromptContent;
 use jade_protocol::PromptImage;
+use jade_protocol::PromptQueue;
 use jade_protocol::QueueContinueError;
 use jade_protocol::QueueEditError;
 use jade_protocol::QueueEditParameters;
@@ -35,6 +42,7 @@ use jade_protocol::QueuedContent;
 use jade_protocol::QueuedPrompt;
 use jade_protocol::QueuedPromptUpdate;
 use jade_protocol::SessionError;
+use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
 use jade_protocol::StopReason;
 use jade_protocol::Update;
@@ -77,29 +85,54 @@ where
 }
 
 impl SessionRecord {
-	/// Adds a prompt to the end of the queue, and returns the identifier that its
-	/// message will have.
+	/// Adds a prompt to the queue, and returns the identifier that its message will
+	/// have. One of the person goes after their others and before those of other
+	/// sessions, unless the person moved one of those up. Any other goes to the end.
 	///
 	/// # Errors
 	///
-	/// Fails when the queue takes no more prompts.
+	/// Fails when the queue takes no more prompts. The person has as many places as
+	/// the other sessions together, so that no agent takes theirs.
 	pub(in crate::agent) fn queue_prompt(&self, prompt: &CheckedPrompt) -> Result<MessageIdentifier, QueueFull> {
 		let mut state = self.lock();
+		let prompts = &state.cache.content().queue().prompts;
 
-		if state.cache.content().queue().prompts.len() >= MAXIMUM_QUEUED_PROMPTS {
+		let taken = prompts
+			.iter()
+			.filter(|waiting| return waiting.senders.is_empty() == prompt.senders.is_empty())
+			.count();
+
+		if taken >= MAXIMUM_QUEUED_PROMPTS {
 			return Err(QueueFull { session: self.identifier.clone(), maximum: MAXIMUM_QUEUED_PROMPTS });
 		}
 
+		let place = place_of_person(prompts).filter(|_| return prompt.senders.is_empty());
 		let message = MessageIdentifier::new(random_identifier());
+		let mut updates = Vec::with_capacity(2);
 
-		let update = Update::SessionQueuedPrompt(QueuedPromptUpdate {
+		updates.push(Update::SessionQueuedPrompt(QueuedPromptUpdate {
 			session: self.identifier.clone(),
 			message: message.clone(),
 			content: prompt.content.clone(),
-			senders: Vec::new(),
-		});
+			senders: prompt.senders.clone(),
+		}));
 
-		state.cache.publish_together(std::slice::from_ref(&update), &prompt.images);
+		if let Some(place) = place {
+			let mut prompts = order(&mut state);
+			let PromptQueue { reports, paused, .. } = state.cache.content().queue().clone();
+
+			prompts.insert(place, message.clone());
+			updates.push(Update::SessionQueue(QueueUpdate {
+				session: self.identifier.clone(),
+				prompts,
+				reports,
+				paused,
+			}));
+		}
+
+		let besides = Besides { images: &prompt.images, ..Besides::default() };
+
+		state.cache.publish_together(&updates, besides);
 		drop(state);
 
 		return Ok(message);
@@ -235,9 +268,41 @@ impl SessionRecord {
 		return self.lock().cache.content().queue().paused.is_some();
 	}
 
-	/// Lets a paused queue go on. Starts the turn of the first prompt and returns
-	/// its blocks for the agent, or nothing when a turn runs, after which the
-	/// queue goes on, and when no prompt waits.
+	/// Lets a paused queue go on that has neither a prompt nor a report, so no agent
+	/// has to start for it. Returns whether it did.
+	pub(in crate::agent) fn continue_empty_queue(&self) -> bool {
+		let mut state = self.lock();
+
+		self.find_reports(&mut state);
+
+		if !state.cache.content().queue().is_empty() {
+			return false;
+		}
+
+		self.pause(&mut state, None);
+		drop(state);
+
+		return true;
+	}
+
+	/// The agent could not start for the reports that wait, so they wait for the
+	/// person, who sees `problem`.
+	pub(in crate::agent) fn hold_reports(&self, problem: String) {
+		let mut state = self.lock();
+
+		// A start that failed says more about it.
+		if state.cache.details().error.is_none() {
+			self.show_error(&mut state, Some(SessionError::new(problem)));
+		}
+
+		self.pause(&mut state, Some(QueuePause::TurnNotFinished));
+		drop(state);
+	}
+
+	/// Lets a paused queue go on. Starts the turn of the first prompt, or of the
+	/// reports when no prompt waits, and returns its blocks for the agent. Returns
+	/// nothing when a turn runs, after which the queue goes on, and when nothing
+	/// waits.
 	///
 	/// `models` gives the ones in the list of the agent, and is asked only for a
 	/// prompt with images.
@@ -259,7 +324,9 @@ impl SessionRecord {
 		}
 
 		let Some(next) = state.cache.content().queue().prompts.first().cloned() else {
-			return Ok(None);
+			self.pause(&mut state, None);
+
+			return Ok(self.take_reports(&mut state));
 		};
 
 		let blocks = match self.read_blocks(&mut state, &next, models) {
@@ -272,7 +339,7 @@ impl SessionRecord {
 		};
 
 		self.pause(&mut state, None);
-		self.start_turn(&mut state, &next.message, next.content, &[]);
+		self.start_turn(&mut state, next.into());
 		drop(state);
 
 		return Ok(Some(blocks));
@@ -311,7 +378,7 @@ impl SessionRecord {
 
 		let blocks = self.read_blocks(&mut state, &prompt, models)?;
 
-		self.start_turn(&mut state, message, prompt.content, &[]);
+		self.start_turn(&mut state, prompt.into());
 		drop(state);
 
 		return Ok(Some(blocks));
@@ -323,9 +390,9 @@ impl SessionRecord {
 		self.lock().sent_now = None;
 	}
 
-	/// The prompt that follows the turn that ended, for the agent. Its turn
-	/// starts. Nothing when none follows. When the next one cannot go, the queue
-	/// pauses, and the session no longer works.
+	/// The prompt that follows the turn that ended, or the reports when none waits,
+	/// for the agent. Its turn starts. Nothing when none follows. When the next one
+	/// cannot go, the queue pauses, and the session no longer works.
 	pub(in crate::agent) fn next_prompt(&self, models: impl FnOnce() -> Vec<AgentModel>) -> Option<Vec<PromptContent>> {
 		let mut state = self.lock();
 
@@ -341,18 +408,14 @@ impl SessionRecord {
 			.as_ref()
 			.map_or_else(|| return queue.paused.is_none().then_some(0), |message| return queue.position(message));
 
+		let is_paused = queue.paused.is_some();
 		let next = position.and_then(|position| return queue.prompts.get(position)).cloned();
 
-		let blocks = next.and_then(|next| {
-			let blocks = self
-				.read_blocks(&mut state, &next, models)
-				.inspect_err(|reason| return self.hold(&mut state, reason))
-				.ok()?;
-
-			self.start_turn(&mut state, &next.message, next.content, &[]);
-
-			return Some(blocks);
-		});
+		let blocks = match next {
+			Some(next) => self.start_queued(&mut state, next, models),
+			None if is_paused => None,
+			None => self.take_reports(&mut state),
+		};
 
 		if blocks.is_none() {
 			self.rest(&mut state);
@@ -361,6 +424,24 @@ impl SessionRecord {
 		drop(state);
 
 		return blocks;
+	}
+
+	/// Starts the turn of a prompt that waited, and returns its blocks for the
+	/// agent. When it cannot go, the queue pauses.
+	fn start_queued(
+		&self,
+		state: &mut RecordState,
+		prompt: QueuedPrompt,
+		models: impl FnOnce() -> Vec<AgentModel>,
+	) -> Option<Vec<PromptContent>> {
+		let blocks = self
+			.read_blocks(state, &prompt, models)
+			.inspect_err(|reason| return self.hold(state, reason))
+			.ok()?;
+
+		self.start_turn(state, prompt.into());
+
+		return Some(blocks);
 	}
 
 	/// No agent is left to take the prompt that was to follow the turn. The queue
@@ -384,7 +465,12 @@ impl SessionRecord {
 	/// prompt, which was written for a state that did not come, waits until the
 	/// person continues the queue. An agent that gives no reason had a failure
 	/// that it did not name.
+	///
+	/// Reports wait the same way, also those that did not come yet: a person who
+	/// stops a session does not want it to be woken a moment later.
 	pub(super) fn follow_turn(&self, state: &mut RecordState) {
+		self.find_reports(state);
+
 		let reason = state.cache.content().turn().stop_reason.clone();
 		let agent_left = matches!(reason, Some(StopReason::AgentExited | StopReason::HostStopped));
 
@@ -398,13 +484,13 @@ impl SessionRecord {
 
 		let queue = state.cache.content().queue();
 
-		if queue.is_empty() || queue.paused.is_some() {
+		if queue.paused.is_some() {
 			return;
 		}
 
 		let pause = match reason {
 			Some(StopReason::TurnEnded) => {
-				state.goes_on = true;
+				state.goes_on = !queue.is_empty();
 
 				return;
 			}
@@ -503,37 +589,84 @@ impl SessionRecord {
 
 	/// Gives the queue the prompts of `order`, and drops the others.
 	fn arrange(&self, state: &mut RecordState, order: Vec<MessageIdentifier>) {
-		let paused = state.cache.content().queue().paused.clone();
+		let PromptQueue { reports, paused, .. } = state.cache.content().queue().clone();
 
-		self.publish_queue(state, order, paused);
+		self.publish_queue(state, order, reports, paused);
 	}
 
 	/// Pauses the queue, or lets it go on. An empty queue has nothing to pause.
-	fn pause(&self, state: &mut RecordState, paused: Option<QueuePause>) {
+	pub(super) fn pause(&self, state: &mut RecordState, paused: Option<QueuePause>) {
 		let order = order(state);
+		let reports = state.cache.content().queue().reports.clone();
 
-		self.publish_queue(state, order, paused);
+		self.publish_queue(state, order, reports, paused);
 	}
 
-	/// Publishes the order of the queue and its pause, when they change.
-	fn publish_queue(&self, state: &mut RecordState, prompts: Vec<MessageIdentifier>, paused: Option<QueuePause>) {
-		let paused = paused.filter(|_| return !prompts.is_empty());
+	/// The update that ends the pause of the queue when the turn of `message`
+	/// starts, or nothing when the pause stays.
+	///
+	/// The person who writes, or whose session writes, is back, so what other
+	/// sessions sent need not wait for them any longer. The prompts of the person
+	/// do, because they wrote them for a state that did not come (D-0158).
+	pub(super) fn pause_ends_with(&self, state: &mut RecordState, message: &MessageIdentifier) -> Option<Update> {
+		let queue = state.cache.content().queue();
+		let mut others = queue.prompts.iter().filter(|prompt| return prompt.message != *message);
 
-		if prompts == order(state) && paused == state.cache.content().queue().paused {
+		if queue.paused.is_none() || others.any(|prompt| return prompt.senders.is_empty()) {
+			return None;
+		}
+
+		// The message itself says it when it leaves nothing.
+		if queue.reports.is_empty() && queue.prompts.len() == 1 && queue.position(message).is_some() {
+			return None;
+		}
+
+		return Some(Update::SessionQueue(QueueUpdate {
+			session: self.identifier.clone(),
+			prompts: order(state),
+			reports: state.cache.content().queue().reports.clone(),
+			paused: None,
+		}));
+	}
+
+	/// Publishes the order of the queue, its reports and its pause, when they
+	/// change. A queue with nothing in it is paused only while a report can come.
+	pub(super) fn publish_queue(
+		&self,
+		state: &mut RecordState,
+		prompts: Vec<MessageIdentifier>,
+		reports: Vec<SessionIdentifier>,
+		paused: Option<QueuePause>,
+	) {
+		let has_nothing = prompts.is_empty() && reports.is_empty();
+		let paused = paused.filter(|_| return !has_nothing || self.expects_reports(state));
+
+		let is_same_order = prompts == order(state);
+		let queue = state.cache.content().queue();
+
+		if is_same_order && reports == queue.reports && paused == queue.paused {
 			return;
 		}
 
 		state.cache.publish(&Update::SessionQueue(QueueUpdate {
 			session: self.identifier.clone(),
 			prompts,
-			reports: Vec::new(),
+			reports,
 			paused,
 		}));
 	}
 }
 
+impl From<QueuedPrompt> for TurnStart<'_> {
+	fn from(prompt: QueuedPrompt) -> Self {
+		let QueuedPrompt { message, content, senders } = prompt;
+
+		return Self { senders, ..Self::new(message, content) };
+	}
+}
+
 /// The prompts that wait, in the order they run.
-fn order(state: &mut RecordState) -> Vec<MessageIdentifier> {
+pub(super) fn order(state: &mut RecordState) -> Vec<MessageIdentifier> {
 	return state
 		.cache
 		.content()
@@ -542,6 +675,16 @@ fn order(state: &mut RecordState) -> Vec<MessageIdentifier> {
 		.iter()
 		.map(|prompt| return prompt.message.clone())
 		.collect();
+}
+
+/// Where a new prompt of the person goes, or nothing when that is the end.
+fn place_of_person(prompts: &[QueuedPrompt]) -> Option<usize> {
+	let place = prompts
+		.iter()
+		.rposition(|waiting| return waiting.senders.is_empty())
+		.map_or(0, |last| return last + 1);
+
+	return (place < prompts.len()).then_some(place);
 }
 
 /// The images among the blocks of a prompt, each with its place, from 0.

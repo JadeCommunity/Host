@@ -5,6 +5,7 @@ use super::process::OUTPUT_LINE_BYTES;
 use super::prompt::CheckedPrompt;
 use super::record::SessionRecord;
 use super::sessions::Inner;
+use super::sessions::Sessions;
 use crate::plugin::CallError;
 use crate::plugin::DriverAction;
 use crate::plugin::DriverCommand;
@@ -27,11 +28,12 @@ use jade_protocol::QueueContinueError;
 use jade_protocol::QueuePause;
 use jade_protocol::QueueSendNowError;
 use jade_protocol::SessionError;
-use jade_protocol::SessionPromptError;
 use jade_protocol::SessionPromptResult;
+use jade_protocol::SessionSecret;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
+use jade_protocol::method::reason::QueueFull;
 use jade_protocol::method::reason::SessionNotOpen;
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -54,7 +56,7 @@ const OUTPUT_DRAIN: Duration = Duration::from_secs(1);
 /// What a method asks of the task of a running agent.
 pub(super) enum Request {
 	/// Sends a prompt, or keeps it in the queue while a turn runs.
-	Prompt { prompt: CheckedPrompt, reply: oneshot::Sender<Result<SessionPromptResult, SessionPromptError>> },
+	Prompt { prompt: CheckedPrompt, reply: oneshot::Sender<Result<SessionPromptResult, PromptNotTaken>> },
 
 	/// Lets a paused queue go on.
 	ContinueQueue { reply: oneshot::Sender<Result<(), RequestFailure<QueueContinueError>>> },
@@ -62,6 +64,10 @@ pub(super) enum Request {
 	/// Sends a prompt of the queue before the others, after cancelling the
 	/// running turn.
 	SendNow { message: MessageIdentifier, reply: oneshot::Sender<Result<(), RequestFailure<QueueSendNowError>>> },
+
+	/// Gives the agent the reports that wait, when the session still rests. The
+	/// sender drops when the agent ends and does not get them.
+	TakeReports { reply: oneshot::Sender<()> },
 
 	/// Cancels the running turn.
 	Cancel { reply: oneshot::Sender<()> },
@@ -90,6 +96,14 @@ pub(super) enum Request {
 	PluginFailed { error: SessionError },
 }
 
+/// Why the task of an agent did not take a prompt.
+pub(super) enum PromptNotTaken {
+	/// The agent ends.
+	NotOpen,
+
+	QueueFull(QueueFull),
+}
+
 /// A person's answer to an ask of the agent, and where its result goes.
 pub(super) enum Answer {
 	Permission { parameters: PermissionAnswerParameters, reply: oneshot::Sender<Result<(), PermissionAnswerError>> },
@@ -107,6 +121,9 @@ pub(super) struct RunHandle {
 	/// a request is sent and while the task decides it, so the task refuses no
 	/// request that was sent before.
 	leaving: Arc<Mutex<bool>>,
+
+	/// The secret by which the agent asks the host something, when it can.
+	pub secret: Option<SessionSecret>,
 
 	/// The plugin that drives the session.
 	pub plugin: String,
@@ -191,6 +208,25 @@ pub(super) struct Run {
 	ending: Option<Ending>,
 	kill_at: Option<Instant>,
 	drain_until: Option<Instant>,
+
+	/// When the host ends the agent because its session rests.
+	leaves_at: Option<Instant>,
+
+	/// What the parent hears of a session that waits for the person.
+	notice: WaitingNotice,
+}
+
+/// When the parent of a started session hears that it waits for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitingNotice {
+	/// The session does not wait, or a person started it.
+	NotNeeded,
+
+	/// At this time, when it still waits then.
+	Due(Instant),
+
+	/// The parent heard of it, and does so once.
+	Told,
 }
 
 impl Run {
@@ -200,6 +236,7 @@ impl Run {
 		sessions: Weak<Inner>,
 		options: SessionOptions,
 		process: AgentProcess,
+		secret: Option<SessionSecret>,
 		plugin_failures: u64,
 	) -> (Self, RunHandle) {
 		let (requests, receiver) = mpsc::unbounded_channel();
@@ -210,6 +247,7 @@ impl Run {
 			requests,
 			ended: watcher,
 			leaving: Arc::clone(&leaving),
+			secret,
 			plugin: record.plugin().to_owned(),
 			plugin_failures,
 		};
@@ -231,6 +269,8 @@ impl Run {
 			ending: None,
 			kill_at: None,
 			drain_until: None,
+			leaves_at: None,
+			notice: WaitingNotice::NotNeeded,
 		};
 
 		return (run, handle);
@@ -261,17 +301,28 @@ impl Run {
 
 		while self.exit.is_none() || self.output_open {
 			// The next prompt of the queue comes before any request, so nothing starts a turn between the two.
-			if let Some(prompt) = self.next_prompt() {
+			let prompt = self.next_prompt();
+
+			self.tell_ended_turn();
+
+			if let Some(prompt) = prompt {
 				self.command(&DriverCommand::Prompt(prompt)).await;
 
 				continue;
 			}
 
-			self.tell_rest();
-
 			if self.ending.is_none() && self.record.releases_agent() {
 				self.leave();
 			}
+
+			self.set_alarms();
+
+			let leaves_at = self.leaves_at;
+
+			let notice_at = match self.notice {
+				WaitingNotice::Due(at) => Some(at),
+				_ => None,
+			};
 
 			let kill_at = self.kill_at;
 			let drain_until = self.drain_until;
@@ -287,6 +338,11 @@ impl Run {
 				() = sleep_until(kill_at.unwrap_or(start_deadline)), if kill_at.is_some() => {
 					self.process.kill();
 					self.kill_at = None;
+				}
+				() = sleep_until(leaves_at.unwrap_or(start_deadline)), if leaves_at.is_some() => self.leave(),
+				() = sleep_until(notice_at.unwrap_or(start_deadline)), if notice_at.is_some() => {
+					self.notice = WaitingNotice::Told;
+					self.tell_waiting();
 				}
 				() = sleep_until(drain_until.unwrap_or(start_deadline)), if drain_until.is_some() => {
 					// A process that the agent left behind holds the output open.
@@ -357,8 +413,22 @@ impl Run {
 			return;
 		};
 
+		// Whoever asks needs the agent, which rests from now on again.
+		self.leaves_at = None;
+
 		match request {
 			Request::Prompt { prompt, reply } => self.prompt(prompt, reply).await,
+			Request::TakeReports { reply } => {
+				if self.ending.is_some() || self.exit.is_some() {
+					return;
+				}
+
+				let _ = reply.send(());
+
+				if let Some(prompt) = self.record.next_reports() {
+					self.command(&DriverCommand::Prompt(prompt)).await;
+				}
+			}
 			Request::Cancel { reply } => {
 				self.record.forget_sent_now();
 				self.cancel().await;
@@ -405,20 +475,20 @@ impl Run {
 	async fn prompt(
 		&mut self,
 		prompt: CheckedPrompt,
-		reply: oneshot::Sender<Result<SessionPromptResult, SessionPromptError>>,
+		reply: oneshot::Sender<Result<SessionPromptResult, PromptNotTaken>>,
 	) {
 		if self.ending.is_some() {
-			let _ = reply.send(Err(self.not_open().into()));
+			let _ = reply.send(Err(PromptNotTaken::NotOpen));
 
 			return;
 		}
 
-		if self.record.turn() != TurnState::Idle {
+		if self.record.turn() != TurnState::Idle || self.record.keeps_waiting(&prompt) {
 			let result = self
 				.record
 				.queue_prompt(&prompt)
 				.map(|message| return SessionPromptResult { message, queued: true })
-				.map_err(SessionPromptError::from);
+				.map_err(PromptNotTaken::QueueFull);
 
 			let _ = reply.send(result);
 
@@ -489,13 +559,35 @@ impl Run {
 		}
 	}
 
-	/// Tells the other sessions when this one came to rest.
-	fn tell_rest(&self) {
-		if self.record.take_rest()
-			&& let Some(sessions) = self.sessions.upgrade()
+	/// Tells the other sessions when a turn of this one ended.
+	fn tell_ended_turn(&self) {
+		if self.record.take_ended_turn()
+			&& let Some(inner) = self.sessions.upgrade()
 		{
-			sessions.rested(&self.record);
+			Sessions { inner }.on_ended_turn(&self.record);
 		}
+	}
+
+	/// Tells the parent that this session waits for the person.
+	fn tell_waiting(&self) {
+		if let Some(inner) = self.sessions.upgrade() {
+			Sessions { inner }.on_long_wait(&self.record, self.options.waiting_notice);
+		}
+	}
+
+	/// Sets when the host ends an agent that rests, and when the parent hears that
+	/// the session waits for the person.
+	fn set_alarms(&mut self) {
+		let now = Instant::now();
+		let may_leave = self.ending.is_none() && self.record.may_rest_without_agent();
+
+		self.leaves_at = may_leave.then(|| return self.leaves_at.unwrap_or(now + self.options.rest_limit));
+
+		self.notice = match (self.record.waits_for_person_in_started(), self.notice) {
+			(false, _) => WaitingNotice::NotNeeded,
+			(true, WaitingNotice::NotNeeded) => WaitingNotice::Due(now + self.options.waiting_notice),
+			(true, notice) => notice,
+		};
 	}
 
 	/// The prompt of the queue that follows the turn that ended. An agent that
@@ -703,7 +795,6 @@ impl Run {
 
 		self.record.end_turn(Some(reason));
 		self.stop_queue();
-		self.tell_rest();
 
 		// An ask outside a turn waits too, and no agent is left to take its
 		// answer.
@@ -718,6 +809,9 @@ impl Run {
 			self.record
 				.set_error(Some(SessionError { message: describe_exit(status), standard_error }));
 		}
+
+		// The report of the turn has the error.
+		self.tell_ended_turn();
 
 		self.ended.send_replace(true);
 	}

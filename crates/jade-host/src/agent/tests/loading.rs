@@ -7,7 +7,10 @@ use crate::agent::SessionOptions;
 use crate::agent::Sessions;
 use crate::agent_status::AgentStatuses;
 use crate::configuration::EnvironmentChanges;
+use crate::configuration::SessionsConfiguration;
 use crate::environment::CaptureOptions;
+use crate::settings::HostSettings;
+use std::collections::BTreeMap;
 
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
@@ -33,7 +36,8 @@ async fn loading_shows_the_sessions_and_holds_only_what_starts_an_agent() {
 		Arc::new(SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store"));
 	let folders = state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile");
 
-	let sessions = Sessions::load(folders, SessionOptions::default(), store).expect("the sessions load");
+	let settings = HostSettings::new(&SessionsConfiguration::default(), &BTreeMap::new());
+	let sessions = Sessions::load(folders, SessionOptions::default(), settings, store).expect("the sessions load");
 
 	let parameters =
 		SessionCreateParameters { project: None, agent: AgentIdentifier::new(AGENT), model: None, mode: None };
@@ -60,7 +64,7 @@ async fn loading_shows_the_sessions_and_holds_only_what_starts_an_agent() {
 	let statuses =
 		AgentStatuses::new(Arc::clone(&plugins), Arc::clone(&environment), ListingOptions::new(state.listing()));
 
-	sessions.run_agents_with(AgentRuntime { plugins, environment, statuses });
+	sessions.run_agents_with(AgentRuntime { plugins, environment, statuses, access: None });
 
 	let error = creating.await.expect_err("no plugin has the agent");
 

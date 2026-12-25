@@ -499,3 +499,80 @@ pub struct SettingValueInvalid {
 impl SettingValueInvalid {
 	pub const CODE: i64 = error_code::SETTING_VALUE_INVALID;
 }
+
+/// No agent that runs has the secret, as after its session closed (T-0200), or the
+/// person deleted the session of that agent. The error does not repeat the secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the session of this agent is closed or deleted, so it can do nothing with others")]
+pub struct CallerNotFound {}
+
+impl CallerNotFound {
+	pub const CODE: i64 = error_code::CALLER_NOT_FOUND;
+}
+
+/// Another session started the one of the caller, and such a session starts none
+/// itself (D-0160).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("another session started {session}, so it cannot start any")]
+pub struct StartsNoSession {
+	pub session: SessionIdentifier,
+}
+
+impl StartsNoSession {
+	pub const CODE: i64 = error_code::STARTS_NO_SESSION;
+}
+
+/// As many started sessions have a turn as the host lets work at once (D-0160).
+/// Those that wait for the person do not count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("{maximum} started sessions work already, and this host lets no more work at once")]
+pub struct StartedLimitReached {
+	pub maximum: u64,
+}
+
+impl StartedLimitReached {
+	pub const CODE: i64 = error_code::STARTED_LIMIT_REACHED;
+}
+
+/// The host made the session, and its agent did not start. The session is
+/// settled, and shows the same problem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the session {session} did not start: {problem}")]
+pub struct SessionStartFailed {
+	pub session: SessionIdentifier,
+
+	/// What went wrong.
+	pub problem: String,
+}
+
+impl SessionStartFailed {
+	pub const CODE: i64 = error_code::SESSION_START_FAILED;
+}
+
+/// The caller started no session with the identifier, whether or not there is
+/// one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("you started no session {session}")]
+pub struct SessionNotStartedByCaller {
+	pub session: SessionIdentifier,
+}
+
+impl SessionNotStartedByCaller {
+	pub const CODE: i64 = error_code::SESSION_NOT_STARTED_BY_CALLER;
+}
+
+/// No session started the one of the caller, or the person settled or deleted that
+/// one, so nobody reads the message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("there is no session that takes the message: none started this one, or the person settled or deleted it")]
+pub struct ParentUnavailable {}
+
+impl ParentUnavailable {
+	pub const CODE: i64 = error_code::PARENT_UNAVAILABLE;
+}

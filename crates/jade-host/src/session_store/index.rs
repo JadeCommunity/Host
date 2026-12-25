@@ -73,6 +73,23 @@ impl SessionIndex {
 			});
 	}
 
+	/// How many sessions that agents started have a turn. Those that wait for the
+	/// person do not count (D-0160).
+	#[must_use]
+	pub fn working_started(&self) -> u64 {
+		let count = self
+			.lock()
+			.iter()
+			.filter(|session| {
+				return session.parent.is_some()
+					&& session.state == SessionState::Working
+					&& !session.waiting_for_person;
+			})
+			.count();
+
+		return u64::try_from(count).unwrap_or(u64::MAX);
+	}
+
 	/// Adds a session, or replaces the one with the same identifier, and tells
 	/// the subscribers.
 	pub fn upsert(&self, session: &Session) {

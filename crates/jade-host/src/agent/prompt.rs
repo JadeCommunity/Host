@@ -15,9 +15,11 @@ use jade_protocol::ImageMediaType;
 use jade_protocol::ImageSupport;
 use jade_protocol::MAXIMUM_IMAGE_LENGTH;
 use jade_protocol::MAXIMUM_PROMPT_LENGTH;
+use jade_protocol::MessageSender;
 use jade_protocol::PromptContent;
 use jade_protocol::PromptImage;
 use jade_protocol::SessionPromptError;
+use jade_protocol::TextContent;
 use jade_protocol::method::reason::ImageInvalid;
 use jade_protocol::method::reason::ImageTooLarge;
 use jade_protocol::method::reason::ImageTypeNotTaken;
@@ -36,6 +38,9 @@ pub(super) struct CheckedPrompt {
 
 	/// The images that the transcript names.
 	pub images: Vec<StoredImage>,
+
+	/// Who wrote the blocks, when no person did (T-0200).
+	pub senders: Vec<MessageSender>,
 }
 
 impl CheckedPrompt {
@@ -74,14 +79,34 @@ impl CheckedPrompt {
 			});
 		}
 
-		let length = prompt_length(&blocks);
+		check_length(&blocks)?;
 
-		if length > MAXIMUM_PROMPT_LENGTH {
-			return Err(PromptTooLarge { length, maximum: MAXIMUM_PROMPT_LENGTH }.into());
-		}
-
-		return Ok(Self { blocks, content, images });
+		return Ok(Self { blocks, content, images, senders: Vec::new() });
 	}
+
+	/// A prompt with a text that another session wrote.
+	///
+	/// # Errors
+	///
+	/// Fails when the text is too long.
+	pub(super) fn from_session(text: String, sender: MessageSender) -> Result<Self, PromptTooLarge> {
+		let text = TextContent::new(text);
+		let blocks = vec![PromptContent::Text(text.clone())];
+
+		check_length(&blocks)?;
+
+		return Ok(Self { blocks, content: vec![ContentBlock::Text(text)], images: Vec::new(), senders: vec![sender] });
+	}
+}
+
+fn check_length(blocks: &[PromptContent]) -> Result<(), PromptTooLarge> {
+	let length = prompt_length(blocks);
+
+	if length > MAXIMUM_PROMPT_LENGTH {
+		return Err(PromptTooLarge { length, maximum: MAXIMUM_PROMPT_LENGTH });
+	}
+
+	return Ok(());
 }
 
 /// How long the prompt of the blocks of a message is, as [`prompt_length`]

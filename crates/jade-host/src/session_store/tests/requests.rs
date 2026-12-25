@@ -7,6 +7,7 @@ use super::support::details;
 use super::support::snapshot_of;
 use super::support::turn;
 use crate::session_store::Ask;
+use crate::session_store::ReportMarks;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredSession;
 use crate::session_store::database::StoreChange;
@@ -136,6 +137,7 @@ fn a_database_of_version_3_gains_the_requests() {
 		plugin: "scripted".to_owned(),
 		folder: PathBuf::from("/"),
 		sequence: 0,
+		report_marks: ReportMarks::default(),
 	};
 
 	let answered = Ask::Permission(request(PermissionRequestStatus::Answered, Some("A")));

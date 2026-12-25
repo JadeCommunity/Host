@@ -1,0 +1,288 @@
+//! The tools that `jade mcp` offers to an agent (D-0160). None of them waits for
+//! another session: a wait holds the turn, and each one that ends without a result
+//! is paid with the whole context (T-0198).
+
+use super::letter;
+use crate::agent::letter::Writer;
+use crate::agent::letter::brief_line;
+use crate::agent::letter::join;
+use crate::agent::prompt::CheckedPrompt;
+use crate::agent::record::SessionPick;
+use crate::agent::record::SessionRecord;
+use crate::agent::sessions::Inner;
+use crate::agent::sessions::NewSession;
+use crate::agent::sessions::Sessions;
+use crate::agent::sessions::check_offered;
+use jade_protocol::AgentToolIntroduceError;
+use jade_protocol::AgentToolIntroduceResult;
+use jade_protocol::AgentToolListError;
+use jade_protocol::AgentToolListResult;
+use jade_protocol::AgentToolMessageError;
+use jade_protocol::AgentToolMessageParameters;
+use jade_protocol::AgentToolMessageResult;
+use jade_protocol::AgentToolParameters;
+use jade_protocol::AgentToolReadError;
+use jade_protocol::AgentToolReadParameters;
+use jade_protocol::AgentToolReadResult;
+use jade_protocol::AgentToolStartError;
+use jade_protocol::AgentToolStartParameters;
+use jade_protocol::AgentToolStartResult;
+use jade_protocol::AgentToolStopError;
+use jade_protocol::AgentToolStopParameters;
+use jade_protocol::AgentToolStopResult;
+use jade_protocol::MessageSender;
+use jade_protocol::SenderPurpose;
+use jade_protocol::SessionIdentifier;
+use jade_protocol::SessionPromptError;
+use jade_protocol::SessionSecret;
+use jade_protocol::method::reason::CallerNotFound;
+use jade_protocol::method::reason::NameEmpty;
+use jade_protocol::method::reason::ParentUnavailable;
+use jade_protocol::method::reason::SessionNotStartedByCaller;
+use jade_protocol::method::reason::SessionStartFailed;
+use jade_protocol::method::reason::StartedLimitReached;
+use jade_protocol::method::reason::StartsNoSession;
+use std::sync::Arc;
+
+impl Sessions {
+	/// The session whose agent has the secret.
+	///
+	/// # Errors
+	///
+	/// Fails when no agent that runs has it.
+	pub fn introduce(
+		&self,
+		parameters: &AgentToolParameters,
+	) -> Result<AgentToolIntroduceResult, AgentToolIntroduceError> {
+		let details = self.inner.caller(&parameters.secret)?.details();
+
+		return Ok(AgentToolIntroduceResult { session: details.identifier, parent: details.parent });
+	}
+
+	/// Starts a session of the agent of the caller, in its project and its folder,
+	/// and sends it the brief. Returns once the agent of the new session runs and
+	/// the brief is on its way.
+	///
+	/// The session gets the model and the effort of the caller unless
+	/// `parameters` name others, and always its permission mode, so it never does
+	/// more without asking than the caller does (D-0160).
+	///
+	/// # Errors
+	///
+	/// Fails when no agent that runs has the secret, when another session started
+	/// the caller, when as many started sessions work as the host lets, when the
+	/// title is empty, when the brief is too long, when the agent does not offer the
+	/// model or the effort, when the folder of the project is gone, when the agent
+	/// does not start, and when the host stops.
+	pub async fn start_session(
+		&self,
+		parameters: AgentToolStartParameters,
+	) -> Result<AgentToolStartResult, AgentToolStartError> {
+		let AgentToolStartParameters { secret, title, brief, model, effort } = parameters;
+
+		let caller = self.inner.caller(&secret)?;
+		let details = caller.details();
+
+		if details.parent.is_some() {
+			return Err(StartsNoSession { session: details.identifier }.into());
+		}
+
+		// The person sees the title in one line of the list.
+		let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+
+		if title.is_empty() {
+			return Err(NameEmpty {}.into());
+		}
+
+		let sender = MessageSender { session: details.identifier.clone(), purpose: SenderPurpose::Brief };
+		let prompt = CheckedPrompt::from_session(join(&brief_line(&details), &brief), sender)?;
+
+		let runtime = self.inner.runtime.wait().await;
+		let _start = self.inner.starts.begin()?;
+
+		// Held until the turn shows in the index, so that two at once cannot both take the last place.
+		let room = self.inner.started_turns.lock().await;
+		self.inner.check_room()?;
+
+		let models = runtime.statuses.models(&details.agent);
+		let is_chosen = model.is_some() || effort.is_some();
+		let pick = caller.pick_for_started(model, effort, &models);
+
+		if let (true, SessionPick { model: Some(choice), .. }) = (is_chosen, &pick) {
+			check_offered(&models, &details.agent, choice)?;
+		}
+
+		let plugin = runtime.check_agent(&details.agent).await?;
+
+		let session = NewSession {
+			agent: details.agent,
+			project: details.project,
+			title: Some(title),
+			plugin,
+			folder: Some(caller.folder().to_path_buf()),
+			pick,
+		};
+
+		let record = self.add_session(session, Some(&caller)).await;
+		let session = record.identifier().clone();
+		let sent = self.send_prompt::<SessionPromptError>(&session, prompt).await;
+
+		drop(room);
+
+		if let Err(error) = sent {
+			let problem = record
+				.details()
+				.error
+				.map_or_else(|| return error.to_string(), |error| return error.message);
+
+			// Nobody waits for it, and the person sees what went wrong.
+			caller.forget_reports_of(&record);
+			self.inner.settle(&record);
+
+			return Err(SessionStartFailed { session, problem }.into());
+		}
+
+		self.inner.settle_after_delete(&caller, &record);
+
+		return Ok(AgentToolStartResult { session });
+	}
+
+	/// Sends a text to a session that the caller started, or to the one that
+	/// started the caller.
+	///
+	/// # Errors
+	///
+	/// Fails when no agent that runs has the secret, when the caller did not start
+	/// the session, when nobody started the caller or the person settled or deleted
+	/// that session, when the text would start a turn and as many started sessions work
+	/// as the host lets, when the text is too long, when the queue is full, when the
+	/// agent of the session cannot start, and when the host stops.
+	pub async fn write_message(
+		&self,
+		parameters: AgentToolMessageParameters,
+	) -> Result<AgentToolMessageResult, AgentToolMessageError> {
+		let AgentToolMessageParameters { secret, session, text } = parameters;
+		let caller = self.inner.caller(&secret)?;
+
+		let Some(session) = session else {
+			let parent = caller
+				.parent()
+				.filter(|parent| return parent.hears_others())
+				.ok_or(ParentUnavailable {})?;
+
+			let prompt = letter(&caller, &Writer::Started, &text)?;
+			let result = self.send_prompt::<AgentToolMessageError>(parent.identifier(), prompt).await?;
+
+			return Ok(AgentToolMessageResult { queued: result.queued });
+		};
+
+		let started = started_by(&caller, &session)?;
+		let prompt = letter(&caller, &Writer::Parent, &text)?;
+
+		// Only a text that starts a turn needs room. One that waits goes after a turn that counts already.
+		let room = self.inner.started_turns.lock().await;
+
+		if !started.works() {
+			self.inner.check_room()?;
+		}
+
+		let result = self.send_prompt::<AgentToolMessageError>(&session, prompt).await?;
+		drop(room);
+
+		self.inner.settle_after_delete(&caller, &started);
+
+		return Ok(AgentToolMessageResult { queued: result.queued });
+	}
+
+	/// The sessions that the caller started.
+	///
+	/// # Errors
+	///
+	/// Fails when no agent that runs has the secret.
+	pub fn list_started(&self, parameters: &AgentToolParameters) -> Result<AgentToolListResult, AgentToolListError> {
+		let caller = self.inner.caller(&parameters.secret)?;
+		let (settled, others): (Vec<_>, Vec<_>) =
+			caller.started().into_iter().partition(|session| return session.is_settled());
+
+		return Ok(AgentToolListResult {
+			sessions: others.iter().map(|session| return session.for_parent()).collect(),
+			settled: u64::try_from(settled.len()).unwrap_or(u64::MAX),
+		});
+	}
+
+	/// The last messages of a session that the caller started.
+	///
+	/// # Errors
+	///
+	/// Fails when no agent that runs has the secret, and when the caller did not
+	/// start the session.
+	pub fn read_started(
+		&self,
+		parameters: &AgentToolReadParameters,
+	) -> Result<AgentToolReadResult, AgentToolReadError> {
+		let caller = self.inner.caller(&parameters.secret)?;
+		let started = started_by(&caller, &parameters.session)?;
+		let count = usize::try_from(parameters.messages).unwrap_or(usize::MAX);
+
+		return Ok(AgentToolReadResult { messages: started.last_messages(count) });
+	}
+
+	/// Cancels the running turn of a session that the caller started. Its report
+	/// does not come, because the caller knows how it ended.
+	///
+	/// # Errors
+	///
+	/// Fails when no agent that runs has the secret, and when the caller did not
+	/// start the session.
+	pub async fn stop_started(
+		&self,
+		parameters: &AgentToolStopParameters,
+	) -> Result<AgentToolStopResult, AgentToolStopError> {
+		let caller = self.inner.caller(&parameters.secret)?;
+		let started = started_by(&caller, &parameters.session)?;
+
+		if !caller.forget_running_turn_of(&started) {
+			return Ok(AgentToolStopResult { stopped: false });
+		}
+
+		// A turn that ended just now needs no cancel.
+		let _ = self.cancel(&parameters.session).await;
+
+		return Ok(AgentToolStopResult { stopped: true });
+	}
+}
+
+impl Inner {
+	/// The session whose agent has `secret`. An agent whose session the person
+	/// deleted gets nothing more, also in the rest of its turn.
+	fn caller(&self, secret: &SessionSecret) -> Result<Arc<SessionRecord>, CallerNotFound> {
+		return self
+			.session_of(secret)
+			.and_then(|session| return self.record(&session).ok())
+			.filter(|record| return !record.is_deleted())
+			.ok_or(CallerNotFound {});
+	}
+
+	/// Checks that one more started session can have a turn.
+	fn check_room(&self) -> Result<(), StartedLimitReached> {
+		let maximum = self.settings.started_at_once();
+
+		if self.storage.index.working_started() >= maximum {
+			return Err(StartedLimitReached { maximum });
+		}
+
+		return Ok(());
+	}
+}
+
+/// The session `session`, when the agent of `caller` started it.
+fn started_by(
+	caller: &SessionRecord,
+	session: &SessionIdentifier,
+) -> Result<Arc<SessionRecord>, SessionNotStartedByCaller> {
+	return caller
+		.started()
+		.into_iter()
+		.find(|started| return started.identifier() == session)
+		.ok_or_else(|| return SessionNotStartedByCaller { session: session.clone() });
+}

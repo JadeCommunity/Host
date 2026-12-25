@@ -100,7 +100,7 @@ pub async fn list_models(
 	// One directory to create, which takes no time worth a blocking thread.
 	std::fs::create_dir_all(&options.folder).map_err(ListingError::Start)?;
 
-	let mut process = AgentProcess::spawn(&launch, &options.folder, environment).map_err(ListingError::Start)?;
+	let mut process = AgentProcess::spawn(&launch, &options.folder, environment, None).map_err(ListingError::Start)?;
 
 	process.write(listing.input);
 

@@ -15,7 +15,7 @@
 //!
 //! The images of the prompts are in the same database, and a client reads each
 //! one by itself (T-0022). So are the prompts that wait in the queue of a session
-//! (T-0021).
+//! (T-0021), and which turns of a session its parent heard about (T-0200).
 //!
 //! The projects of the profile (D-0045) are in the same database, with
 //! methods of [`SessionStore`] in `projects`, and so are the values of plugin
@@ -24,6 +24,7 @@
 //! [`SessionIndex`] serves the topic `index`. [`SessionCache`] keeps one
 //! session, under the lock of its owner. [`SessionStore`] is the database.
 
+pub(crate) use self::cache::Besides;
 pub(crate) use self::cache::SessionCache;
 pub use self::database::DATABASE_FILE_NAME;
 pub use self::database::SessionStore;
@@ -32,7 +33,9 @@ pub use self::error::StoreError;
 pub use self::failure::RequestFailure;
 pub use self::images::StoredImage;
 pub(crate) use self::index::SessionIndex;
+pub(crate) use self::model::SessionContent;
 pub use self::projects::StoredProject;
+pub(crate) use self::reports::ReportMarks;
 pub(crate) use self::requests::Ask;
 pub(crate) use self::requests::Requests;
 pub use self::settings::StoredSettings;
@@ -47,6 +50,7 @@ mod lines;
 mod model;
 mod projects;
 mod queue;
+mod reports;
 mod requests;
 mod settings;
 

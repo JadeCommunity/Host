@@ -19,6 +19,7 @@ name = "Claude Code"
 program = "claude"
 arguments = ["--acp"]
 install_hint = "npm install"
+session_tools = true
 
 [[agents]]
 identifier = "custom"

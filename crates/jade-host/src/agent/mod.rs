@@ -19,6 +19,9 @@
 //! the models it offers (T-0078). The driver says how, and [`ListingOptions`]
 //! says where and for how long.
 
+pub use self::identity::AgentAccess;
+pub use self::letter::in_line;
+pub use self::letter::quote;
 pub use self::listing::DEFAULT_LISTING_LIMIT;
 pub use self::listing::ListingOptions;
 pub use self::methods::add_session_methods;
@@ -27,6 +30,8 @@ pub use self::sessions::AgentRuntime;
 pub use self::sessions::Sessions;
 
 pub(crate) mod identifier;
+mod identity;
+mod letter;
 pub(crate) mod listing;
 mod methods;
 mod options;
