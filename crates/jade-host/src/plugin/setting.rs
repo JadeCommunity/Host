@@ -268,74 +268,76 @@ impl TryFrom<Declaration> for Setting {
 	type Error = SettingError;
 
 	fn try_from(declaration: Declaration) -> Result<Self, SettingError> {
-		let Declaration { key, title, description, type_name, default, minimum, maximum, choices } = declaration;
+		let key = declaration.key.clone();
 
-		let fail = |reason: &str| return SettingError { key: key.clone(), reason: reason.to_owned() };
-
-		let valid_key = !key.is_empty()
-			&& key
-				.chars()
-				.all(|character| return character.is_ascii_alphanumeric() || character == '_' || character == '-');
-
-		if !valid_key {
-			return Err(fail("a key has ASCII letters, digits, '_' and '-', and at least one character"));
-		}
-
-		if RESERVED_SETTING_KEYS.contains(&key.as_str()) {
-			return Err(fail(&format!(
-				"the key {key} is reserved for the standard settings of an agent, which are {}",
-				RESERVED_SETTING_KEYS.join(", ")
-			)));
-		}
-
-		if title.trim().is_empty() {
-			return Err(fail("the title cannot be empty"));
-		}
-
-		let has_limits = minimum.is_some() || maximum.is_some();
-		let numeric = matches!(type_name, TypeName::Number | TypeName::Integer);
-
-		if has_limits && !numeric {
-			return Err(fail("only a number or an integer has a minimum and a maximum"));
-		}
-
-		if !choices.is_empty() && !matches!(type_name, TypeName::Text) {
-			return Err(fail("only a text has choices"));
-		}
-
-		let kind = match type_name {
-			TypeName::Text => SettingKind::Text { choices: checked_choices(choices).map_err(|reason| fail(&reason))? },
-			TypeName::Boolean => SettingKind::Boolean,
-			TypeName::Number => SettingKind::Number {
-				minimum: limit(minimum.as_ref(), "minimum", "a finite number", number_limit)
-					.map_err(|reason| fail(&reason))?,
-				maximum: limit(maximum.as_ref(), "maximum", "a finite number", number_limit)
-					.map_err(|reason| fail(&reason))?,
-			},
-			TypeName::Integer => SettingKind::Integer {
-				minimum: limit(minimum.as_ref(), "minimum", "an integer", integer_limit)
-					.map_err(|reason| fail(&reason))?,
-				maximum: limit(maximum.as_ref(), "maximum", "an integer", integer_limit)
-					.map_err(|reason| fail(&reason))?,
-			},
-		};
-
-		let ordered = match &kind {
-			SettingKind::Number { minimum: Some(minimum), maximum: Some(maximum) } => minimum <= maximum,
-			SettingKind::Integer { minimum: Some(minimum), maximum: Some(maximum) } => minimum <= maximum,
-			_ => true,
-		};
-
-		if !ordered {
-			return Err(fail("the minimum is above the maximum"));
-		}
-
-		let default = kind
-			.check(&default)
-			.map_err(|reason| fail(&format!("the default is not valid: {reason}")))?;
-
-		return Ok(Self { key, title, description, kind, default });
+		return check_declaration(declaration).map_err(|reason| return SettingError { key, reason });
 	}
+}
+
+/// Makes a setting of its declaration, or says why the declaration cannot be
+/// used.
+fn check_declaration(declaration: Declaration) -> Result<Setting, String> {
+	let Declaration { key, title, description, type_name, default, minimum, maximum, choices } = declaration;
+
+	let valid_key = !key.is_empty()
+		&& key
+			.chars()
+			.all(|character| return character.is_ascii_alphanumeric() || character == '_' || character == '-');
+
+	if !valid_key {
+		return Err("a key has ASCII letters, digits, '_' and '-', and at least one character".to_owned());
+	}
+
+	if RESERVED_SETTING_KEYS.contains(&key.as_str()) {
+		return Err(format!(
+			"the key {key} is reserved for the standard settings of an agent, which are {}",
+			RESERVED_SETTING_KEYS.join(", ")
+		));
+	}
+
+	if title.trim().is_empty() {
+		return Err("the title cannot be empty".to_owned());
+	}
+
+	let has_limits = minimum.is_some() || maximum.is_some();
+	let numeric = matches!(type_name, TypeName::Number | TypeName::Integer);
+
+	if has_limits && !numeric {
+		return Err("only a number or an integer has a minimum and a maximum".to_owned());
+	}
+
+	if !choices.is_empty() && !matches!(type_name, TypeName::Text) {
+		return Err("only a text has choices".to_owned());
+	}
+
+	let kind = match type_name {
+		TypeName::Text => SettingKind::Text { choices: checked_choices(choices)? },
+		TypeName::Boolean => SettingKind::Boolean,
+		TypeName::Number => SettingKind::Number {
+			minimum: limit(minimum.as_ref(), "minimum", "a finite number", number_limit)?,
+			maximum: limit(maximum.as_ref(), "maximum", "a finite number", number_limit)?,
+		},
+		TypeName::Integer => SettingKind::Integer {
+			minimum: limit(minimum.as_ref(), "minimum", "an integer", toml::Value::as_integer)?,
+			maximum: limit(maximum.as_ref(), "maximum", "an integer", toml::Value::as_integer)?,
+		},
+	};
+
+	let ordered = match &kind {
+		SettingKind::Number { minimum: Some(minimum), maximum: Some(maximum) } => minimum <= maximum,
+		SettingKind::Integer { minimum: Some(minimum), maximum: Some(maximum) } => minimum <= maximum,
+		_ => true,
+	};
+
+	if !ordered {
+		return Err("the minimum is above the maximum".to_owned());
+	}
+
+	let default = kind
+		.check(&default)
+		.map_err(|reason| return format!("the default is not valid: {reason}"))?;
+
+	return Ok(Setting { key, title, description, kind, default });
 }
 
 fn checked_choices(choices: Vec<Choice>) -> Result<Vec<Choice>, String> {
@@ -375,8 +377,4 @@ const fn number_limit(value: &toml::Value) -> Option<f64> {
 		toml::Value::Integer(integer) => Some(integer_as_number(*integer)),
 		_ => None,
 	};
-}
-
-fn integer_limit(value: &toml::Value) -> Option<i64> {
-	return value.as_integer();
 }
