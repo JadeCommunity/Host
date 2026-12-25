@@ -124,11 +124,6 @@ impl FromPlugin for Listing {
 
 impl FromPlugin for ListingAnswer {
 	fn from_plugin(value: &Value<'_>) -> Result<Self, Mismatch> {
-		// A plugin for the host API 0.6 gives the offer alone.
-		if value.is_string() {
-			return String::from_plugin(value).map(Self::Offer);
-		}
-
 		let variant = record(value)?;
 		let tag: Option<String> = field(variant, "tag").ok();
 

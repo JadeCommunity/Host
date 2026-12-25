@@ -90,8 +90,6 @@ type Action =
 
 `wit/host.wit` says what each function and each value means, and which strings hold the JSON of a type of `jade-protocol`.
 
-A plugin for the host API 0.6 gives the offer from `onListingOutput` as the string alone, and the runner takes it.
-
 # What it can call
 
 ```ts
