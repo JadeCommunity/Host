@@ -11,21 +11,28 @@ use crate::plugin::DriverCommand;
 use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::session_store::Ask;
+use crate::session_store::RequestFailure;
+use jade_protocol::AgentIdentifier;
+use jade_protocol::AgentModel;
 use jade_protocol::Answerer;
 use jade_protocol::ConfigurationOptionIdentifier;
 use jade_protocol::ConfigurationOptionValue;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::PermissionAnswerError;
 use jade_protocol::PermissionAnswerParameters;
+use jade_protocol::PromptContent;
 use jade_protocol::QuestionAnswerError;
 use jade_protocol::QuestionAnswerParameters;
+use jade_protocol::QueueContinueError;
+use jade_protocol::QueuePause;
+use jade_protocol::QueueSendNowError;
 use jade_protocol::SessionError;
 use jade_protocol::SessionPromptError;
+use jade_protocol::SessionPromptResult;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
 use jade_protocol::method::reason::SessionNotOpen;
-use jade_protocol::method::reason::TurnRunning;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::Weak;
@@ -43,8 +50,15 @@ const OUTPUT_DRAIN: Duration = Duration::from_secs(1);
 
 /// What a method asks of the task of a running agent.
 pub(super) enum Request {
-	/// Sends a prompt, when no turn runs.
-	Prompt { prompt: CheckedPrompt, reply: oneshot::Sender<Result<MessageIdentifier, SessionPromptError>> },
+	/// Sends a prompt, or keeps it in the queue while a turn runs.
+	Prompt { prompt: CheckedPrompt, reply: oneshot::Sender<Result<SessionPromptResult, SessionPromptError>> },
+
+	/// Lets a paused queue go on.
+	ContinueQueue { reply: oneshot::Sender<Result<(), RequestFailure<QueueContinueError>>> },
+
+	/// Sends a prompt of the queue before the others, after cancelling the
+	/// running turn.
+	SendNow { message: MessageIdentifier, reply: oneshot::Sender<Result<(), RequestFailure<QueueSendNowError>>> },
 
 	/// Cancels the running turn.
 	Cancel { reply: oneshot::Sender<()> },
@@ -133,6 +147,7 @@ enum Exit {
 /// a time.
 pub(super) struct Run {
 	record: Arc<SessionRecord>,
+	agent: AgentIdentifier,
 	plugins: Arc<PluginHost>,
 	sessions: Weak<Inner>,
 	options: SessionOptions,
@@ -164,6 +179,7 @@ impl Run {
 		let handle = RunHandle { requests, ended: watcher, plugin: record.plugin().to_owned(), plugin_failures };
 
 		let run = Self {
+			agent: record.details().agent,
 			record,
 			plugins,
 			sessions,
@@ -207,6 +223,13 @@ impl Run {
 		let start_deadline = Instant::now() + self.options.start_limit;
 
 		while self.exit.is_none() || self.output_open {
+			// The next prompt of the queue comes before any request, so nothing starts a turn between the two.
+			if let Some(prompt) = self.next_prompt() {
+				self.command(&DriverCommand::Prompt(prompt)).await;
+
+				continue;
+			}
+
 			let kill_at = self.kill_at;
 			let drain_until = self.drain_until;
 			let accepting = !self.requests.is_closed();
@@ -294,18 +317,16 @@ impl Run {
 		match request {
 			Request::Prompt { prompt, reply } => self.prompt(prompt, reply).await,
 			Request::Cancel { reply } => {
-				if self.ending.is_none() && self.record.turn() != TurnState::Idle {
-					// The asks are cancelled for every client before the agent
-					// hears of it, so no answer lands after a cancel.
-					self.record.cancel_asks();
-					self.command(&DriverCommand::Cancel).await;
-				}
+				self.record.forget_sent_now();
+				self.cancel().await;
 
 				let _ = reply.send(());
 			}
+			Request::ContinueQueue { reply } => self.continue_queue(reply).await,
+			Request::SendNow { message, reply } => self.send_now(&message, reply).await,
 			Request::Configure { option, value, reply } => {
 				if self.ending.is_some() {
-					let _ = reply.send(Err(SessionNotOpen { session: self.record.identifier().clone() }.into()));
+					let _ = reply.send(Err(self.not_open().into()));
 
 					return;
 				}
@@ -337,26 +358,121 @@ impl Run {
 	async fn prompt(
 		&mut self,
 		prompt: CheckedPrompt,
-		reply: oneshot::Sender<Result<MessageIdentifier, SessionPromptError>>,
+		reply: oneshot::Sender<Result<SessionPromptResult, SessionPromptError>>,
 	) {
 		if self.ending.is_some() {
-			let _ = reply.send(Err(SessionNotOpen { session: self.record.identifier().clone() }.into()));
+			let _ = reply.send(Err(self.not_open().into()));
 
 			return;
 		}
 
 		if self.record.turn() != TurnState::Idle {
-			let _ = reply.send(Err(TurnRunning { session: self.record.identifier().clone() }.into()));
+			let result = self
+				.record
+				.queue_prompt(&prompt)
+				.map(|message| return SessionPromptResult { message, queued: true })
+				.map_err(SessionPromptError::from);
+
+			let _ = reply.send(result);
 
 			return;
 		}
 
-		let message = self.record.add_prompt(&prompt);
-		self.record.start_turn(&message);
-
-		let _ = reply.send(Ok(message));
+		let message = self.record.start_prompt(&prompt);
+		let _ = reply.send(Ok(SessionPromptResult { message, queued: false }));
 
 		self.command(&DriverCommand::Prompt(prompt.blocks)).await;
+	}
+
+	/// Cancels the running turn, when one runs.
+	async fn cancel(&mut self) {
+		if self.ending.is_some() || self.record.turn() == TurnState::Idle {
+			return;
+		}
+
+		// The asks are cancelled for every client before the agent hears of it, so no answer lands after a cancel.
+		self.record.cancel_asks();
+		self.command(&DriverCommand::Cancel).await;
+	}
+
+	async fn continue_queue(&mut self, reply: oneshot::Sender<Result<(), RequestFailure<QueueContinueError>>>) {
+		if self.ending.is_some() {
+			let _ = reply.send(Err(RequestFailure::rejected(self.not_open())));
+
+			return;
+		}
+
+		match self.record.continue_queue(|| return self.models()) {
+			Ok(prompt) => {
+				let _ = reply.send(Ok(()));
+
+				if let Some(prompt) = prompt {
+					self.command(&DriverCommand::Prompt(prompt)).await;
+				}
+			}
+			Err(error) => {
+				let _ = reply.send(Err(error));
+			}
+		}
+	}
+
+	async fn send_now(
+		&mut self,
+		message: &MessageIdentifier,
+		reply: oneshot::Sender<Result<(), RequestFailure<QueueSendNowError>>>,
+	) {
+		if self.ending.is_some() {
+			let _ = reply.send(Err(RequestFailure::rejected(self.not_open())));
+
+			return;
+		}
+
+		match self.record.send_now(message, || return self.models()) {
+			Ok(prompt) => {
+				let _ = reply.send(Ok(()));
+
+				match prompt {
+					Some(prompt) => self.command(&DriverCommand::Prompt(prompt)).await,
+					None => self.cancel().await,
+				}
+			}
+			Err(error) => {
+				let _ = reply.send(Err(error));
+			}
+		}
+	}
+
+	/// The prompt of the queue that follows the turn that ended. An agent that
+	/// ends gets none, and the queue pauses.
+	fn next_prompt(&self) -> Option<Vec<PromptContent>> {
+		if self.ending.is_none() && self.exit.is_none() {
+			return self.record.next_prompt(|| return self.models());
+		}
+
+		self.stop_queue();
+
+		return None;
+	}
+
+	fn stop_queue(&self) {
+		let pause = match self.ending {
+			Some(Ending::HostStopping) => QueuePause::HostStopped,
+			_ => QueuePause::TurnNotFinished,
+		};
+
+		self.record.stop_queue(pause);
+	}
+
+	/// The models in the list of the agent.
+	fn models(&self) -> Vec<AgentModel> {
+		return self
+			.sessions
+			.upgrade()
+			.map_or_default(|sessions| return sessions.models(&self.agent));
+	}
+
+	fn not_open(&self) -> SessionNotOpen {
+		return SessionNotOpen { session: self.record.identifier().clone() };
 	}
 
 	/// Takes a person's answer to an ask. The record accepts the first answer
@@ -515,6 +631,7 @@ impl Run {
 		};
 
 		self.record.end_turn(Some(reason));
+		self.stop_queue();
 
 		// An ask outside a turn waits too, and no agent is left to take its
 		// answer.

@@ -222,6 +222,15 @@ impl SessionCache {
 		return Snapshot { sequence: self.topic.latest_sequence(), payload };
 	}
 
+	/// The bytes of an image of the transcript or of the queue.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read.
+	pub fn image(&self, image: &ImageIdentifier) -> Result<Option<StoredImage>, StoreError> {
+		return self.store.image(&self.details.identifier, image);
+	}
+
 	/// Applies an update that adds, changes or removes a prompt of the queue. The
 	/// images that the queue no longer names go with the next write.
 	fn change_queue(&mut self, update: &Update) -> Change {

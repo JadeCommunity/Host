@@ -1,3 +1,4 @@
+use jade_protocol::ImageIdentifier;
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -15,6 +16,11 @@ pub enum StoreError {
 	/// A newer host made the database, and this one does not know its tables.
 	#[error("the session database has version {found}, and this host knows up to version {supported}")]
 	NewerDatabase { found: i64, supported: i64 },
+
+	/// The transcript or the queue names an image that the database does not have,
+	/// as after a write that failed.
+	#[error("the session database has no image {0}")]
+	MissingImage(ImageIdentifier),
 
 	#[error("the session database: {0}")]
 	Database(#[from] rusqlite::Error),

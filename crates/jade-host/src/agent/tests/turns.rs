@@ -13,7 +13,6 @@ use jade_protocol::SessionState;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
-use jade_protocol::error_code;
 use serde_json::json;
 
 #[tokio::test]
@@ -100,30 +99,6 @@ async fn a_line_separator_inside_a_string_keeps_the_agent_line_whole() {
 	let updates = client.updates_until(ends_turn).await;
 
 	assert_eq!(texts_of(&updates, "reply-0"), ["one\u{2028}two\u{2029}three"]);
-}
-
-#[tokio::test]
-async fn a_prompt_during_a_turn_of_the_agent_fails_and_the_turn_goes_on() {
-	let script = json!({ "prompt": [text("first"), json!({ "sleep": 500 }), text(" second"), done("turnEnded")] });
-	let fixture = Fixture::new(&script);
-	let mut client = fixture.client().await;
-	let session = client.create("first").await;
-
-	client
-		.prompt(&session.identifier, "Start")
-		.await
-		.expect("the first prompt is sent");
-	client.updates_until(|update| return sets_message(update, "reply-0")).await;
-
-	let error = client.prompt(&session.identifier, "Again").await.expect_err("a turn runs");
-
-	assert_eq!(error.code, error_code::TURN_RUNNING);
-	assert!(error.message.contains("a turn is running"), "{}", error.message);
-
-	let updates = client.updates_until(ends_turn).await;
-
-	assert_eq!(texts_of(&updates, "reply-0"), ["first second"]);
-	assert_eq!(turns(&updates), [(TurnState::Idle, Some(StopReason::TurnEnded))]);
 }
 
 #[tokio::test]

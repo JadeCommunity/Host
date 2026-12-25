@@ -84,6 +84,34 @@ impl CheckedPrompt {
 	}
 }
 
+/// How long the prompt of the blocks of a message is, as [`prompt_length`]
+/// counts it. The base64 of an image has a length that follows from its bytes,
+/// so nothing reads them.
+pub(super) fn length_of(content: &[ContentBlock]) -> usize {
+	let mut encoded = 0;
+
+	let blocks: Vec<PromptContent> = content
+		.iter()
+		.filter_map(|block| {
+			return match block {
+				ContentBlock::Text(text) => Some(PromptContent::Text(text.clone())),
+				ContentBlock::Image(image) => {
+					encoded += base64::encoded_len(image.length, true).unwrap_or(usize::MAX);
+
+					Some(PromptContent::Image(PromptImage {
+						media_type: image.media_type.clone(),
+						data: String::new(),
+					}))
+				}
+				ContentBlock::Unknown(unknown) => Some(PromptContent::Unknown(unknown.clone())),
+				ContentBlock::Thinking(_) => None,
+			};
+		})
+		.collect();
+
+	return prompt_length(&blocks).saturating_add(encoded);
+}
+
 /// Checks the image at `position`, and gives it an identifier.
 fn check_image(
 	position: usize,

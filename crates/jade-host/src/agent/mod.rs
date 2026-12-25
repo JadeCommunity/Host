@@ -12,6 +12,9 @@
 //! (T-0011), and [`add_session_methods`] serves them on the socket. The
 //! projects they belong to are in [`crate::project`] (T-0024).
 //!
+//! A prompt that comes while a turn runs waits in the queue of its session, and
+//! the task gives it to the agent when the turn finished (T-0021).
+//!
 //! The host also runs an agent once, outside any session, so that it lists
 //! the models it offers (T-0078). The driver says how, and [`ListingOptions`]
 //! says where and for how long.
