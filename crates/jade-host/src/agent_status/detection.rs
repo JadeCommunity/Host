@@ -76,14 +76,14 @@ fn describe(plugin: &Plugin, declaration: &AgentDeclaration) -> Agent {
 fn apply(agent: &mut Agent, status: AgentStatus) {
 	agent.version = status.version;
 
-	if let VersionSupport::Unsupported { hint } = status.support {
+	if let VersionSupport::Unsupported(hint) = status.support {
 		agent.state = AgentState::VersionUnsupported;
 		agent.hint = Some(hint);
 
 		return;
 	}
 
-	if let SignIn::Required { hint } = status.sign_in {
+	if let SignIn::Required(hint) = status.sign_in {
 		agent.state = AgentState::SignInRequired;
 		agent.hint = Some(hint);
 	}

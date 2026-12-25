@@ -122,8 +122,8 @@ async fn pi_on_the_path_is_installed_and_shows_its_version() {
 
 	assert!(matches!(launch.availability(&environment(folder.path())), Availability::Found(_)));
 	assert_eq!(status.version.as_deref(), Some("1.8.0"));
-	assert_eq!(status.support, VersionSupport::Supported);
-	assert_eq!(status.sign_in, SignIn::Unknown, "Pi has no command that says whether it is signed in");
+	assert!(matches!(status.support, VersionSupport::Supported));
+	assert!(matches!(status.sign_in, SignIn::Unknown), "Pi has no command that says whether it is signed in");
 }
 
 #[test]
@@ -157,7 +157,7 @@ async fn pi_older_than_the_oldest_supported_version_needs_an_update() {
 
 	let status = detect(&host).await;
 
-	let VersionSupport::Unsupported { hint } = status.support else {
+	let VersionSupport::Unsupported(hint) = status.support else {
 		panic!("1.7.0 is not supported");
 	};
 
