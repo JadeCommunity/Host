@@ -11,12 +11,15 @@ use super::script::turns;
 use super::support::Client;
 use super::support::Fixture;
 use jade_protocol::Answerer;
+use jade_protocol::ChangeScope;
 use jade_protocol::ChoiceAnswer;
 use jade_protocol::ErrorObject;
+use jade_protocol::PermissionContent;
 use jade_protocol::PermissionOptionIdentifier;
 use jade_protocol::PermissionRequestIdentifier;
 use jade_protocol::PermissionRequestStatus;
 use jade_protocol::PermissionRequestUpdate;
+use jade_protocol::ProposedChange;
 use jade_protocol::QuestionAnswer;
 use jade_protocol::QuestionOptionIdentifier;
 use jade_protocol::QuestionStatus;
@@ -131,6 +134,55 @@ async fn the_first_answer_reaches_the_agent_and_the_other_clients_learn_who_answ
 	assert_eq!(received(&updates), Some(json!({ "type": "answer", "request": "request", "option": "allow" })));
 	assert_eq!(turns(&updates), [(TurnState::Running, None), (TurnState::Idle, Some(StopReason::TurnEnded))]);
 	assert!(!details.waiting_for_person);
+}
+
+/// The person decides from the change itself. It is no diff of the transcript,
+/// because nothing changed yet (T-0186).
+#[tokio::test]
+async fn every_client_sees_the_change_that_a_request_approves_and_no_diff_of_it() {
+	let change = json!({ "type": "change", "path": "/work/notes.txt", "newText": "one\n", "scope": "wholeFile" });
+
+	let fixture = Fixture::new(&json!({
+		"prompt": [print(&json!({ "type": "ask", "detail": "Starts the notes", "content": [change] }))],
+		"answer": ["echo", done("turnEnded")],
+	}));
+
+	let mut first = fixture.client_named("A").await;
+	let mut second = fixture.client_named("B").await;
+	let session = first.create("first").await;
+
+	first.prompt(&session.identifier, "Write it").await.expect("the prompt is sent");
+
+	let asked = permission_request(&mut first, PermissionRequestStatus::Pending).await;
+
+	let expected = [PermissionContent::Change(ProposedChange {
+		path: "/work/notes.txt".to_owned(),
+		old_text: None,
+		new_text: "one\n".to_owned(),
+		scope: ChangeScope::WholeFile,
+		characters_left_out: None,
+	})];
+
+	second.subscribe_from(&format!("session/{}", session.identifier), None).await;
+
+	let Update::SessionSnapshot(snapshot) = second.next_update().await else {
+		panic!("a subscription without a sequence number starts with a snapshot");
+	};
+
+	assert_eq!(asked.detail.as_deref(), Some("Starts the notes"));
+	assert_eq!(asked.content, expected);
+	assert_eq!(snapshot.permission_requests[0].content, expected);
+
+	first
+		.call("permission/answer", &permission_answer(&session.identifier, "allow"))
+		.await
+		.expect("the first answer wins");
+
+	let updates = second.updates_until(ends_turn).await;
+	let details = fixture.sessions.open(&session.identifier).expect("the session exists");
+
+	assert!(!updates.iter().any(|update| return matches!(update, Update::SessionDiff(_))), "{updates:?}");
+	assert_eq!((details.lines_added, details.lines_removed), (0, 0));
 }
 
 #[tokio::test]

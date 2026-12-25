@@ -7,6 +7,7 @@ use crate::AgentIdentifier;
 use crate::AgentListResult;
 use crate::AgentState;
 use crate::Capabilities;
+use crate::ChangeScope;
 use crate::ClientInformation;
 use crate::ConfigurationOptionCategory;
 use crate::ConfigurationOptionControl;
@@ -26,6 +27,7 @@ use crate::MessageIdentifier;
 use crate::MessageRole;
 use crate::ModelChoice;
 use crate::PermissionAnswerParameters;
+use crate::PermissionContent;
 use crate::PermissionOptionIdentifier;
 use crate::PermissionOptionKind;
 use crate::PermissionRequestIdentifier;
@@ -144,6 +146,7 @@ fn the_samples_hold_every_variant_of_every_union() {
 	assert_covers(snapshot.transcript.iter().map(TranscriptEntry::tag), TranscriptEntry::KNOWN);
 	assert_covers(samples::content_blocks().iter().map(ContentBlock::tag), ContentBlock::KNOWN);
 	assert_covers(samples::prompt().iter().map(PromptContent::tag), PromptContent::KNOWN);
+	assert_covers(samples::permission_contents().iter().map(PermissionContent::tag), PermissionContent::KNOWN);
 	assert_covers(samples::question_answers().iter().map(QuestionAnswer::tag), QuestionAnswer::KNOWN);
 	assert_covers(snapshot.questions.iter().map(|question| question.input.tag()), QuestionInput::KNOWN);
 	assert_covers(options.iter().map(|option| option.control.tag()), ConfigurationOptionControl::KNOWN);
@@ -170,6 +173,17 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 	let options = samples::configuration_options();
 	let requests = samples::permission_requests();
 	let questions = samples::questions();
+
+	let change_scopes: Vec<ChangeScope> = samples::permission_contents()
+		.into_iter()
+		.filter_map(|content| {
+			return match content {
+				PermissionContent::Change(change) => Some(change.scope),
+				_ => None,
+			};
+		})
+		.collect();
+
 	let stop_reasons = samples::stop_reasons();
 
 	assert_covers(agents.iter().map(|agent| agent.state.as_str()), AgentState::KNOWN);
@@ -181,6 +195,7 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 	assert_covers(options.iter().map(|option| option.category.as_str()), ConfigurationOptionCategory::KNOWN);
 	assert_covers(requests.iter().map(|request| request.status.as_str()), PermissionRequestStatus::KNOWN);
 	assert_covers(requests[0].options.iter().map(|option| option.kind.as_str()), PermissionOptionKind::KNOWN);
+	assert_covers(change_scopes.iter().map(ChangeScope::as_str), ChangeScope::KNOWN);
 	assert_covers(questions.iter().map(|question| question.status.as_str()), QuestionStatus::KNOWN);
 	assert_covers(stop_reasons.iter().map(StopReason::as_str), StopReason::KNOWN);
 	assert_covers(samples::context_parts().iter().map(|part| part.kind.as_str()), ContextPartKind::KNOWN);
@@ -193,6 +208,7 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 #[test]
 fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 	assert_string_enum_round_trip::<AgentState>(AgentState::KNOWN)?;
+	assert_string_enum_round_trip::<ChangeScope>(ChangeScope::KNOWN)?;
 	assert_string_enum_round_trip::<ConfigurationOptionCategory>(ConfigurationOptionCategory::KNOWN)?;
 	assert_string_enum_round_trip::<ContextPartKind>(ContextPartKind::KNOWN)?;
 	assert_string_enum_round_trip::<ImageMediaType>(ImageMediaType::KNOWN)?;

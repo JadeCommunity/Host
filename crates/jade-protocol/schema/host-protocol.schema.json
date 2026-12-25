@@ -367,6 +367,34 @@
 			},
 			"type": "object"
 		},
+		"ChangeScope": {
+			"anyOf": [
+				{
+					"const": "onePlace",
+					"description": "The change is in one place of the file, and the rest stays."
+				},
+				{
+					"const": "everyPlace",
+					"description": "The new text takes the place of the old one wherever the file has it."
+				},
+				{
+					"const": "wholeFile",
+					"description": "The new text becomes the whole file. It replaces what a file at that path holds, and otherwise makes the file."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"onePlace",
+							"everyPlace",
+							"wholeFile"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "How much of a file a proposed change sets."
+		},
 		"ChoiceAnswer": {
 			"description": "The options that the person picked, and what they wrote.\n\nA question that\ntakes one option has either one option or a text, and a question that takes\nmore has at least one of the two.",
 			"properties": {
@@ -1855,6 +1883,87 @@
 			],
 			"type": "object"
 		},
+		"PermissionContent": {
+			"description": "Something that the person allows with a permission request. A client that does not know its type tells the person that it cannot show all of the request.",
+			"oneOf": [
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ProposedChange"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "change"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A change of a file."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ProposedText"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "plan"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "The plan that the agent wants to carry out, in Markdown."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ProposedText"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "arguments"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "The arguments of the tool call, as JSON that a person can read. Only those that the rest of the request does not show, when it shows some."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"properties": {
+						"type": {
+							"not": {
+								"enum": [
+									"change",
+									"plan",
+									"arguments"
+								]
+							},
+							"type": "string"
+						}
+					},
+					"required": [
+						"type"
+					],
+					"type": "object"
+				}
+			]
+		},
 		"PermissionOption": {
 			"description": "One answer that a permission request offers.",
 			"properties": {
@@ -1946,6 +2055,20 @@
 						}
 					],
 					"description": "The client that answered, once the request is answered (D-0097)."
+				},
+				"content": {
+					"description": "What the person allows, as far as the title does not say it (T-0186).\n\nThe host shortens long texts, and each content says how much of it is\nmissing. Only a request that waits has content: what happened after the\nanswer is in the transcript, and a change that the person refused is\nnowhere.",
+					"items": {
+						"$ref": "#/$defs/PermissionContent"
+					},
+					"type": "array"
+				},
+				"detail": {
+					"description": "What the agent says about the request, such as what a command does, as\nplain text. It is the word of the agent, and nothing checked it.",
+					"type": [
+						"string",
+						"null"
+					]
 				},
 				"identifier": {
 					"$ref": "#/$defs/PermissionRequestIdentifier"
@@ -2074,6 +2197,18 @@
 						{
 							"type": "null"
 						}
+					]
+				},
+				"content": {
+					"items": {
+						"$ref": "#/$defs/PermissionContent"
+					},
+					"type": "array"
+				},
+				"detail": {
+					"type": [
+						"string",
+						"null"
 					]
 				},
 				"options": {
@@ -2631,6 +2766,66 @@
 			"required": [
 				"length",
 				"maximum"
+			],
+			"type": "object"
+		},
+		"ProposedChange": {
+			"description": "A change of a file that an agent wants to make. Nothing changed yet, and\nnothing does when the person refuses, so it is no `Diff` of the transcript.",
+			"properties": {
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of the two texts together,\nbecause the change is longer than what a request carries. Left out when\nthe texts are whole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"newText": {
+					"description": "The text that the file has there after the change.",
+					"type": "string"
+				},
+				"oldText": {
+					"description": "The text that the new one takes the place of. It is empty for a change\nthat only adds. Left out when the agent does not say what the file holds\nthere, so a client must not show the change as one that removes nothing.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"path": {
+					"description": "The path of the file.",
+					"type": "string"
+				},
+				"scope": {
+					"$ref": "#/$defs/ChangeScope",
+					"description": "Where in the file the new text goes."
+				}
+			},
+			"required": [
+				"path",
+				"newText",
+				"scope"
+			],
+			"type": "object"
+		},
+		"ProposedText": {
+			"description": "A text that an agent wants the person to approve.",
+			"properties": {
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of the text, because it is\nlonger than what a request carries. Left out when the text is whole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
 			],
 			"type": "object"
 		},

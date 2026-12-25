@@ -13,6 +13,7 @@ use crate::BooleanControl;
 use crate::BooleanSettingControl;
 use crate::BooleanSettingValue;
 use crate::BooleanValue;
+use crate::ChangeScope;
 use crate::ChoiceAnswer;
 use crate::ChoiceInput;
 use crate::ConfigurationOption;
@@ -46,6 +47,7 @@ use crate::MessageRole;
 use crate::MessageUpdate;
 use crate::NumberSettingControl;
 use crate::NumberSettingValue;
+use crate::PermissionContent;
 use crate::PermissionOption;
 use crate::PermissionOptionIdentifier;
 use crate::PermissionOptionKind;
@@ -67,6 +69,8 @@ use crate::ProjectRemoved;
 use crate::ProjectsSnapshot;
 use crate::PromptContent;
 use crate::PromptImage;
+use crate::ProposedChange;
+use crate::ProposedText;
 use crate::Question;
 use crate::QuestionAnswer;
 use crate::QuestionIdentifier;
@@ -449,6 +453,33 @@ pub fn stop_reasons() -> Vec<StopReason> {
 	];
 }
 
+/// A change in each scope, with and without its old text, and every other content of a permission request, whole and
+/// shortened.
+pub fn permission_contents() -> Vec<PermissionContent> {
+	let change = |old_text: Option<&str>, scope, characters_left_out| {
+		return PermissionContent::Change(ProposedChange {
+			path: "/work/jade/notes.txt".to_owned(),
+			old_text: old_text.map(str::to_owned),
+			new_text: "two\n".to_owned(),
+			scope,
+			characters_left_out,
+		});
+	};
+
+	return vec![
+		change(Some("one\n"), ChangeScope::OnePlace, None),
+		change(Some("one\n"), ChangeScope::EveryPlace, Some(12)),
+		change(None, ChangeScope::WholeFile, None),
+		change(None, ChangeScope::Unknown("lines".to_owned()), None),
+		PermissionContent::Plan(ProposedText { text: "1. **Read** the file".to_owned(), characters_left_out: None }),
+		PermissionContent::Arguments(ProposedText {
+			text: "{ \"title\": \"T".to_owned(),
+			characters_left_out: Some(9),
+		}),
+		PermissionContent::Unknown(unknown_variant("table")),
+	];
+}
+
 pub fn permission_requests() -> Vec<PermissionRequest> {
 	let kinds = [
 		PermissionOptionKind::AllowOnce,
@@ -483,10 +514,14 @@ pub fn permission_requests() -> Vec<PermissionRequest> {
 		.into_iter()
 		.enumerate()
 		.map(|(index, (status, selected_option, answered_by))| {
+			let is_pending = status == PermissionRequestStatus::Pending;
+
 			return PermissionRequest {
 				identifier: PermissionRequestIdentifier::new(format!("request-{index}")),
 				tool_call: Some(ToolCallIdentifier::new("tool-call-0")),
 				title: "Run ls".to_owned(),
+				detail: is_pending.then(|| return "Lists the files".to_owned()),
+				content: is_pending.then(permission_contents).unwrap_or_default(),
 				options: options.clone(),
 				status,
 				selected_option,
@@ -899,6 +934,8 @@ pub fn updates() -> Vec<Update> {
 			request: request.identifier,
 			tool_call: request.tool_call,
 			title: request.title,
+			detail: request.detail,
+			content: request.content,
 			options: request.options,
 			status: request.status,
 			selected_option: request.selected_option,

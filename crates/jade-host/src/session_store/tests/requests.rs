@@ -32,6 +32,8 @@ fn request(status: PermissionRequestStatus, answered_by: Option<&str>) -> Permis
 		identifier: PermissionRequestIdentifier::new("request"),
 		tool_call: None,
 		title: "Run a command".to_owned(),
+		detail: None,
+		content: Vec::new(),
 		options: vec![PermissionOption {
 			identifier: allow.clone(),
 			name: "Allow".to_owned(),

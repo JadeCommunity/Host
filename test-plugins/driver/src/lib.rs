@@ -233,6 +233,8 @@ fn permission_request() -> PermissionRequest {
 		identifier: PermissionRequestIdentifier::new("request"),
 		tool_call: None,
 		title: "Run a command".to_owned(),
+		detail: None,
+		content: Vec::new(),
 		options: vec![
 			option("allow", "Allow", PermissionOptionKind::AllowOnce),
 			option("reject", "Reject", PermissionOptionKind::RejectOnce),

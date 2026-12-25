@@ -12,6 +12,7 @@ use crate::ContextPartKind;
 use crate::HostStatusResult;
 use crate::Message;
 use crate::MessageRole;
+use crate::PermissionRequest;
 use crate::PlanEntry;
 use crate::PromptContent;
 use crate::SessionIdentifier;
@@ -251,6 +252,27 @@ fn what_an_earlier_host_kept_of_a_session_decodes_and_encodes_the_same() -> Test
 	assert_eq!(serde_json::to_value(&decoded_usage)?, usage);
 	assert_eq!(serde_json::to_value(&decoded_thought)?, thought);
 	assert_eq!(serde_json::to_value(&decoded_tool_call)?, tool_call);
+
+	return Ok(());
+}
+
+/// A host from before T-0186 kept requests without what they approve, and a
+/// client from before it gets nothing new when a request says nothing more.
+#[test]
+fn a_permission_request_without_content_decodes_and_encodes_as_before() -> TestResult {
+	let request = json!({
+		"identifier": "r1",
+		"toolCall": "t1",
+		"title": "Edit notes.txt",
+		"options": [{ "identifier": "allow", "name": "Allow", "kind": "allowOnce" }],
+		"status": "pending",
+	});
+
+	let decoded: PermissionRequest = serde_json::from_value(request.clone())?;
+
+	assert_eq!(decoded.detail, None);
+	assert_eq!(decoded.content, []);
+	assert_eq!(serde_json::to_value(&decoded)?, request);
 
 	return Ok(());
 }
