@@ -34,6 +34,7 @@ use jade_protocol::TranscriptEntry;
 use jade_protocol::TurnState;
 use jade_protocol::TurnUpdate;
 use jade_protocol::Update;
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
@@ -185,6 +186,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	return mutex.lock().unwrap_or_else(PoisonError::into_inner);
 }
 
+/// What takes each migration back that added something, the newest first, with the
+/// version that it made.
+const UNDONE_MIGRATIONS: [(i64, &str); 6] = [
+	(9, "ALTER TABLE sessions DROP COLUMN parent;"),
+	(8, "DROP TABLE queued_prompts;"),
+	(7, "DROP TABLE images;"),
+	(5, "DROP TABLE settings;"),
+	(4, "DROP TABLE requests;"),
+	(3, "DROP TABLE projects;"),
+];
+
+/// Creates an empty database as a host with an older `version` of it left it.
+pub fn create_older_database(path: &Path, version: i64) {
+	drop(SessionStore::open(path).expect("the store opens"));
+
+	let connection = Connection::open(path).expect("the file opens");
+
+	for (made, undo) in UNDONE_MIGRATIONS {
+		if made > version {
+			connection.execute_batch(undo).expect("the migration is taken back");
+		}
+	}
+
+	connection
+		.pragma_update(None, "user_version", version)
+		.expect("the version is set");
+}
+
 /// The details of a new, active session.
 pub fn details(identifier: &str) -> Session {
 	return Session {
@@ -192,6 +221,7 @@ pub fn details(identifier: &str) -> Session {
 		agent: AgentIdentifier::new("scripted"),
 		agent_session: None,
 		project: Some(ProjectIdentifier::new("first")),
+		parent: None,
 		title: None,
 		state: SessionState::Active,
 		waiting_for_person: false,

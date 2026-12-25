@@ -42,6 +42,11 @@ pub struct Session {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub project: Option<ProjectIdentifier>,
 
+	/// The session whose agent started this one (T-0200). It never changes, and
+	/// the parent has none itself. Absent, a person started the session.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub parent: Option<SessionIdentifier>,
+
 	/// The title that the agent gave. Until then, the first line of the
 	/// person's first prompt that says something, cut to fit a list (T-0153).
 	#[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,7 @@
 use super::support::TestHost;
 use super::support::TestSession;
 use super::support::chunk;
+use super::support::create_older_database;
 use super::support::details;
 use super::support::messages;
 use super::support::snapshot_of;
@@ -159,6 +160,8 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		assert_eq!(cache.extras.turn_times.len(), 1, "the rest of the cache stays");
 	}
 
+	assert!(sessions.iter().all(|session| return session.details.parent.is_none()), "a person started each one");
+
 	let session = &sessions[0].details.identifier;
 	let image = StoredImage {
 		identifier: ImageIdentifier::new("image"),
@@ -171,10 +174,10 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 
 	assert_eq!(store.image(session, &image.identifier).expect("the image reads"), Some(image));
 
-	// The migrated database takes a session without a project, and removing a
-	// project does not reach it.
+	// The migrated database takes a session without a project that another one started, and removing a project does not
+	// reach it.
 	let without = StoredSession {
-		details: Session { project: None, ..details("without") },
+		details: Session { project: None, parent: Some(session.clone()), ..details("without") },
 		plugin: "scripted".to_owned(),
 		folder: "/tmp".into(),
 		sequence: 0,
@@ -187,15 +190,19 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 	let removed = ProjectIdentifier::new("bc636df56bc0a327caa4065633de84cb");
 	let count = store.delete_project_sessions(&removed).expect("the sessions are deleted");
 
-	let left: Vec<_> = store
-		.sessions()
-		.expect("the sessions read")
+	let sessions_left = store.sessions().expect("the sessions read");
+	let parents: Vec<_> = sessions_left
+		.iter()
+		.filter_map(|session| return session.details.parent.clone())
+		.collect();
+	let left: Vec<_> = sessions_left
 		.into_iter()
 		.map(|session| return session.details.project)
 		.collect();
 
 	assert_eq!(count, 1);
 	assert_eq!(left.len(), 2);
+	assert_eq!(parents, std::slice::from_ref(session));
 	assert!(left.contains(&None), "{left:?}");
 	assert!(left.contains(&Some(ProjectIdentifier::new("e234d02ea7182ddd0a5c7ea2f487155f"))), "{left:?}");
 }
@@ -238,12 +245,12 @@ fn a_database_of_a_newer_host_is_refused() {
 	let path = directory.path().join("sessions.sqlite");
 
 	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-	connection.pragma_update(None, "user_version", 9).expect("the version is set");
+	connection.pragma_update(None, "user_version", 99).expect("the version is set");
 	drop(connection);
 
 	let error = SessionStore::open(&path).err().expect("the store refuses the file");
 
-	assert!(error.to_string().contains("version 9"), "{error}");
+	assert!(error.to_string().contains("version 99"), "{error}");
 }
 
 #[test]
@@ -251,15 +258,7 @@ fn a_database_of_version_4_gains_the_settings() {
 	let directory = tempfile::tempdir().expect("a temporary folder");
 	let path = directory.path().join("sessions.sqlite");
 
-	drop(SessionStore::open(&path).expect("the store opens"));
-
-	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-
-	connection
-		.execute_batch("DROP TABLE settings; DROP TABLE images; DROP TABLE queued_prompts; PRAGMA user_version = 4;")
-		.expect("the database goes back to version 4");
-
-	drop(connection);
+	create_older_database(&path, 4);
 
 	let store = SessionStore::open(&path).expect("the store migrates");
 	let program = toml::Value::String("/opt/pi".to_owned());

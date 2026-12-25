@@ -1,5 +1,6 @@
 use crate::session_store::SessionStore;
 use crate::session_store::StoredProject;
+use crate::session_store::tests::support::create_older_database;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::Timestamp;
 use std::path::PathBuf;
@@ -18,18 +19,8 @@ fn a_database_from_before_the_projects_gets_their_table() {
 	let directory = tempfile::tempdir().expect("a temporary folder");
 	let path = directory.path().join("sessions.sqlite");
 
-	drop(SessionStore::open(&path).expect("the store opens"));
-
-	// Make the file what a host of T-0056 left: the sessions with line counts, at version 2.
-	let connection = rusqlite::Connection::open(&path).expect("the file opens");
-	connection
-		.execute_batch(
-			"DROP TABLE projects; DROP TABLE requests; DROP TABLE settings; DROP TABLE images; DROP TABLE queued_prompts;",
-		)
-		.expect("the tables are dropped");
-
-	connection.pragma_update(None, "user_version", 2).expect("the version is set");
-	drop(connection);
+	// What a host of T-0056 left: the sessions with line counts.
+	create_older_database(&path, 2);
 
 	let store = SessionStore::open(&path).expect("the store migrates");
 	store.insert_project(&project("a", "/a")).expect("the project is added");
@@ -41,7 +32,7 @@ fn a_database_from_before_the_projects_gets_their_table() {
 		.pragma_query_value(None, "user_version", |row| return row.get(0))
 		.expect("the version reads");
 
-	assert_eq!(version, 8);
+	assert_eq!(version, 9);
 }
 
 #[test]

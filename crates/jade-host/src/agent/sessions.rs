@@ -289,6 +289,7 @@ impl Sessions {
 			agent: parameters.agent.clone(),
 			agent_session: None,
 			project: parameters.project.clone(),
+			parent: None,
 			title: None,
 			state: SessionState::Active,
 			waiting_for_person: false,
