@@ -177,11 +177,7 @@ impl ProfileSettings {
 	}
 
 	fn snapshot(&self) -> Snapshot {
-		let changes = self.lock();
-
-		let plugins = self.plugins.plugins().map(describe).collect();
-		let sequence = self.topic.latest_sequence();
-		drop(changes);
+		let SettingListResult { plugins, sequence } = self.list();
 
 		return Snapshot { sequence, payload: Payload::from(&Update::SettingsSnapshot(SettingsSnapshot { plugins })) };
 	}

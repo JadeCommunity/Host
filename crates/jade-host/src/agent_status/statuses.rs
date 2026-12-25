@@ -405,13 +405,9 @@ impl Inner {
 	}
 
 	fn snapshot(&self) -> Snapshot {
-		let state = self.lock();
+		let AgentListResult { agents, sequence } = self.list();
 
-		let payload = Payload::from(&Update::AgentsSnapshot(AgentsSnapshot { agents: state.agents.clone() }));
-		let sequence = self.topic.latest_sequence();
-		drop(state);
-
-		return Snapshot { sequence, payload };
+		return Snapshot { sequence, payload: Payload::from(&Update::AgentsSnapshot(AgentsSnapshot { agents })) };
 	}
 
 	fn lock(&self) -> MutexGuard<'_, State> {

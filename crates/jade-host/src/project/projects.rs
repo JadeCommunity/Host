@@ -197,16 +197,10 @@ impl Projects {
 	}
 
 	fn snapshot(&self) -> Result<Snapshot, StoreError> {
-		let changes = self.lock();
+		let ProjectListResult { projects, sequence } = self.list()?;
+		let payload = Payload::from(&Update::ProjectsSnapshot(ProjectsSnapshot { projects }));
 
-		let projects = self.store.projects()?.iter().map(to_project).collect();
-		let sequence = self.topic.latest_sequence();
-		drop(changes);
-
-		return Ok(Snapshot {
-			sequence,
-			payload: Payload::from(&Update::ProjectsSnapshot(ProjectsSnapshot { projects })),
-		});
+		return Ok(Snapshot { sequence, payload });
 	}
 
 	fn lock(&self) -> MutexGuard<'_, ()> {
