@@ -1,4 +1,5 @@
 use super::permission::shorten;
+use super::shortening::shorten_text;
 use crate::plugin::CallError;
 use crate::plugin::bindings::exports::jade::host::driver::Action;
 use jade_protocol::ContentBlock;
@@ -8,6 +9,7 @@ use jade_protocol::Question;
 use jade_protocol::QuestionStatus;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
+use jade_protocol::ToolCallUpdate;
 use jade_protocol::Update;
 use serde::de::DeserializeOwned;
 
@@ -16,7 +18,8 @@ use serde::de::DeserializeOwned;
 #[derive(Debug, Clone, PartialEq)]
 pub enum DriverAction {
 	/// Publish an update of the session. It is of a `session/` kind that the
-	/// driver may send, and it names the session of the call.
+	/// driver may send, and it names the session of the call. The command of a
+	/// tool call is no longer than [`MAXIMUM_COMMAND_LENGTH`].
 	Emit(Box<Update>),
 
 	/// Write the bytes to the standard input of the agent's process.
@@ -39,6 +42,14 @@ pub enum DriverAction {
 	/// Stop the agent's process.
 	Stop,
 }
+
+/// The most bytes of a command that a tool call keeps.
+///
+/// Linux gives a program no longer argument, so there a command that an agent
+/// hands to `bash -c` is always whole. macOS takes up to 1 MiB. The transcript
+/// holds each command for as long as the session exists, and every client gets it
+/// with each snapshot.
+const MAXIMUM_COMMAND_LENGTH: usize = 128 * 1024;
 
 const HOST_IMAGES: &str = "the update has an image, which only the host adds, because it keeps the bytes";
 
@@ -78,9 +89,10 @@ pub(in crate::plugin) fn decode_actions(
 fn decode(action: Action, session: &SessionIdentifier) -> Result<DriverAction, Refusal> {
 	return match action {
 		Action::Emit(json) => {
-			let update = parse::<Update>(&json, "the update").map_err(|reason| return refuse("emit", reason))?;
+			let mut update = parse::<Update>(&json, "the update").map_err(|reason| return refuse("emit", reason))?;
 
 			check_update(&update, session).map_err(|reason| return refuse("emit", reason))?;
+			shorten_command(&mut update);
 
 			Ok(DriverAction::Emit(Box::new(update)))
 		}
@@ -152,6 +164,14 @@ fn check_update(update: &Update, session: &SessionIdentifier) -> Result<(), Stri
 	}
 
 	return Ok(());
+}
+
+/// Shortens the command of a tool call that takes more than
+/// [`MAXIMUM_COMMAND_LENGTH`], and says there how much is missing.
+fn shorten_command(update: &mut Update) {
+	if let Update::SessionToolCall(ToolCallUpdate { command: Some(command), .. }) = update {
+		shorten_text(&mut command.text, &mut command.characters_left_out, MAXIMUM_COMMAND_LENGTH);
+	}
 }
 
 /// The blocks of a message or of a tool call that `update` gives.
