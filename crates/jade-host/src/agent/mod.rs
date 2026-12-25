@@ -20,6 +20,7 @@ pub use self::listing::DEFAULT_LISTING_LIMIT;
 pub use self::listing::ListingOptions;
 pub use self::methods::add_session_methods;
 pub use self::options::SessionOptions;
+pub use self::sessions::AgentRuntime;
 pub use self::sessions::Sessions;
 
 pub(crate) mod identifier;

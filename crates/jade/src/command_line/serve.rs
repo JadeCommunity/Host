@@ -2,6 +2,7 @@ use super::ServeArguments;
 use super::ServeError;
 use crate::default_plugins::DEFAULT_PLUGINS;
 use crate::default_plugins::RUNNER;
+use jade_host::agent::AgentRuntime;
 use jade_host::agent::ListingOptions;
 use jade_host::agent::SessionOptions;
 use jade_host::agent::Sessions;
@@ -23,6 +24,7 @@ use jade_host::session_store::SessionStore;
 use jade_host::session_store::StoredSettings;
 use jade_host::settings::ProfileSettings;
 use jade_host::settings::add_setting_methods;
+use jade_host::socket::LaterRouter;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
@@ -36,11 +38,14 @@ use jade_host::status::host_status;
 use jade_host::stop::StopRequest;
 use jade_host::stop::add_host_stop;
 use jade_protocol::location::socket_path_in;
+use std::future::pending;
 use std::io;
 use std::sync::Arc;
+use tokio::select;
 use tokio::signal::unix::Signal;
 use tokio::signal::unix::SignalKind;
 use tokio::signal::unix::signal;
+use tokio::task::spawn_blocking;
 
 /// The signals that end the host.
 struct Shutdown {
@@ -54,7 +59,7 @@ impl Shutdown {
 	}
 
 	async fn wait(&mut self) {
-		tokio::select! {
+		select! {
 			_ = self.terminate.recv() => {}
 			_ = self.interrupt.recv() => {}
 		}
@@ -66,8 +71,11 @@ impl Shutdown {
 ///
 /// The host takes the lock of the state directory first, so that a second host
 /// for the same state directory stops at once, before it replaces a socket
-/// file, runs the login shell or compiles the plugins. A client that connects meanwhile waits in the socket's queue until
-/// the host serves.
+/// file, runs the login shell or compiles the plugins.
+///
+/// The sessions, their transcripts and the projects need neither, so a client
+/// gets them at once. A request that needs the agents or the plugins waits
+/// until those are there (T-0173).
 pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> {
 	// Installed first, so that a signal during the start still removes the socket.
 	let mut shutdown = Shutdown::install().map_err(ServeError::Signals)?;
@@ -94,58 +102,50 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let file_settings = configuration.plugins.clone();
 	let log = PluginLog::open(&state.logs().join(PLUGIN_LOG_FILE_NAME)).map_err(ServeError::PluginLog)?;
 
-	let loading = tokio::task::spawn_blocking(move || return load(&configuration, &stored_settings, log));
-
-	let (environment, plugins) = tokio::select! {
-		() = shutdown.wait() => return Ok(()),
-		loaded = loading => loaded??,
-	};
-
-	let status = host_status(&StatusSources {
-		version: env!("CARGO_PKG_VERSION"),
-		state_directory: &state,
-		socket: listener.path(),
-		plugins: &plugins,
-		environment: &environment,
-	});
-
-	let plugins = Arc::new(plugins);
-	let environment = Arc::new(environment);
-
-	// Detecting runs each plugin's code, so a client that connects meanwhile
-	// waits in the socket's queue, as it does while the plugins load. The
-	// listings of the models go on in the background.
-	let listing = ListingOptions::new(state.listing());
-
-	let statuses = tokio::select! {
-		() = shutdown.wait() => return Ok(()),
-		statuses = AgentStatuses::detect(Arc::clone(&plugins), Arc::clone(&environment), listing) => statuses,
-	};
-
-	let settings = ProfileSettings::new(Arc::clone(&plugins), file_settings, Arc::clone(&store), statuses.clone());
-
-	let sessions = Sessions::new(
-		plugins,
-		environment,
-		statuses.clone(),
-		state.session_folders(DEFAULT_PROFILE)?,
-		session_options,
-		store,
-	)?;
-
+	let sessions = Sessions::load(state.session_folders(DEFAULT_PROFILE)?, session_options, Arc::clone(&store))?;
 	let stop = StopRequest::default();
-	let work = sessions.clone();
-	let router = add_host_status(Router::new(), status, move || return work.work());
-	let router = add_host_stop(router, &sessions, &stop);
-	let router = add_session_methods(add_agent_methods(router, &statuses), &sessions);
-	let router = add_setting_methods(add_project_methods(router, &projects, &sessions), &settings);
+	let later = LaterRouter::new();
+	let router = add_host_stop(Router::new().later(later.clone()), &sessions, &stop);
+	let router = add_project_methods(add_session_methods(router, &sessions), &projects, &sessions);
 	let server = Server::new(router);
+	let socket = listener.path().to_path_buf();
+
+	let load_agents = async {
+		let loading = spawn_blocking(move || return load(&configuration, &stored_settings, log));
+		let (environment, plugins) = loading.await??;
+
+		let status = host_status(&StatusSources {
+			version: env!("CARGO_PKG_VERSION"),
+			state_directory: &state,
+			socket: &socket,
+			plugins: &plugins,
+			environment: &environment,
+		});
+
+		let plugins = Arc::new(plugins);
+		let environment = Arc::new(environment);
+
+		// The listings of the models go on in the background.
+		let listing = ListingOptions::new(state.listing());
+		let statuses = AgentStatuses::detect(Arc::clone(&plugins), Arc::clone(&environment), listing).await;
+		let settings = ProfileSettings::new(Arc::clone(&plugins), file_settings, store, statuses.clone());
+
+		let work = sessions.clone();
+		let router = add_host_status(Router::new(), status, move || return work.work());
+
+		later.serve(add_setting_methods(add_agent_methods(router, &statuses), &settings));
+		sessions.run_agents_with(AgentRuntime { plugins, environment, statuses });
+
+		// A host whose plugins cannot load stops, and otherwise it goes on.
+		return pending().await;
+	};
 
 	// Dropping the listener when this function returns removes the socket file.
-	let result = tokio::select! {
+	let result = select! {
 		() = shutdown.wait() => Ok(()),
 		() = stop.accepted() => Ok(()),
 		result = server.serve(listener) => result.map_err(ServeError::Accept),
+		result = load_agents => result,
 	};
 
 	// The agents never outlive the host (D-0042).

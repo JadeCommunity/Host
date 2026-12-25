@@ -1,5 +1,6 @@
 use super::Caller;
 use super::DEFAULT_RETENTION;
+use super::LaterRouter;
 use super::Router;
 use super::Server;
 use super::SocketError;
@@ -733,6 +734,72 @@ async fn socket_answers_a_method_that_does_not_exist() -> TestResult {
 	let response = client.call("missing", None, None).await?;
 
 	assert_eq!(failure(response)?.code, error_code::METHOD_NOT_FOUND);
+
+	return Ok(());
+}
+
+#[tokio::test]
+async fn socket_holds_only_the_requests_for_what_the_host_does_not_serve_yet() -> TestResult {
+	let later = LaterRouter::new();
+	let (early, late) = (Topic::with_retention(8), Topic::with_retention(8));
+
+	let host = Host::start(
+		Router::new()
+			.topic("early", early)
+			.query("early/list", |_| async { return Ok(json!("early")) })
+			.later(later.clone()),
+	)?;
+
+	let mut client = host.connect_initialized().await?;
+
+	let request = |identifier, method: &str, parameters| {
+		return Request::new(RequestIdentifier::Number(identifier), method, parameters);
+	};
+
+	let subscribe = |topic: &str| {
+		return serde_json::to_value(SubscribeParameters { topic: topic.to_owned(), last_sequence: None });
+	};
+
+	client.send(&request(100, "late/list", None)).await?;
+	client.send(&request(101, SUBSCRIBE_METHOD, Some(subscribe("late")?))).await?;
+	client.send(&request(102, "nowhere", None)).await?;
+	client.send(&request(103, "early/list", None)).await?;
+	client.send(&request(104, SUBSCRIBE_METHOD, Some(subscribe("early")?))).await?;
+
+	let mut answered = Vec::new();
+
+	for _ in 0..2 {
+		answered.push(client.receive_response().await?.identifier);
+	}
+
+	answered.sort_by_key(|identifier| return format!("{identifier:?}"));
+
+	assert_eq!(answered, [103, 104].map(|identifier| return Some(RequestIdentifier::Number(identifier))));
+
+	later.serve(
+		Router::new()
+			.topic("late", late.clone())
+			.query("late/list", |_| async { return Ok(json!("late")) }),
+	);
+
+	let mut outcomes = Vec::new();
+
+	for _ in 0..3 {
+		let response = client.receive_response().await?;
+
+		outcomes.push((response.identifier, matches!(response.payload, ResponsePayload::Success { .. })));
+	}
+
+	outcomes.sort_by_key(|(identifier, _)| return format!("{identifier:?}"));
+
+	assert_eq!(
+		outcomes,
+		[(100, true), (101, true), (102, false)]
+			.map(|(identifier, is_served)| return (Some(RequestIdentifier::Number(identifier)), is_served))
+	);
+
+	late.publish(json!("news"));
+	assert_eq!(client.receive_update().await?.payload, json!("news"));
 
 	return Ok(());
 }

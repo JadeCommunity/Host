@@ -84,6 +84,7 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::time::Duration;
+use tokio::sync::SetOnce;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
@@ -106,9 +107,8 @@ pub struct Sessions {
 }
 
 pub(super) struct Inner {
-	plugins: Arc<PluginHost>,
-	environment: Arc<HostEnvironment>,
-	statuses: AgentStatuses,
+	/// What runs the agents. A request that starts one waits for it.
+	runtime: SetOnce<AgentRuntime>,
 
 	/// Holds the folder of each session without a project, named after the
 	/// session.
@@ -124,13 +124,43 @@ pub(super) struct Inner {
 	plugin_failures: Mutex<HashMap<String, u64>>,
 }
 
+/// What the agents of the sessions come from and run with.
+pub struct AgentRuntime {
+	pub plugins: Arc<PluginHost>,
+	pub environment: Arc<HostEnvironment>,
+	pub statuses: AgentStatuses,
+}
+
 impl Sessions {
-	/// The sessions of `store`, whose agents come from `plugins` and run
-	/// with `environment` (D-0043), in the folders of the projects of `store`. A
-	/// session without a project gets a folder of its own in
-	/// `session_folders` (D-0143), which is an absolute path. `statuses` tells
-	/// whether an agent can start a session, and learns from a session that an
-	/// agent needs a sign-in (T-0013).
+	/// The sessions of [`load`](Self::load), whose agents come from `plugins` and
+	/// run with `environment` (D-0043). `statuses` tells whether an agent can
+	/// start a session, and learns from a session that an agent needs a sign-in
+	/// (T-0013).
+	///
+	/// # Errors
+	///
+	/// Fails as `load` does.
+	pub fn new(
+		plugins: Arc<PluginHost>,
+		environment: Arc<HostEnvironment>,
+		statuses: AgentStatuses,
+		session_folders: PathBuf,
+		options: SessionOptions,
+		store: Arc<SessionStore>,
+	) -> Result<Self, StoreError> {
+		let sessions = Self::load(session_folders, options, store)?;
+		sessions.run_agents_with(AgentRuntime { plugins, environment, statuses });
+
+		return Ok(sessions);
+	}
+
+	/// The sessions of `store`, whose agents run in the folders of the projects
+	/// of `store`. A session without a project gets a folder of its own in
+	/// `session_folders` (D-0143), which is an absolute path.
+	///
+	/// The sessions can be read at once. An agent starts once
+	/// [`run_agents_with`](Self::run_agents_with) says what it runs with, and
+	/// what needs one waits until then.
 	///
 	/// No agent runs yet, so a session that worked when the host stopped is
 	/// active. A session that got its first prompt from a host that gave no
@@ -139,10 +169,7 @@ impl Sessions {
 	/// # Errors
 	///
 	/// Fails when the store cannot be read or written.
-	pub fn new(
-		plugins: Arc<PluginHost>,
-		environment: Arc<HostEnvironment>,
-		statuses: AgentStatuses,
+	pub fn load(
 		session_folders: PathBuf,
 		options: SessionOptions,
 		store: Arc<SessionStore>,
@@ -187,9 +214,7 @@ impl Sessions {
 			.collect();
 
 		let inner = Inner {
-			plugins,
-			environment,
-			statuses,
+			runtime: SetOnce::new(),
 			session_folders,
 			options,
 			storage,
@@ -200,6 +225,11 @@ impl Sessions {
 		};
 
 		return Ok(Self { inner: Arc::new(inner) });
+	}
+
+	/// Says what the agents run with. Only the first call does it.
+	pub fn run_agents_with(&self, runtime: AgentRuntime) {
+		let _ = self.inner.runtime.set(runtime);
 	}
 
 	/// Starts a session of `parameters.agent` in the folder of
@@ -220,6 +250,7 @@ impl Sessions {
 	/// when the agent's list does not offer the model and the effort (T-0078), or
 	/// the mode (T-0152), and when the host stops.
 	pub async fn create(&self, parameters: &SessionCreateParameters) -> Result<Session, SessionCreateError> {
+		let runtime = self.inner.runtime.wait().await;
 		let _start = self.inner.starts.begin()?;
 		let identifier = SessionIdentifier::new(random_identifier());
 
@@ -228,19 +259,18 @@ impl Sessions {
 			None => self.inner.session_folders.join(identifier.as_str()),
 		};
 
-		let (plugin, declaration) = self
-			.inner
+		let (plugin, declaration) = runtime
 			.find_agent(&parameters.agent)
 			.ok_or_else(|| return AgentNotFound { agent: parameters.agent.clone() })?;
 
-		self.inner.check_ready(plugin, declaration, &parameters.agent).await?;
+		runtime.check_ready(plugin, declaration, &parameters.agent).await?;
 
 		if let Some(choice) = &parameters.model {
-			check_offered(&self.inner.statuses.models(&parameters.agent), &parameters.agent, choice)?;
+			check_offered(&runtime.statuses.models(&parameters.agent), &parameters.agent, choice)?;
 		}
 
 		if let Some(mode) = &parameters.mode
-			&& !self.inner.statuses.offers_mode(&parameters.agent, mode)
+			&& !runtime.statuses.offers_mode(&parameters.agent, mode)
 		{
 			return Err(ModeNotOffered { agent: parameters.agent.clone(), mode: mode.clone() }.into());
 		}
@@ -328,11 +358,12 @@ impl Sessions {
 		session: &SessionIdentifier,
 		prompt: Vec<PromptContent>,
 	) -> Result<SessionPromptResult, SessionPromptError> {
+		let runtime = self.inner.runtime.wait().await;
 		let _start = self.inner.starts.begin()?;
 		let record = self.inner.record(session)?;
 
 		let prompt = CheckedPrompt::check(prompt, || {
-			return record.images_taken(&self.inner.statuses.models(&record.details().agent));
+			return record.images_taken(&runtime.statuses.models(&record.details().agent));
 		})?;
 
 		let run = self.start_if_needed::<SessionPromptError>(session).await?;
@@ -401,6 +432,8 @@ impl Sessions {
 		&self,
 		parameters: SessionSetConfigurationOptionParameters,
 	) -> Result<(), SessionSetConfigurationOptionError> {
+		self.inner.runtime.wait().await;
+
 		let _start = self.inner.starts.begin()?;
 		let session = &parameters.session;
 		let run = self.start_if_needed::<SessionSetConfigurationOptionError>(session).await?;
@@ -648,12 +681,13 @@ impl Sessions {
 			return Err(missing_folder(project, record.folder()).into());
 		}
 
-		let (plugin, declaration) = self
-			.inner
+		let runtime = self.inner.runtime.wait().await;
+
+		let (plugin, declaration) = runtime
 			.find_agent(&details.agent)
 			.ok_or_else(|| return not_ready(&details.agent, AgentState::Missing, None))?;
 
-		self.inner.check_ready(plugin, declaration, &details.agent).await?;
+		runtime.check_ready(plugin, declaration, &details.agent).await?;
 
 		self.start(&record, details.agent_session).await;
 		drop(guard);
@@ -677,10 +711,11 @@ impl Sessions {
 	/// caller holds the record's `starting` lock.
 	async fn start(&self, record: &Arc<SessionRecord>, agent_session: Option<AgentSessionIdentifier>) {
 		let inner = &self.inner;
+		let runtime = inner.runtime.wait().await;
 		let session = record.identifier();
 		let details = record.details();
 
-		let Some(plugin) = inner.plugins.plugin(record.plugin()) else {
+		let Some(plugin) = runtime.plugins.plugin(record.plugin()) else {
 			return;
 		};
 
@@ -732,7 +767,7 @@ impl Sessions {
 			return;
 		};
 
-		let process = match AgentProcess::spawn(&agent_launch, record.folder(), &inner.environment) {
+		let process = match AgentProcess::spawn(&agent_launch, record.folder(), &runtime.environment) {
 			Ok(process) => process,
 			Err(error) => {
 				record.set_error(Some(SessionError::new(format!("the agent could not start: {error}"))));
@@ -746,7 +781,7 @@ impl Sessions {
 
 		let (run, handle) = Run::new(
 			Arc::clone(record),
-			Arc::clone(&inner.plugins),
+			Arc::clone(&runtime.plugins),
 			Arc::downgrade(inner),
 			inner.options,
 			process,
@@ -755,6 +790,36 @@ impl Sessions {
 
 		inner.lock_runs().insert(session.clone(), handle);
 		tokio::spawn(run.run(launch.actions));
+	}
+}
+
+impl AgentRuntime {
+	/// An agent that a loaded plugin declares and drives, with its plugin.
+	fn find_agent(&self, agent: &AgentIdentifier) -> Option<(&Plugin, &AgentDeclaration)> {
+		return self
+			.plugins
+			.agents()
+			.find(|(_, declaration)| return declaration.identifier == agent.as_str())
+			.filter(|(plugin, _)| return plugin.has_driver());
+	}
+
+	/// Checks that the agent's program is on the host's PATH (D-0043) and that
+	/// its plugin supports the installed version (D-0080).
+	async fn check_ready(
+		&self,
+		plugin: &Plugin,
+		declaration: &AgentDeclaration,
+		agent: &AgentIdentifier,
+	) -> Result<(), AgentNotReady> {
+		let launch = plugin
+			.launch(agent.as_str())
+			.ok_or_else(|| return not_ready(agent, AgentState::Missing, None))?;
+
+		if let Availability::Missing { .. } = launch.availability(&self.environment) {
+			return Err(not_ready(agent, AgentState::Missing, declaration.install_hint.clone()));
+		}
+
+		return self.statuses.check_supported(agent).await;
 	}
 }
 
@@ -782,7 +847,9 @@ impl Inner {
 	/// An agent answered a session with a sign-in error: the list of agents
 	/// shows that it needs one.
 	pub(super) fn sign_in_required(&self, agent: &AgentIdentifier, hint: &str) {
-		self.statuses.sign_in_required(agent, hint);
+		if let Some(runtime) = self.runtime.get() {
+			runtime.statuses.sign_in_required(agent, hint);
+		}
 	}
 
 	/// The folder of a project, where a new session of it runs.
@@ -831,34 +898,6 @@ impl Inner {
 	/// The agent that runs a session, when one still runs.
 	fn run(&self, session: &SessionIdentifier) -> Option<RunHandle> {
 		return self.lock_runs().get(session).filter(|run| return run.is_running()).cloned();
-	}
-
-	/// An agent that a loaded plugin declares and drives, with its plugin.
-	fn find_agent(&self, agent: &AgentIdentifier) -> Option<(&Plugin, &AgentDeclaration)> {
-		return self
-			.plugins
-			.agents()
-			.find(|(_, declaration)| return declaration.identifier == agent.as_str())
-			.filter(|(plugin, _)| return plugin.has_driver());
-	}
-
-	/// Checks that the agent's program is on the host's PATH (D-0043) and that
-	/// its plugin supports the installed version (D-0080).
-	async fn check_ready(
-		&self,
-		plugin: &Plugin,
-		declaration: &AgentDeclaration,
-		agent: &AgentIdentifier,
-	) -> Result<(), AgentNotReady> {
-		let launch = plugin
-			.launch(agent.as_str())
-			.ok_or_else(|| return not_ready(agent, AgentState::Missing, None))?;
-
-		if let Availability::Missing { .. } = launch.availability(&self.environment) {
-			return Err(not_ready(agent, AgentState::Missing, declaration.install_hint.clone()));
-		}
-
-		return self.statuses.check_supported(agent).await;
 	}
 
 	fn plugin_failures(&self, plugin: &str) -> u64 {
