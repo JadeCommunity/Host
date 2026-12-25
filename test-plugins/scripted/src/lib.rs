@@ -33,8 +33,8 @@
 //!   the session of the call;
 //! - `{"type":"image"}` adds a message with an image, which the host refuses;
 //! - `{"type":"ask"}` asks for permission, with the request `request` and its
-//!   option `allow`. The members `detail` and `content` go into the request as
-//!   they are;
+//!   option `allow`. The members `detail` and `content`, and `options` in the
+//!   place of that one, go into the request as they are;
 //! - `{"type":"question"}` asks the question `question`, a choice of one
 //!   of the options `yes` and `no`, or of both when `multiple` is true. It takes
 //!   a text of the person when `takesText` is true;
@@ -152,6 +152,9 @@ enum Output {
 struct AskedPermission {
 	detail: Option<String>,
 	content: Vec<PermissionContent>,
+
+	/// The answers on offer, instead of one that allows.
+	options: Option<Vec<PermissionOption>>,
 }
 
 /// What the choice of a `question` line lets the person do.
@@ -439,12 +442,16 @@ fn permission_request(asked: AskedPermission) -> PermissionRequest {
 		tool_call: None,
 		title: "Run a command".to_owned(),
 		detail: asked.detail,
+		characters_left_out: None,
 		content: asked.content,
-		options: vec![PermissionOption {
-			identifier: PermissionOptionIdentifier::new("allow"),
-			name: "Allow".to_owned(),
-			kind: PermissionOptionKind::AllowOnce,
-		}],
+		options: asked.options.unwrap_or_else(|| {
+			return vec![PermissionOption {
+				identifier: PermissionOptionIdentifier::new("allow"),
+				name: "Allow".to_owned(),
+				kind: PermissionOptionKind::AllowOnce,
+				characters_left_out: None,
+			}];
+		}),
 		status: PermissionRequestStatus::Pending,
 		selected_option: None,
 		answered_by: None,
@@ -457,6 +464,7 @@ fn question(asked: &AskedChoice) -> Question {
 			identifier: QuestionOptionIdentifier::new(identifier),
 			label: identifier.to_owned(),
 			description: None,
+			characters_left_out: None,
 		};
 	};
 
@@ -464,6 +472,7 @@ fn question(asked: &AskedChoice) -> Question {
 		identifier: QuestionIdentifier::new("question"),
 		title: "Go on?".to_owned(),
 		detail: None,
+		characters_left_out: None,
 		input: QuestionInput::Choice(ChoiceInput {
 			options: vec![option("yes"), option("no")],
 			multiple: asked.multiple,

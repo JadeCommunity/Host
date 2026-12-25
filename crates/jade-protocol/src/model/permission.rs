@@ -36,6 +36,12 @@ pub struct PermissionOption {
 	pub name: String,
 
 	pub kind: PermissionOptionKind,
+
+	/// How many characters are missing at the end of the name, because it is
+	/// longer than what an option carries. The name then ends with an ellipsis.
+	/// Left out when it is whole.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
 }
 
 open_enum! {
@@ -143,6 +149,12 @@ pub struct PermissionRequest {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub detail: Option<String>,
 
+	/// How many characters are missing at the end of the title and of the detail
+	/// together, because they are longer than what a request carries. A text that
+	/// misses some ends with an ellipsis. Left out when both are whole.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
+
 	/// What the person allows, as far as the title does not say it (T-0186).
 	///
 	/// The host shortens long texts, and each content says how much of it is
@@ -183,6 +195,11 @@ pub struct PermissionRequestUpdate {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub detail: Option<String>,
+
+	/// How many characters the title and the detail lack, as in
+	/// `PermissionRequest`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
 
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub content: Vec<PermissionContent>,

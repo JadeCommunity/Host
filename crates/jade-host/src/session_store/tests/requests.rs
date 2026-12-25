@@ -37,11 +37,13 @@ fn request(status: PermissionRequestStatus, answered_by: Option<&str>) -> Permis
 		tool_call: None,
 		title: "Run a command".to_owned(),
 		detail: None,
+		characters_left_out: None,
 		content: Vec::new(),
 		options: vec![PermissionOption {
 			identifier: allow.clone(),
 			name: "Allow".to_owned(),
 			kind: PermissionOptionKind::AllowOnce,
+			characters_left_out: None,
 		}],
 		status,
 		selected_option: answered.then_some(allow),
@@ -84,6 +86,7 @@ async fn a_request_loses_what_it_approves_when_it_no_longer_waits() {
 
 	let waiting = Ask::Permission(PermissionRequest {
 		detail: Some("Notes the date".to_owned()),
+		characters_left_out: Some(4),
 		content: vec![PermissionContent::Plan(ProposedText { text: "Read".to_owned(), characters_left_out: None })],
 		..request(PermissionRequestStatus::Pending, None)
 	});
@@ -102,6 +105,7 @@ async fn a_request_loses_what_it_approves_when_it_no_longer_waits() {
 
 	let cancelled = Ask::Permission(PermissionRequest {
 		detail: Some("Notes the date".to_owned()),
+		characters_left_out: Some(4),
 		..request(PermissionRequestStatus::Cancelled, None)
 	});
 

@@ -47,6 +47,7 @@ fn permission(status: PermissionRequestStatus) -> Update {
 		tool_call: None,
 		title: "Run a command".to_owned(),
 		detail: None,
+		characters_left_out: None,
 		content: Vec::new(),
 		options: Vec::new(),
 		status,

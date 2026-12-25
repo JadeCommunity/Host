@@ -2594,6 +2594,15 @@
 		"PermissionOption": {
 			"description": "One answer that a permission request offers.",
 			"properties": {
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of the name, because it is\nlonger than what an option carries. The name then ends with an ellipsis.\nLeft out when it is whole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
 				"identifier": {
 					"$ref": "#/$defs/PermissionOptionIdentifier"
 				},
@@ -2682,6 +2691,15 @@
 						}
 					],
 					"description": "The client that answered, once the request is answered (D-0097)."
+				},
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of the title and of the detail\ntogether, because they are longer than what a request carries. A text that\nmisses some ends with an ellipsis. Left out when both are whole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
 				},
 				"content": {
 					"description": "What the person allows, as far as the title does not say it (T-0186).\n\nThe host shortens long texts, and each content says how much of it is\nmissing. Only a request that waits has content: what happened after the\nanswer is in the transcript, and a change that the person refused is\nnowhere.",
@@ -2824,6 +2842,15 @@
 						{
 							"type": "null"
 						}
+					]
+				},
+				"charactersLeftOut": {
+					"description": "How many characters the title and the detail lack, as in\n`PermissionRequest`.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
 					]
 				},
 				"content": {
@@ -3521,6 +3548,15 @@
 					],
 					"description": "The client that answered, once the question is answered (D-0097)."
 				},
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of the title and of the detail\ntogether, because they are longer than what a question carries. A text that\nmisses some ends with an ellipsis. Left out when both are whole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
 				"detail": {
 					"description": "More about the question, when the agent gives it.",
 					"type": [
@@ -3852,6 +3888,15 @@
 		"QuestionOption": {
 			"description": "One option of a question.",
 			"properties": {
+				"charactersLeftOut": {
+					"description": "How many characters are missing at the end of the label and of the\ndescription together, because they are longer than what an option carries.\nA text that misses some ends with an ellipsis. Left out when both are\nwhole.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
 				"description": {
 					"type": [
 						"string",
@@ -3925,6 +3970,15 @@
 						{
 							"type": "null"
 						}
+					]
+				},
+				"charactersLeftOut": {
+					"description": "How many characters the title and the detail lack, as in `Question`.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
 					]
 				},
 				"detail": {

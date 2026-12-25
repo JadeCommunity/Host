@@ -226,6 +226,7 @@ fn permission_request() -> PermissionRequest {
 			identifier: PermissionOptionIdentifier::new(identifier),
 			name: name.to_owned(),
 			kind,
+			characters_left_out: None,
 		};
 	};
 
@@ -234,6 +235,7 @@ fn permission_request() -> PermissionRequest {
 		tool_call: None,
 		title: "Run a command".to_owned(),
 		detail: None,
+		characters_left_out: None,
 		content: Vec::new(),
 		options: vec![
 			option("allow", "Allow", PermissionOptionKind::AllowOnce),
@@ -250,6 +252,7 @@ fn question() -> Question {
 		identifier: QuestionIdentifier::new("question"),
 		title: "Which name?".to_owned(),
 		detail: None,
+		characters_left_out: None,
 		input: QuestionInput::Text(TextInput { multiline: false, placeholder: None, initial_text: None }),
 		status: QuestionStatus::Pending,
 		answer: None,
