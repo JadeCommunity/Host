@@ -19,6 +19,13 @@ pub struct QuestionOption {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub description: Option<String>,
+
+	/// How many characters are missing at the end of the label and of the
+	/// description together, because they are longer than what an option carries.
+	/// A text that misses some ends with an ellipsis. Left out when both are
+	/// whole.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
 }
 
 /// A question answered by picking among options, or in the person's own words
@@ -155,6 +162,12 @@ pub struct Question {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub detail: Option<String>,
 
+	/// How many characters are missing at the end of the title and of the detail
+	/// together, because they are longer than what a question carries. A text that
+	/// misses some ends with an ellipsis. Left out when both are whole.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
+
 	pub input: QuestionInput,
 	pub status: QuestionStatus,
 
@@ -181,6 +194,10 @@ pub struct QuestionUpdate {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub detail: Option<String>,
+
+	/// How many characters the title and the detail lack, as in `Question`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
 
 	pub input: QuestionInput,
 	pub status: QuestionStatus,

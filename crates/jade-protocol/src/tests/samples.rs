@@ -574,6 +574,7 @@ pub fn permission_requests() -> Vec<PermissionRequest> {
 				identifier: PermissionOptionIdentifier::new(format!("option-{index}")),
 				name: "Allow".to_owned(),
 				kind,
+				characters_left_out: (index == 1).then_some(7),
 			};
 		})
 		.collect();
@@ -598,6 +599,7 @@ pub fn permission_requests() -> Vec<PermissionRequest> {
 				tool_call: Some(ToolCallIdentifier::new("tool-call-0")),
 				title: "Run ls".to_owned(),
 				detail: is_pending.then(|| return "Lists the files".to_owned()),
+				characters_left_out: is_pending.then_some(4),
 				content: is_pending.then(permission_contents).unwrap_or_default(),
 				options: options.clone(),
 				status,
@@ -627,11 +629,13 @@ pub fn questions() -> Vec<Question> {
 					identifier: QuestionOptionIdentifier::new("yes"),
 					label: "Yes".to_owned(),
 					description: None,
+					characters_left_out: None,
 				},
 				QuestionOption {
 					identifier: QuestionOptionIdentifier::new("no"),
 					label: "No".to_owned(),
 					description: Some("Stop here".to_owned()),
+					characters_left_out: Some(6),
 				},
 			],
 			multiple: false,
@@ -663,6 +667,7 @@ pub fn questions() -> Vec<Question> {
 				identifier: QuestionIdentifier::new(format!("question-{index}")),
 				title: "Go on?".to_owned(),
 				detail: Some("The agent asks before it deletes files.".to_owned()),
+				characters_left_out: (index == 0).then_some(5),
 				input,
 				status,
 				answer,
@@ -1020,6 +1025,7 @@ pub fn updates() -> Vec<Update> {
 			tool_call: request.tool_call,
 			title: request.title,
 			detail: request.detail,
+			characters_left_out: request.characters_left_out,
 			content: request.content,
 			options: request.options,
 			status: request.status,
@@ -1034,6 +1040,7 @@ pub fn updates() -> Vec<Update> {
 			question: question.identifier,
 			title: question.title,
 			detail: question.detail,
+			characters_left_out: question.characters_left_out,
 			input: question.input,
 			status: question.status,
 			answer: question.answer,
