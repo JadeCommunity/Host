@@ -9,8 +9,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// `setting/list`: the settings of every loaded plugin, with their values
-/// (T-0081).
+/// `setting/list`: the settings of every loaded plugin and of the host, with
+/// their values (T-0081).
 #[derive(Debug, Clone, Copy)]
 pub struct SettingList;
 
@@ -30,6 +30,11 @@ pub struct SettingListResult {
 	/// The loaded plugins, ordered by identifier.
 	pub plugins: Vec<PluginSettings>,
 
+	/// The settings of the host itself (T-0200). Absent from a host that is older
+	/// than the field.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub host: Option<PluginSettings>,
+
 	/// The sequence number of the topic `settings` that the list reflects.
 	pub sequence: u64,
 }
@@ -39,7 +44,8 @@ pub struct SettingListResult {
 /// settings of the plugin (T-0081).
 ///
 /// The value reaches the next start of the agent and the next detection.
-/// Sessions that run keep the values they started with (D-0085).
+/// Sessions that run keep the values they started with (D-0085). A value of the
+/// host holds at once.
 #[derive(Debug, Clone, Copy)]
 pub struct SettingSet;
 
@@ -56,6 +62,7 @@ impl Method for SettingSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingSetParameters {
+	/// The plugin, or `host` for a setting of the host.
 	pub plugin: PluginIdentifier,
 
 	/// The key of the setting.

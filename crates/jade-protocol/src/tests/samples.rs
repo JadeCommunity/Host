@@ -1041,7 +1041,8 @@ pub fn updates() -> Vec<Update> {
 		Update::ProjectRemoved(ProjectRemoved { project: project().identifier }),
 		Update::ProjectsSnapshot(ProjectsSnapshot { projects: vec![project()] }),
 		Update::SettingsPlugin(plugin_settings()),
-		Update::SettingsSnapshot(SettingsSnapshot { plugins: vec![plugin_settings()] }),
+		Update::SettingsHost(plugin_settings()),
+		Update::SettingsSnapshot(SettingsSnapshot { plugins: vec![plugin_settings()], host: Some(plugin_settings()) }),
 		Update::Unknown(unknown_variant("session/terminal")),
 	]);
 

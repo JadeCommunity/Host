@@ -135,6 +135,13 @@ fn manifest_refuses_a_program_that_is_a_path() {
 }
 
 #[test]
+fn manifest_refuses_the_identifier_that_stands_for_the_host() {
+	let text = minimal("").replace("identifier = \"one\"", "identifier = \"host\"");
+
+	assert!(matches!(parse(&text), Err(ManifestError::Invalid { ref key, .. }) if key == "identifier"));
+}
+
+#[test]
 fn manifest_refuses_two_agents_with_the_same_identifier() {
 	let agent = "[[agents]]\nidentifier = \"a\"\nname = \"A\"\nprogram = \"a\"\n";
 	let result = parse(&minimal(&format!("{agent}{agent}")));

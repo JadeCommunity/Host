@@ -338,7 +338,11 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 		assert_round_trip(&QuestionAnswerParameters { session: session(), question, answer })?;
 	}
 
-	assert_round_trip(&SettingListResult { plugins: vec![samples::plugin_settings()], sequence: 4 })?;
+	assert_round_trip(&SettingListResult {
+		plugins: vec![samples::plugin_settings()],
+		host: Some(samples::plugin_settings()),
+		sequence: 4,
+	})?;
 	assert_round_trip(&samples::plugin_settings())?;
 
 	for value in samples::setting_values().into_iter().map(Some).chain([None]) {

@@ -65,12 +65,17 @@ pub struct ProjectsSnapshot {
 	pub projects: Vec<Project>,
 }
 
-/// The update of kind `settings/snapshot`: the settings of every plugin,
-/// which replace the list the client had.
+/// The update of kind `settings/snapshot`: the settings of every plugin and of
+/// the host, which replace those the client had.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSnapshot {
 	pub plugins: Vec<PluginSettings>,
+
+	/// The settings of the host itself (T-0200). Absent from a host that is older
+	/// than the field.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub host: Option<PluginSettings>,
 }
 
 open_union! {
@@ -161,7 +166,10 @@ open_union! {
 		/// plugin with the same identifier whole.
 		SettingsPlugin(PluginSettings) = "settings/plugin",
 
-		/// The settings of every plugin.
+		/// A setting of the host changed. They replace its settings whole.
+		SettingsHost(PluginSettings) = "settings/host",
+
+		/// The settings of every plugin and of the host.
 		SettingsSnapshot(SettingsSnapshot) = "settings/snapshot",
 	}
 }

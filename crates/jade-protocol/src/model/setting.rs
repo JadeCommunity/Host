@@ -6,8 +6,12 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+/// What names the host where the methods of the settings name a plugin, because
+/// the host has settings of its own (T-0200). No plugin has this identifier.
+pub const HOST_SETTINGS: &str = "host";
+
 /// The settings of one plugin, which a client draws as a form (D-0085,
-/// D-0102).
+/// D-0102). Those of the host itself have the same shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginSettings {
@@ -31,7 +35,8 @@ pub struct PluginSettings {
 #[serde(rename_all = "camelCase")]
 pub struct Setting {
 	/// The key of the setting, as the configuration file writes it under
-	/// `[plugins.<identifier>.settings]`.
+	/// `[plugins.<identifier>.settings]`. That of a setting of the host starts with
+	/// its table, such as `sessions.started_at_once`.
 	pub key: String,
 
 	/// The name of the setting, for the person.

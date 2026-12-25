@@ -112,9 +112,6 @@ impl PluginSettings {
 		configuration: Option<&PluginConfiguration>,
 		profile: Option<&BTreeMap<String, toml::Value>>,
 	) -> Self {
-		let plugin = manifest.identifier.as_str();
-		let mut problems = Vec::new();
-
 		let empty = BTreeMap::new();
 		let file = configuration.map_or(&empty, |configuration| return &configuration.settings);
 		let profile = profile.unwrap_or(&empty);
@@ -124,9 +121,24 @@ impl PluginSettings {
 			_ => Vec::new(),
 		};
 
-		let mut entries = Vec::with_capacity(manifest.settings.len() + standard.len());
+		let settings: Vec<Setting> = manifest.settings.iter().cloned().chain(standard).collect();
 
-		for setting in manifest.settings.iter().cloned().chain(standard) {
+		return Self::resolve_all(&manifest.identifier, manifest.agents.len(), settings, file, profile);
+	}
+
+	/// Gives each one of `settings` its value, as [`resolve`](Self::resolve) does
+	/// for those of a plugin. `plugin` has `agents` agents, or is the host.
+	pub(crate) fn resolve_all(
+		plugin: &str,
+		agents: usize,
+		settings: Vec<Setting>,
+		file: &BTreeMap<String, toml::Value>,
+		profile: &BTreeMap<String, toml::Value>,
+	) -> Self {
+		let mut problems = Vec::new();
+		let mut entries = Vec::with_capacity(settings.len());
+
+		for setting in settings {
 			let (supplied, source) = match (file.get(&setting.key), profile.get(&setting.key)) {
 				(Some(value), _) => (value, SettingSource::File),
 				(None, Some(value)) => (value, SettingSource::Profile),
@@ -160,8 +172,6 @@ impl PluginSettings {
 			if entries.iter().any(|entry| return entry.setting.key == *key) {
 				continue;
 			}
-
-			let agents = manifest.agents.len();
 
 			if agents > 1 && RESERVED_SETTING_KEYS.contains(&key.as_str()) {
 				problems.push(SettingsProblem::AmbiguousAgent { plugin: plugin.to_owned(), key: key.clone(), agents });
