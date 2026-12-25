@@ -118,8 +118,8 @@ pub(super) struct RunHandle {
 	ended: watch::Receiver<bool>,
 
 	/// Whether the agent leaves because the session needs it no longer. Held while
-	/// a request is sent and while the task decides it, so the task refuses no
-	/// request that was sent before.
+	/// a request is sent, while the task decides it and while the task ends, so the
+	/// task refuses no request that was sent before and leaves none without an end.
 	leaving: Arc<Mutex<bool>>,
 
 	/// The secret by which the agent asks the host something, when it can.
@@ -813,7 +813,24 @@ impl Run {
 		// The report of the turn has the error.
 		self.tell_ended_turn();
 
+		self.refuse_requests();
 		self.ended.send_replace(true);
+	}
+
+	/// Drops the requests that wait and those that come later, so that whoever waits
+	/// for a reply hears that none comes.
+	///
+	/// This takes the lock that a sender holds. Without it, a request that is sent
+	/// while the channel closes can stay in it, and the reply with it, for as long as
+	/// the host keeps the handle of this run.
+	fn refuse_requests(&mut self) {
+		let sending = lock(&self.leaving);
+
+		self.requests.close();
+
+		while self.requests.try_recv().is_ok() {}
+
+		drop(sending);
 	}
 
 	/// Carries out what the driver returned for the end of the process. The
