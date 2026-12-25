@@ -1,3 +1,4 @@
+use super::permission::shorten;
 use crate::plugin::CallError;
 use crate::plugin::bindings::exports::jade::host::driver::Action;
 use jade_protocol::ContentBlock;
@@ -21,7 +22,8 @@ pub enum DriverAction {
 	/// Write the bytes to the standard input of the agent's process.
 	Write(Vec<u8>),
 
-	/// Ask the person for permission. The request is pending.
+	/// Ask the person for permission. The request is pending, and its content is
+	/// no longer than what a request carries.
 	AskPermission(Box<PermissionRequest>),
 
 	/// Ask the person a question. The question is pending.
@@ -84,7 +86,7 @@ fn decode(action: Action, session: &SessionIdentifier) -> Result<DriverAction, R
 		}
 		Action::Write(bytes) => Ok(DriverAction::Write(bytes)),
 		Action::AskPermission(json) => {
-			let request = parse::<PermissionRequest>(&json, "the permission request")
+			let mut request = parse::<PermissionRequest>(&json, "the permission request")
 				.map_err(|reason| return refuse("ask-permission", reason))?;
 
 			if request.status != PermissionRequestStatus::Pending {
@@ -93,6 +95,8 @@ fn decode(action: Action, session: &SessionIdentifier) -> Result<DriverAction, R
 					format!("the permission request is {}, not pending", request.status),
 				));
 			}
+
+			shorten(&mut request.content);
 
 			Ok(DriverAction::AskPermission(Box::new(request)))
 		}
