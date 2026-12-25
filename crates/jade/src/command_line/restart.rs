@@ -7,6 +7,7 @@ use super::host;
 use super::host::Host;
 use super::host::RETRY_INTERVAL;
 use super::status;
+use jade_host::state::DIRECTORY_MODE;
 use jade_protocol::HostStatusResult;
 use jade_protocol::location::host_log_path_in;
 use jade_protocol::location::socket_path_in;
@@ -30,10 +31,7 @@ use std::process::ExitStatus;
 use std::process::Stdio;
 use tokio::time::sleep;
 
-/// The mode of the folders of the log, which are private to the person, as the
-/// state directory is.
-const DIRECTORY_MODE: u32 = 0o700;
-
+/// The mode of the log, which is private to the person, as the state directory is.
 const FILE_MODE: u32 = 0o600;
 
 /// Stops the host of a state directory when one runs, then starts another in
