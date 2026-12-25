@@ -711,10 +711,9 @@ impl Sessions {
 		{
 			let folder = record.folder().display();
 
-			record.set_error(Some(SessionError {
-				message: format!("the folder of the session, {folder}, could not be created: {error}"),
-				standard_error: Vec::new(),
-			}));
+			record.set_error(Some(SessionError::new(format!(
+				"the folder of the session, {folder}, could not be created: {error}"
+			))));
 
 			return;
 		}
@@ -740,7 +739,7 @@ impl Sessions {
 					inner.end_plugin_sessions(record.plugin(), session, &message);
 				}
 
-				record.set_error(Some(SessionError { message, standard_error: Vec::new() }));
+				record.set_error(Some(SessionError::new(message)));
 
 				return;
 			}
@@ -753,10 +752,7 @@ impl Sessions {
 		let process = match AgentProcess::spawn(&agent_launch, record.folder(), &inner.environment) {
 			Ok(process) => process,
 			Err(error) => {
-				record.set_error(Some(SessionError {
-					message: format!("the agent could not start: {error}"),
-					standard_error: Vec::new(),
-				}));
+				record.set_error(Some(SessionError::new(format!("the agent could not start: {error}"))));
 
 				// The driver keeps the session since `start`, and forgets it now.
 				let _ = plugin.on_exit(session, None).await;
@@ -790,10 +786,8 @@ impl Inner {
 		let failures = *count;
 		drop(counts);
 
-		let error = SessionError {
-			message: format!("{message}, in the session {failed}, and lost the state of this session"),
-			standard_error: Vec::new(),
-		};
+		let error =
+			SessionError::new(format!("{message}, in the session {failed}, and lost the state of this session"));
 
 		for (session, run) in self.lock_runs().iter() {
 			if session != failed && run.plugin == plugin && run.plugin_failures < failures && run.is_running() {

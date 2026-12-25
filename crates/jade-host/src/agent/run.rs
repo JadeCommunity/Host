@@ -442,8 +442,7 @@ impl Run {
 
 		self.record.end_turn(Some(StopReason::Refused));
 
-		self.record
-			.set_error(Some(SessionError { message: hint, standard_error: Vec::new() }));
+		self.record.set_error(Some(SessionError::new(hint)));
 		self.end(Ending::Requested);
 	}
 
@@ -466,8 +465,7 @@ impl Run {
 	/// Ends the agent and shows `message` as the error of the session.
 	fn fail(&mut self, message: String) {
 		self.end(Ending::Failed);
-		self.record
-			.set_error(Some(SessionError { message, standard_error: Vec::new() }));
+		self.record.set_error(Some(SessionError::new(message)));
 	}
 
 	/// Ends the agent's process: at once after a failure, and after the grace

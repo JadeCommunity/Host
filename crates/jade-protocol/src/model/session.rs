@@ -93,6 +93,14 @@ pub struct SessionError {
 	pub standard_error: Vec<String>,
 }
 
+impl SessionError {
+	/// An error with `message`, and nothing from the agent.
+	#[must_use]
+	pub fn new(message: impl Into<String>) -> Self {
+		return Self { message: message.into(), standard_error: Vec::new() };
+	}
+}
+
 /// The update of kind `session/details`: some fields of the session changed.
 /// A field left out stays as it was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -131,4 +139,23 @@ pub struct SessionDetailsUpdate {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub lines_removed: Option<u64>,
+}
+
+impl SessionDetailsUpdate {
+	/// An update that leaves every field of `session` out.
+	#[must_use]
+	pub const fn new(session: SessionIdentifier) -> Self {
+		return Self {
+			session,
+			agent_session: None,
+			title: None,
+			state: None,
+			waiting_for_person: None,
+			settles_after_turn: None,
+			error: None,
+			updated_at: None,
+			lines_added: None,
+			lines_removed: None,
+		};
+	}
 }
