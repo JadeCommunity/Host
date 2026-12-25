@@ -371,6 +371,7 @@ impl SessionContent {
 			identifier: update.tool_call.clone(),
 			parent: None,
 			title: String::new(),
+			command: None,
 			category: ToolCallCategory::Other,
 			status: ToolCallStatus::Pending,
 			content: Vec::new(),
@@ -481,6 +482,10 @@ fn change_tool_call(tool_call: &mut ToolCall, update: &ToolCallUpdate) {
 
 	if let Some(title) = &update.title {
 		tool_call.title.clone_from(title);
+	}
+
+	if let Some(command) = &update.command {
+		tool_call.command = Some(command.clone());
 	}
 
 	if let Some(category) = &update.category {

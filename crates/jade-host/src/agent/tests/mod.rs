@@ -1,3 +1,4 @@
+mod command;
 mod configuration;
 mod ending;
 mod failures;

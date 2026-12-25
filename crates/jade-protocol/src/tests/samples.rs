@@ -114,6 +114,7 @@ use crate::ThinkingContent;
 use crate::Timestamp;
 use crate::ToolCall;
 use crate::ToolCallCategory;
+use crate::ToolCallCommand;
 use crate::ToolCallIdentifier;
 use crate::ToolCallStatus;
 use crate::ToolCallUpdate;
@@ -272,7 +273,21 @@ pub fn message() -> TranscriptMessage {
 	};
 }
 
+/// A command with the words of the agent about it, and one that the host shortened.
+pub fn commands() -> [ToolCallCommand; 2] {
+	return [
+		ToolCallCommand {
+			text: "cd /work/jade\nls".to_owned(),
+			description: Some("List the files".to_owned()),
+			characters_left_out: None,
+		},
+		ToolCallCommand { text: "ls".to_owned(), description: None, characters_left_out: Some(9) },
+	];
+}
+
 pub fn tool_calls() -> Vec<ToolCall> {
+	let mut commands = commands().into_iter();
+
 	let categories = [
 		ToolCallCategory::Read,
 		ToolCallCategory::Edit,
@@ -305,6 +320,7 @@ pub fn tool_calls() -> Vec<ToolCall> {
 				identifier: ToolCallIdentifier::new(format!("tool-call-{index}")),
 				parent: (index == 1).then(|| return ToolCallIdentifier::new("tool-call-0")),
 				title: "Run ls".to_owned(),
+				command: commands.next(),
 				category,
 				status,
 				content: vec![ContentBlock::Text(TextContent::new("Cargo.toml\nsrc"))],
@@ -907,6 +923,7 @@ fn session_part_updates() -> Vec<Update> {
 			tool_call: ToolCallIdentifier::new("tool-call-0"),
 			parent: Some(ToolCallIdentifier::new("tool-call-2")),
 			title: Some("Run ls".to_owned()),
+			command: commands().into_iter().next(),
 			category: Some(ToolCallCategory::Execute),
 			status: Some(ToolCallStatus::Running),
 			content: Some(content_blocks()),
@@ -917,6 +934,7 @@ fn session_part_updates() -> Vec<Update> {
 			tool_call: ToolCallIdentifier::new("tool-call-0"),
 			parent: None,
 			title: None,
+			command: None,
 			category: None,
 			status: Some(ToolCallStatus::Completed),
 			content: None,

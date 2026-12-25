@@ -250,7 +250,7 @@ fn what_an_earlier_host_kept_of_a_session_decodes_and_encodes_the_same() -> Test
 
 	assert_eq!(decoded_usage.parts, []);
 	assert_eq!(decoded_thought, ContentBlock::Thinking(ThinkingContent::new("Let me see")));
-	assert_eq!(decoded_tool_call.parent, None);
+	assert_eq!((&decoded_tool_call.parent, &decoded_tool_call.command), (&None, &None));
 
 	assert_eq!(serde_json::to_value(&decoded_usage)?, usage);
 	assert_eq!(serde_json::to_value(&decoded_thought)?, thought);

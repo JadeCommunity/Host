@@ -64,6 +64,25 @@ open_enum! {
 	}
 }
 
+/// The command that a tool call runs, as the agent gave it to the shell, and what
+/// the agent says about it (T-0201).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallCommand {
+	/// Every line of the command.
+	pub text: String,
+
+	/// What the agent says that the command does, as plain text. Nothing checked
+	/// it. Left out when the agent says nothing.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub description: Option<String>,
+
+	/// How many characters are missing at the end of `text`, because the command
+	/// is longer than what a tool call carries. Left out when it is whole.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub characters_left_out: Option<u64>,
+}
+
 /// A tool call of a session's transcript.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +98,11 @@ pub struct ToolCall {
 	/// A short description of what the tool call does, for the person.
 	pub title: String,
 
+	/// The command that the tool call runs. Left out for a tool that runs none, and
+	/// when the plugin does not say it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub command: Option<ToolCallCommand>,
+
 	pub category: ToolCallCategory,
 	pub status: ToolCallStatus,
 
@@ -93,8 +117,8 @@ pub struct ToolCall {
 /// (D-0040). The first update of an identifier adds the tool call.
 ///
 /// A field left out stays as it was. On a new tool call it takes its default:
-/// no parent, an empty title, the category `other`, the status `pending`, and no
-/// content or locations. A field given replaces the old value.
+/// no parent, an empty title, no command, the category `other`, the status
+/// `pending`, and no content or locations. A field given replaces the old value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallUpdate {
@@ -109,6 +133,10 @@ pub struct ToolCallUpdate {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub title: Option<String>,
+
+	/// The command that the tool call runs. The host shortens a long one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub command: Option<ToolCallCommand>,
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub category: Option<ToolCallCategory>,

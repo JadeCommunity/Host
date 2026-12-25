@@ -116,6 +116,7 @@ pub use self::snapshot::TranscriptEntry;
 pub use self::time::Timestamp;
 pub use self::tool_call::ToolCall;
 pub use self::tool_call::ToolCallCategory;
+pub use self::tool_call::ToolCallCommand;
 pub use self::tool_call::ToolCallStatus;
 pub use self::tool_call::ToolCallUpdate;
 pub use self::turn::StopReason;
