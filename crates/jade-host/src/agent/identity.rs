@@ -5,11 +5,14 @@ use jade_protocol::SessionSecret;
 use std::path::PathBuf;
 use tokio::process::Command;
 
-/// The variables that an agent finds the host with: the program to run as
-/// `jade mcp`, the socket, and the secret of its process.
-const PROGRAM: &str = "JADE_PROGRAM";
-const SOCKET: &str = "JADE_SOCKET";
-const SECRET: &str = "JADE_SESSION_SECRET";
+/// The variable with the program that an agent runs as `jade mcp`.
+const PROGRAM_VARIABLE: &str = "JADE_PROGRAM";
+
+/// The variable with the socket of the host, for `jade mcp`.
+pub const SOCKET_VARIABLE: &str = "JADE_SOCKET";
+
+/// The variable with the secret of the process of an agent, for `jade mcp`.
+pub const SECRET_VARIABLE: &str = "JADE_SESSION_SECRET";
 
 /// What stands in the place of a secret that an agent wrote.
 const HIDDEN: &str = "[secret of the session]";
@@ -45,15 +48,15 @@ impl AgentIdentity {
 	/// host itself got, as one that an agent started. Without an identity it only
 	/// takes them away.
 	pub(super) fn give_to(identity: Option<&Self>, command: &mut Command) {
-		for variable in [PROGRAM, SOCKET, SECRET] {
+		for variable in [PROGRAM_VARIABLE, SOCKET_VARIABLE, SECRET_VARIABLE] {
 			command.env_remove(variable);
 		}
 
 		if let Some(Self { access, secret }) = identity {
 			command
-				.env(PROGRAM, &access.program)
-				.env(SOCKET, &access.socket)
-				.env(SECRET, secret.reveal());
+				.env(PROGRAM_VARIABLE, &access.program)
+				.env(SOCKET_VARIABLE, &access.socket)
+				.env(SECRET_VARIABLE, secret.reveal());
 		}
 	}
 

@@ -23,6 +23,9 @@ pub enum CommandLineError {
 
 	#[error(transparent)]
 	Restart(#[from] RestartError),
+
+	#[error("the tools of an agent: {0}")]
+	Mcp(#[from] McpError),
 }
 
 impl CommandLineError {
@@ -163,6 +166,28 @@ pub enum RequestError {
 
 	#[error("the host refused the request: {0}")]
 	Refused(ErrorObject),
+}
+
+/// Why `jade mcp` does not serve an agent.
+#[derive(Debug, Error)]
+pub enum McpError {
+	/// No agent of a host started the command.
+	#[error("only an agent that the host started can use them")]
+	NoAgent,
+
+	#[error("cannot reach the host on {}: {source}", socket.display())]
+	Connection {
+		socket: PathBuf,
+		#[source]
+		source: io::Error,
+	},
+
+	/// The host does not know the agent, or did not answer.
+	#[error(transparent)]
+	Request(#[from] RequestError),
+
+	#[error("cannot talk to the agent: {0}")]
+	Agent(#[source] io::Error),
 }
 
 /// Why `jade restart` did not leave a host that answers.

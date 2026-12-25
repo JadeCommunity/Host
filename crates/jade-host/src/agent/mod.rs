@@ -20,6 +20,8 @@
 //! says where and for how long.
 
 pub use self::identity::AgentAccess;
+pub use self::identity::SECRET_VARIABLE;
+pub use self::identity::SOCKET_VARIABLE;
 pub use self::letter::in_line;
 pub use self::letter::quote;
 pub use self::listing::DEFAULT_LISTING_LIMIT;
