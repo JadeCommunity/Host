@@ -375,13 +375,9 @@ impl Sessions {
 			lines_removed: 0,
 		};
 
-		let record = SessionRecord::create(details, plugin, folder, pick, &self.inner.storage);
-
-		if let Some(parent) = parent {
-			parent.add_started(Arc::clone(&record));
-		}
-
-		self.inner.lock_records().insert(identifier, Arc::clone(&record));
+		let record = self.inner.add_record(identifier, parent, || {
+			return SessionRecord::create(details, plugin, folder, pick, &self.inner.storage);
+		});
 
 		let guard = record.starting.lock().await;
 		self.start(&record, None).await;
@@ -1191,6 +1187,27 @@ impl Inner {
 			.iter()
 			.find(|(_, run)| return run.is_running() && run.secret.as_ref() == Some(secret))
 			.map(|(session, _)| return session.clone());
+	}
+
+	/// Adds the record that `create` makes, which also enters the index.
+	fn add_record(
+		&self,
+		identifier: SessionIdentifier,
+		parent: Option<&Arc<SessionRecord>>,
+		create: impl FnOnce() -> Arc<SessionRecord>,
+	) -> Arc<SessionRecord> {
+		// Held over both, because a client that sees the session in the index asks for its topic at once.
+		let mut records = self.lock_records();
+		let record = create();
+
+		if let Some(parent) = parent {
+			parent.add_started(Arc::clone(&record));
+		}
+
+		records.insert(identifier, Arc::clone(&record));
+		drop(records);
+
+		return record;
 	}
 
 	fn plugin_failures(&self, plugin: &str) -> u64 {
