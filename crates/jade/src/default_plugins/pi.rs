@@ -5,6 +5,7 @@
 //! pinned revision of Host. These tests show that it works in this one, under
 //! the limits of the host.
 
+use super::AGENT_FILES;
 use super::DEFAULT_PLUGINS;
 use super::RUNNER;
 use jade_host::configuration::Configuration;
@@ -63,7 +64,9 @@ fn host(path: &Path) -> PluginHost {
 	let host = PluginHost::load_with_defaults(
 		DEFAULT_PLUGINS,
 		None,
-		PluginOptions::new(PluginLimits::default(), environment(path)).with_runner(RUNNER),
+		PluginOptions::new(PluginLimits::default(), environment(path))
+			.with_runner(RUNNER)
+			.with_agent_files(path.join(AGENT_FILES)),
 	)
 	.expect("the plugin host loads");
 
@@ -208,7 +211,13 @@ async fn pi_lists_its_models_with_the_thinking_level_that_each_starts_on() {
 		.expect("the plugin declares the agent");
 
 	assert_eq!(launch.program, "pi");
-	assert_eq!(launch.arguments, ["--mode", "rpc", "--no-session"]);
+
+	// The tools of Jade are an extension of Pi, which the host writes from the plugin (D-0160).
+	let extension = folder.path().join(AGENT_FILES).join("pi/extension/jade.ts");
+	assert!(extension.is_file());
+
+	assert_eq!(launch.arguments, ["--extension", &extension.display().to_string(), "--mode", "rpc", "--no-session"]);
+
 	assert!(listing.input.ends_with(b"\n"), "the last command ends with a line feed");
 
 	let model = json!({ "id": "large", "provider": "example", "reasoning": true, "input": ["text", "image"] });
