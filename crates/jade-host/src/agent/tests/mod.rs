@@ -1,5 +1,6 @@
 mod command;
 mod configuration;
+mod effort;
 mod ending;
 mod failures;
 mod images;

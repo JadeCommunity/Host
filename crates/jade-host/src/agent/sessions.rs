@@ -700,10 +700,14 @@ impl Sessions {
 	/// agent runs the session, the agent starts first, as for a prompt, and the
 	/// value is checked against the options the driver gave last.
 	///
+	/// With an effort, it returns once the agent runs with the model and the effort,
+	/// and a prompt that comes meanwhile waits for that.
+	///
 	/// # Errors
 	///
 	/// Fails when no session has the identifier, when the folder of its project
-	/// is gone, when its agent cannot start, when the driver gave no option
+	/// is gone, when its agent cannot start, when the agent does not run with the
+	/// effort, when it ends before it does, when the driver gave no option
 	/// with the identifier, when the value does not fit the option, when the database
 	/// cannot be read, and when the host stops.
 	pub async fn set_configuration_option(
@@ -715,7 +719,8 @@ impl Sessions {
 		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let session = &parameters.session;
 		let (reply, answer) = oneshot::channel();
-		let request = Request::Configure { option: parameters.option, value: parameters.value, reply };
+		let request =
+			Request::Configure { option: parameters.option, value: parameters.value, effort: parameters.effort, reply };
 
 		self.ask_agent(session, request).await?;
 

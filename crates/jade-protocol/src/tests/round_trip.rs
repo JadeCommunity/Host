@@ -327,9 +327,12 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 	assert_round_trip(&SessionDeleteResult { outcome: SessionDeleteOutcome::Settled })?;
 
 	for value in samples::configuration_option_values() {
-		let option = ConfigurationOptionIdentifier::new("model");
+		for effort in [None, Some("high".to_owned())] {
+			let option = ConfigurationOptionIdentifier::new("model");
+			let value = value.clone();
 
-		assert_round_trip(&SessionSetConfigurationOptionParameters { session: session(), option, value })?;
+			assert_round_trip(&SessionSetConfigurationOptionParameters { session: session(), option, value, effort })?;
+		}
 	}
 
 	assert_round_trip(&PermissionAnswerParameters {

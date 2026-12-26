@@ -193,6 +193,22 @@ impl ModelNotOffered {
 	pub const CODE: i64 = error_code::MODEL_NOT_OFFERED;
 }
 
+/// The session does not run with the effort that a person picked with a model
+/// (T-0237): the model does not have it, the agent refused it, or it said nothing
+/// in time. A model that the agent took stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the session {session} does not run with the effort {effort} of the model {model}")]
+pub struct EffortNotSet {
+	pub session: SessionIdentifier,
+	pub model: String,
+	pub effort: String,
+}
+
+impl EffortNotSet {
+	pub const CODE: i64 = error_code::EFFORT_NOT_SET;
+}
+
 /// The agent's list of modes does not have the mode (T-0152). The list is empty
 /// for an agent without modes, and until the host has listed what the agent
 /// offers.

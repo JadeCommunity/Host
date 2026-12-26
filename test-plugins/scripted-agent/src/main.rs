@@ -4,7 +4,8 @@
 //! It runs with `--script <file>`, and with `--resume <identifier>` when the
 //! session resumes. The file is a JSON object that maps the `type` of a line
 //! the agent reads, such as `start`, `prompt`, `cancel` or `configure`, to
-//! the steps it then takes, in order:
+//! the steps it then takes, in order. The key `configure:<option>` has those for one
+//! option, before `configure`:
 //!
 //! - `{"print": <text>}` writes the text and a line feed to the standard
 //!   output, as it is;
@@ -73,6 +74,9 @@ enum Output {
 struct Input {
 	#[serde(rename = "type")]
 	kind: String,
+
+	/// The option that a `configure` line changes.
+	option: Option<String>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -104,7 +108,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 			print(&json!({ "type": "resumed", "identifier": identifier }).to_string())?;
 		}
 
-		for step in script.get(&input.kind).into_iter().flatten() {
+		let own_steps = input
+			.option
+			.and_then(|option| return script.get(&format!("{}:{option}", input.kind)));
+
+		for step in own_steps.or_else(|| return script.get(&input.kind)).into_iter().flatten() {
 			take(step, &line)?;
 		}
 	}

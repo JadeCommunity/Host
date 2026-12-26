@@ -1646,6 +1646,26 @@
 			"description": "The person closed the question without answering it.",
 			"type": "object"
 		},
+		"EffortNotSet": {
+			"description": "The session does not run with the effort that a person picked with a model\n(T-0237): the model does not have it, the agent refused it, or it said nothing\nin time. A model that the agent took stays.",
+			"properties": {
+				"effort": {
+					"type": "string"
+				},
+				"model": {
+					"type": "string"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"model",
+				"effort"
+			],
+			"type": "object"
+		},
 		"Empty": {
 			"description": "The parameters of a method that takes none. A request sends them as `{}`.",
 			"type": "object"
@@ -5939,6 +5959,19 @@
 					"type": "object"
 				},
 				{
+					"$ref": "#/$defs/EffortNotSet",
+					"properties": {
+						"reason": {
+							"const": "effortNotSet",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
 					"$ref": "#/$defs/ProjectFolderMissing",
 					"properties": {
 						"reason": {
@@ -5982,6 +6015,13 @@
 		"SessionSetConfigurationOptionParameters": {
 			"description": "The parameters of `session/set_config_option`.",
 			"properties": {
+				"effort": {
+					"description": "The effort for the model that the request picks: the `value` of one of\nthe efforts of that model in the list of the agent (T-0237). Only with an\noption of the category `model`.\n\nThe host sets it once the agent runs on the model, and answers then. A\nprompt that comes meanwhile waits for it. A host from before T-0237\nignores it, and sets the model alone.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"option": {
 					"$ref": "#/$defs/ConfigurationOptionIdentifier"
 				},
