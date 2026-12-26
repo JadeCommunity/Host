@@ -1,4 +1,7 @@
 use super::error::StoreError;
+use super::writes::Statements;
+use super::writes::number;
+use super::writes::text;
 use jade_protocol::ContentBlock;
 use jade_protocol::ImageIdentifier;
 use jade_protocol::MessageIdentifier;
@@ -6,8 +9,7 @@ use jade_protocol::PromptQueue;
 use jade_protocol::QueuedPrompt;
 use jade_protocol::SessionIdentifier;
 use rusqlite::Connection;
-use rusqlite::Transaction;
-use rusqlite::params;
+use rusqlite::types::Value;
 use std::collections::BTreeSet;
 
 /// The prompts that wait in the queue of each session (T-0021), apart from the
@@ -47,46 +49,54 @@ pub struct SavedQueue<'a> {
 }
 
 impl SavedQueue<'_> {
-	pub(super) fn write(&self, transaction: &Transaction<'_>, session: &SessionIdentifier) -> Result<(), StoreError> {
-		let session = session.as_str();
+	pub(super) fn write(&self, statements: &mut Statements, session: &SessionIdentifier) -> Result<(), StoreError> {
+		let row = || return text(session.as_str());
 
-		transaction
-			.prepare_cached("UPDATE queued_prompts SET position = ?2 WHERE session = ?1")?
-			.execute(params![session, NOT_WAITING])?;
+		statements.add(
+			"UPDATE queued_prompts SET position = ?2 WHERE session = ?1",
+			1,
+			[row(), Value::Integer(NOT_WAITING)],
+		);
 
 		for (position, prompt) in self.queue.prompts.iter().enumerate() {
-			let message = prompt.message.as_str();
+			let message = text(prompt.message.as_str());
 
 			if self.changed.contains(&prompt.message) {
-				transaction
-					.prepare_cached(
-						"INSERT OR REPLACE INTO queued_prompts (session, message, position, content, senders)
-						VALUES (?1, ?2, ?3, ?4, ?5)",
-					)?
-					.execute(params![
-						session,
+				statements.add(
+					"INSERT OR REPLACE INTO queued_prompts (session, message, position, content, senders)
+					VALUES (?1, ?2, ?3, ?4, ?5)",
+					2,
+					[
+						row(),
 						message,
-						position,
-						serde_json::to_string(&prompt.content)?,
-						serde_json::to_string(&prompt.senders)?,
-					])?;
+						number(position),
+						text(serde_json::to_string(&prompt.content)?),
+						text(serde_json::to_string(&prompt.senders)?),
+					],
+				);
 
 				continue;
 			}
 
-			transaction
-				.prepare_cached("UPDATE queued_prompts SET position = ?3 WHERE session = ?1 AND message = ?2")?
-				.execute(params![session, message, position])?;
+			statements.add(
+				"UPDATE queued_prompts SET position = ?3 WHERE session = ?1 AND message = ?2",
+				2,
+				[row(), message, number(position)],
+			);
 		}
 
-		transaction
-			.prepare_cached("DELETE FROM queued_prompts WHERE session = ?1 AND position = ?2")?
-			.execute(params![session, NOT_WAITING])?;
+		statements.add(
+			"DELETE FROM queued_prompts WHERE session = ?1 AND position = ?2",
+			1,
+			[row(), Value::Integer(NOT_WAITING)],
+		);
 
 		for image in self.dropped_images {
-			transaction
-				.prepare_cached("DELETE FROM images WHERE session = ?1 AND identifier = ?2")?
-				.execute([session, image.as_str()])?;
+			statements.add(
+				"DELETE FROM images WHERE session = ?1 AND identifier = ?2",
+				2,
+				[row(), text(image.as_str())],
+			);
 		}
 
 		return Ok(());
