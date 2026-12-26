@@ -5,6 +5,7 @@
 //! runner of a pinned revision of Host. These tests show that it works in this
 //! one, under the limits of the host.
 
+use super::AGENT_FILES;
 use super::DEFAULT_PLUGINS;
 use super::RUNNER;
 use jade_host::configuration::EnvironmentChanges;
@@ -57,7 +58,9 @@ fn host(path: &Path) -> (PluginHost, HostEnvironment) {
 	let environment = HostEnvironment::capture_with(&options, &EnvironmentChanges::default(), service.clone());
 	let for_host = HostEnvironment::capture_with(&options, &EnvironmentChanges::default(), service);
 
-	let plugin_options = PluginOptions::new(PluginLimits::default(), for_host).with_runner(RUNNER);
+	let plugin_options = PluginOptions::new(PluginLimits::default(), for_host)
+		.with_runner(RUNNER)
+		.with_agent_files(path.join(AGENT_FILES));
 	let host = PluginHost::load_with_defaults(DEFAULT_PLUGINS, None, plugin_options).expect("the plugin host loads");
 
 	assert!(host.failures().is_empty(), "{:?}", host.failures());

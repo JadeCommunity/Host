@@ -13,6 +13,10 @@ use jade_host::plugin::EmbeddedPlugin;
 
 include!(concat!(env!("OUT_DIR"), "/default_plugins.rs"));
 
+/// The folder of a test that gets the files that the agents of the plugins read.
+#[cfg(test)]
+const AGENT_FILES: &str = "agent-files";
+
 #[cfg(test)]
 mod claude_code;
 #[cfg(test)]

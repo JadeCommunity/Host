@@ -787,7 +787,9 @@ impl Host {
 		let plugins = PluginHost::load_with_defaults(
 			DEFAULT_PLUGINS,
 			None,
-			PluginOptions::new(PluginLimits::default(), environment.clone()).with_runner(RUNNER),
+			PluginOptions::new(PluginLimits::default(), environment.clone())
+				.with_runner(RUNNER)
+				.with_agent_files(directory.path().join("agent-files")),
 		)
 		.expect("the default plugins load");
 

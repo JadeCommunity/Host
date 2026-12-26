@@ -1,3 +1,4 @@
+use super::AGENT_FILES;
 use super::DEFAULT_PLUGINS;
 use super::RUNNER;
 use jade_host::configuration::EnvironmentChanges;
@@ -23,10 +24,14 @@ fn environment() -> HostEnvironment {
 
 #[test]
 fn every_default_plugin_loads_with_no_plugin_folder() {
+	let files = tempfile::tempdir().expect("a temporary folder");
+
 	let host = PluginHost::load_with_defaults(
 		DEFAULT_PLUGINS,
 		None,
-		PluginOptions::new(PluginLimits::default(), environment()).with_runner(RUNNER),
+		PluginOptions::new(PluginLimits::default(), environment())
+			.with_runner(RUNNER)
+			.with_agent_files(files.path().to_path_buf()),
 	)
 	.expect("the plugin host loads");
 
@@ -46,7 +51,9 @@ fn default_plugins_load_next_to_an_empty_state_directory() {
 	let host = PluginHost::load_with_defaults(
 		DEFAULT_PLUGINS,
 		Some(state.path()),
-		PluginOptions::new(PluginLimits::default(), environment()).with_runner(RUNNER),
+		PluginOptions::new(PluginLimits::default(), environment())
+			.with_runner(RUNNER)
+			.with_agent_files(state.path().join(AGENT_FILES)),
 	)
 	.expect("the plugin host loads");
 
@@ -101,7 +108,8 @@ fn every_default_plugin_carries_the_files_its_manifest_names() {
 			.agents
 			.iter()
 			.filter_map(|agent| return agent.icon.as_ref().map(PathBuf::from));
-		let named: BTreeSet<PathBuf> = manifest.server.into_iter().chain(icons).collect();
+		let agent_files = manifest.agents.iter().flat_map(|agent| return agent.files.iter().cloned());
+		let named: BTreeSet<PathBuf> = manifest.server.iter().cloned().chain(icons).chain(agent_files).collect();
 		let carried: BTreeSet<PathBuf> = plugin.files.iter().map(|file| return PathBuf::from(file.path)).collect();
 
 		assert_eq!(carried, named, "{}", plugin.name);
