@@ -277,7 +277,8 @@ impl Inner {
 		return self
 			.desk
 			.session_of(secret)
-			.filter(|record| return self.knows(record) && !record.is_deleted())
+			.and_then(|session| return self.record(&session).ok())
+			.filter(|record| return !record.is_deleted())
 			.ok_or(CallerNotFound {});
 	}
 

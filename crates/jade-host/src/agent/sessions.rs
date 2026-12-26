@@ -1024,8 +1024,6 @@ impl Sessions {
 		runtime.check_agent(&details.agent).await.map_err(Refusal::AgentNotReady)?;
 
 		let plugin = runtime.plugins.plugin(record.plugin()).ok_or(Refusal::NotOpen)?;
-		let plugin_failures = inner.desk.plugin_failures(record.plugin());
-
 		let fail = |message: String| {
 			record.set_error(Some(SessionError::new(message)));
 
@@ -1063,6 +1061,9 @@ impl Sessions {
 
 			return fail(message);
 		})?;
+
+		// After the call, which can have waited for one that failed and got a new instance.
+		let plugin_failures = inner.desk.plugin_failures(record.plugin());
 
 		let agent_launch = plugin
 			.driver_launch(details.agent.as_str(), &launch.arguments, &launch.environment)

@@ -69,7 +69,7 @@ pub(super) struct Line {
 	pub secret: Option<SessionSecret>,
 
 	/// The plugin that drives the session, and how often it had lost its instance
-	/// before the driver heard of the session.
+	/// when the driver had heard of the session.
 	pub plugin: String,
 	pub plugin_failures: u64,
 }
@@ -229,7 +229,7 @@ struct Place {
 	seat: Seat<Errand>,
 
 	/// From when the process runs until nothing is left of it.
-	line: Option<Line>,
+	line: Option<Arc<Line>>,
 }
 
 #[derive(Default)]
@@ -243,6 +243,10 @@ struct Places {
 #[derive(Default)]
 pub(super) struct Desk {
 	places: Mutex<Places>,
+
+	/// The lines of the places once more, so that an order such as a cancel does not wait
+	/// for a write of another session. Taken after `places`, and never over a write.
+	lines: Mutex<HashMap<SessionIdentifier, Arc<Line>>>,
 }
 
 impl Desk {
@@ -276,6 +280,9 @@ impl Desk {
 			line.send(Order::PluginFailed { error });
 		}
 
+		let line = Arc::new(line);
+
+		self.lock_lines().insert(session.clone(), Arc::clone(&line));
 		place.line = Some(line);
 		drop(places);
 
@@ -305,9 +312,9 @@ impl Desk {
 
 	/// Sends `order` to the agent that runs the session. Gives it back when none does.
 	pub(super) fn order(&self, session: &SessionIdentifier, order: Order) -> Result<(), Order> {
-		return match self.lock().by_session.get(session) {
-			Some(Place { line: Some(line), .. }) => line.orders.send(order).map_err(|error| return error.0),
-			_ => Err(order),
+		return match self.lock_lines().get(session) {
+			Some(line) => line.orders.send(order).map_err(|error| return error.0),
+			None => Err(order),
 		};
 	}
 
@@ -338,24 +345,18 @@ impl Desk {
 	}
 
 	/// The session whose agent has `secret`.
-	pub(super) fn session_of(&self, secret: &SessionSecret) -> Option<Arc<SessionRecord>> {
+	pub(super) fn session_of(&self, secret: &SessionSecret) -> Option<SessionIdentifier> {
 		return self
-			.lock()
-			.by_session
-			.values()
-			.find(|place| {
-				return place
-					.line
-					.as_ref()
-					.is_some_and(|line| return line.secret.as_ref() == Some(secret));
-			})
-			.map(|place| return Arc::clone(&place.record));
+			.lock_lines()
+			.iter()
+			.find(|(_, line)| return line.secret.as_ref() == Some(secret))
+			.map(|(session, _)| return session.clone());
 	}
 
 	/// What `look` finds at the line of the agent that runs the session.
 	#[cfg(test)]
 	pub(super) fn line_of<T>(&self, session: &SessionIdentifier, look: impl FnOnce(&Line) -> T) -> Option<T> {
-		return self.lock().by_session.get(session)?.line.as_ref().map(look);
+		return self.lock_lines().get(session).map(|line| return look(line));
 	}
 
 	/// How often `plugin` lost its instance until now.
@@ -404,11 +405,16 @@ impl Desk {
 		};
 
 		if matches!(event, Event::Gone(_)) {
+			self.lock_lines().remove(session);
 			place.line = None;
 		}
 
 		place.take(launcher, event, refusal);
 		drop(places);
+	}
+
+	fn lock_lines(&self) -> MutexGuard<'_, HashMap<SessionIdentifier, Arc<Line>>> {
+		return self.lines.lock().unwrap_or_else(PoisonError::into_inner);
 	}
 
 	fn lock(&self) -> MutexGuard<'_, Places> {
