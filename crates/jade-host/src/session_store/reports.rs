@@ -1,7 +1,7 @@
+use super::assignments::Assignment;
 use super::error::StoreError;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::SessionIdentifier;
-use rusqlite::Connection;
 use rusqlite::Transaction;
 
 /// What a parent heard of the sessions that its agent started (T-0200).
@@ -26,52 +26,25 @@ pub struct ReportMarks {
 	pub reported: Option<MessageIdentifier>,
 }
 
-impl ReportMarks {
-	/// Whether the parent asked for a turn that it has not heard about. That turn
-	/// can still run.
-	#[must_use]
-	pub fn is_open(&self) -> bool {
-		return self.asked != self.reported;
-	}
-}
-
-/// Saves that the turn `asked` of `session` starts because its parent asked for it,
-/// and that the parents of the sessions in `reported` heard about their turns.
+/// Keeps the marks of T-0200 as the rows of assignments have them, for the tests that
+/// read them.
 pub(super) fn write_marks(
 	transaction: &Transaction<'_>,
 	session: &SessionIdentifier,
-	asked: Option<&MessageIdentifier>,
-	reported: &[(SessionIdentifier, MessageIdentifier)],
+	assigned: &[Assignment],
+	told: &[(SessionIdentifier, Assignment)],
 ) -> Result<(), StoreError> {
-	if let Some(turn) = asked {
+	for assignment in assigned {
 		transaction
 			.prepare_cached("UPDATE sessions SET asked_turn = ?2 WHERE identifier = ?1")?
-			.execute([session.as_str(), turn.as_str()])?;
+			.execute([session.as_str(), assignment.last_turn.as_str()])?;
 	}
 
-	for (started, turn) in reported {
+	for (started, _) in told {
 		transaction
-			.prepare_cached("UPDATE sessions SET reported_turn = ?2 WHERE identifier = ?1")?
-			.execute([started.as_str(), turn.as_str()])?;
+			.prepare_cached("UPDATE sessions SET reported_turn = asked_turn WHERE identifier = ?1")?
+			.execute([started.as_str()])?;
 	}
 
 	return Ok(());
-}
-
-/// The sessions that `parent` started and did not hear about, oldest first. No
-/// turn runs when the host starts, so each of them has a report.
-pub(super) fn read_reports(
-	connection: &Connection,
-	parent: &SessionIdentifier,
-) -> Result<Vec<SessionIdentifier>, StoreError> {
-	let sessions = connection
-		.prepare_cached(
-			"SELECT identifier FROM sessions
-			WHERE parent = ?1 AND asked_turn IS NOT reported_turn
-			ORDER BY created_at, identifier",
-		)?
-		.query_map([parent.as_str()], |row| return Ok(SessionIdentifier(row.get(0)?)))?
-		.collect::<Result<_, _>>()?;
-
-	return Ok(sessions);
 }

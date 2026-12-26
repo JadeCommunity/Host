@@ -95,6 +95,30 @@ async fn a_session_that_a_crash_cuts_short_is_reported_as_interrupted() {
 	assert!(reports[1].contains("\"First\"") && reports[1].contains(". It finished after "), "{reports:?}");
 }
 
+/// The parent heard that the person stopped a session, the host ends, and the person
+/// corrects the session on the next one (T-0224).
+#[tokio::test]
+async fn a_correction_after_a_crash_is_reported_too() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let started = host.start("Task").await;
+
+	host.until_ready(&started).await;
+	host.call("session/cancel", &started).await;
+	host.until_reported(1).await;
+
+	assert_eq!(host.crash().await, 1);
+
+	host.prompt(&started, "Do it in another way").await;
+	host.finish_after_crash(&started).await;
+
+	let result = host.until_reported(2).await.remove(1);
+
+	assert!(result.contains(" and the person went on with it after that. It finished"), "{result}");
+
+	assert_eq!(host.crash().await, 2);
+	assert_eq!(host.waiting().await.0, []);
+}
+
 /// A host that ends in order writes how each turn ended, and its reports wait as
 /// after a crash.
 #[tokio::test]

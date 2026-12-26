@@ -272,6 +272,19 @@ impl ToolHost {
 	/// Makes the agent of `session` answer and end its turn, and waits until the
 	/// session knows it.
 	pub async fn finish(&mut self, session: &SessionIdentifier) {
+		self.ask_to_finish(session).await;
+		self.until(|update| return ends_turn_of(update, session)).await;
+	}
+
+	/// Finishes the first turn of `session` on a host that took the place of one that
+	/// crashed. The agent can end it before the test asks, because the host gives an
+	/// agent that starts again the value of its option.
+	pub async fn finish_after_crash(&mut self, session: &SessionIdentifier) {
+		self.ask_to_finish(session).await;
+		self.until_rest(session).await;
+	}
+
+	async fn ask_to_finish(&mut self, session: &SessionIdentifier) {
 		let value = json!({ "type": "select", "value": "small" });
 
 		while self.snapshot(session).await.configuration_options.is_empty() {
@@ -282,8 +295,6 @@ impl ToolHost {
 			.call("session/set_config_option", &json!({ "session": session, "option": FINISH, "value": value }))
 			.await
 			.expect("the agent hears that it is to finish");
-
-		self.until(|update| return ends_turn_of(update, session)).await;
 	}
 
 	pub async fn until(&mut self, matches: impl FnMut(&Update) -> bool) -> Vec<Update> {

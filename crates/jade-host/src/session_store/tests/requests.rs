@@ -143,6 +143,7 @@ fn a_database_of_version_3_gains_the_requests() {
 		folder: PathBuf::from("/"),
 		sequence: 0,
 		report_marks: ReportMarks::default(),
+		assignments: Vec::new(),
 		facts: SessionFacts::default(),
 	};
 

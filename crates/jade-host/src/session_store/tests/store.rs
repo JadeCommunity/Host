@@ -9,6 +9,7 @@ use super::support::turn;
 use crate::session_store::ReportMarks;
 use crate::session_store::SessionFacts;
 use crate::session_store::SessionStore;
+use crate::session_store::Stage;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
 use crate::session_store::database::StoreChange;
@@ -23,6 +24,9 @@ use jade_protocol::SessionState;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
+use rusqlite::Connection;
+use rusqlite::params;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -270,6 +274,7 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		folder: "/tmp".into(),
 		sequence: 0,
 		report_marks: ReportMarks::default(),
+		assignments: Vec::new(),
 		facts: SessionFacts::default(),
 	};
 
@@ -357,6 +362,66 @@ fn a_database_of_version_4_gains_the_settings() {
 	store.set_setting("pi", "program", &program).expect("the value is kept");
 
 	assert_eq!(store.plugin_settings("pi").expect("the values read").len(), 1);
+}
+
+/// The marks of T-0200 say of each session what its parent asked for last and what it
+/// heard. What it did not hear becomes open work.
+#[test]
+fn work_that_is_open_in_a_database_of_version_12_stays_open() {
+	let directory = tempfile::tempdir().expect("a temporary folder");
+	let path = directory.path().join("sessions.sqlite");
+
+	create_older_database(&path, 12);
+
+	let connection = Connection::open(&path).expect("the file opens");
+
+	for (session, parent, asked, reported) in [
+		("parent", None, None, None),
+		("heard", Some("parent"), Some("brief"), Some("brief")),
+		("waited", Some("parent"), Some("brief"), None),
+		("unsaved", Some("parent"), Some("second"), Some("brief")),
+	] {
+		connection
+			.execute(
+				"INSERT INTO sessions
+					(identifier, agent, plugin, folder, state, created_at, updated_at, parent, asked_turn, reported_turn)
+				VALUES (?1, 'scripted', 'scripted', x'2f', 'active', 1, 1, ?2, ?3, ?4)",
+				params![session, parent, asked, reported],
+			)
+			.expect("the session is written");
+	}
+
+	// The report of another session woke it after its brief.
+	let turns = json!({ "turnTimes": [{ "prompt": "brief", "startedAt": 1 }, { "prompt": "report", "startedAt": 2 }] });
+
+	connection
+		.execute("INSERT INTO caches (session, sequence, extras) VALUES ('waited', 0, ?1)", [turns.to_string()])
+		.expect("the cache is written");
+
+	drop(connection);
+
+	let store = SessionStore::open(&path).expect("the store migrates");
+	let sessions = store.sessions().expect("the sessions read");
+
+	let open: Vec<_> = sessions
+		.iter()
+		.flat_map(|session| return session.assignments.iter().map(move |work| return (session, work)))
+		.map(|(session, work)| {
+			return (
+				session.details.identifier.as_str(),
+				work.first_turn.as_str(),
+				work.last_turn.as_str(),
+				work.stage,
+			);
+		})
+		.collect();
+
+	assert_eq!(open, [("unsaved", "second", "second", Stage::Open), ("waited", "brief", "report", Stage::Open)]);
+	assert!(
+		sessions
+			.iter()
+			.any(|session| return session.details.parent.is_none() && session.details.queue_paused)
+	);
 }
 
 #[test]
