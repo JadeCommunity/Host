@@ -24,12 +24,8 @@ async fn host_with_a_deleted_parent() -> (ToolHost, SessionIdentifier) {
 	return (host, started);
 }
 
-/// Finishes both turns of the started session.
-async fn finish_both(host: &mut ToolHost, started: &SessionIdentifier) {
-	host.finish(started).await;
-	host.wait_until("the second turn", |host| return host.read_by_agents().len() == 3)
-		.await;
-
+/// Finishes the turn of the started session, which is its last one.
+async fn finish_started(host: &mut ToolHost, started: &SessionIdentifier) {
 	host.finish(started).await;
 	host.wait_until("the end", |host| return host.details(started).state == SessionState::Settled)
 		.await;
@@ -45,6 +41,7 @@ async fn check_quiet(mut host: ToolHost) {
 	.await;
 
 	assert_eq!(host.reports(), Vec::<String>::new());
+	assert_eq!(host.read_by_agents().len(), 2, "the message that waited went with the session that wrote it");
 	assert!(host.snapshot(&parent).await.queue.is_default());
 
 	host.fixture.restart().await;
@@ -62,7 +59,7 @@ async fn a_report_after_the_last_turn_of_a_deleted_session_does_not_wake_it() {
 
 	assert_eq!(host.details(&parent).state, SessionState::Settled, "the other one still works");
 
-	finish_both(&mut host, &started).await;
+	finish_started(&mut host, &started).await;
 	check_quiet(host).await;
 }
 
@@ -71,7 +68,7 @@ async fn a_report_that_comes_in_the_last_turn_of_a_deleted_session_starts_no_oth
 	let (mut host, started) = host_with_a_deleted_parent().await;
 	let parent = host.parent.clone();
 
-	finish_both(&mut host, &started).await;
+	finish_started(&mut host, &started).await;
 	host.finish(&parent).await;
 	check_quiet(host).await;
 }
@@ -97,7 +94,7 @@ async fn the_agent_of_a_deleted_session_starts_nothing_more_and_gets_no_message(
 		.await
 		.expect_err("nobody reads it");
 
-	assert_eq!(refused.code, error_code::PARENT_UNAVAILABLE);
+	assert_eq!(refused.code, error_code::CALLER_NOT_FOUND, "it is deleted too");
 	assert_eq!(host.fixture.sessions.list().sessions.len(), 2);
 }
 

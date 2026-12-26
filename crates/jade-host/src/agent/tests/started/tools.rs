@@ -46,7 +46,7 @@ async fn an_agent_starts_a_session_with_a_parent_a_title_and_a_brief() {
 
 	let [(senders, texts)] = letters(&snapshot).try_into().expect("the brief is the first message");
 
-	assert_eq!(senders, [MessageSender { session: parent, purpose: SenderPurpose::Brief }]);
+	assert_eq!(senders, [MessageSender::new(parent, SenderPurpose::Brief)]);
 	assert!(texts[0].starts_with("The session \"Lead\" ("), "{}", texts[0]);
 	assert!(texts[0].ends_with("\n\n> Do   Whole\n> command "), "{}", texts[0]);
 }
@@ -77,7 +77,7 @@ async fn a_started_session_keeps_the_title_of_its_parent_and_starts_on_its_model
 }
 
 #[tokio::test]
-async fn a_started_session_starts_none_and_writes_only_to_its_parent() {
+async fn a_started_session_writes_to_its_parent_and_to_no_other_above_or_beside_it() {
 	let mut host = ToolHost::new(&working_script()).await;
 	let parent = host.parent.clone();
 
@@ -85,10 +85,12 @@ async fn a_started_session_starts_none_and_writes_only_to_its_parent() {
 
 	let started = host.start("Task").await;
 
-	let refused = host
-		.tool(&started, "start", json!({ "title": "Another", "brief": "Do it" }))
+	let beside = host.start("Beside").await;
+
+	let to_the_one_beside = host
+		.tool(&started, "message", json!({ "session": beside, "text": "Hi" }))
 		.await
-		.expect_err("one level is the limit");
+		.expect_err("the parent started it");
 
 	let to_itself = host
 		.tool(&started, "message", json!({ "session": started, "text": "Hi" }))
@@ -104,13 +106,13 @@ async fn a_started_session_starts_none_and_writes_only_to_its_parent() {
 		.await
 		.expect("the parent gets it");
 
-	assert_eq!(refused.code, error_code::STARTS_NO_SESSION);
+	assert_eq!(to_the_one_beside.code, error_code::SESSION_NOT_STARTED_BY_CALLER);
 	assert_eq!(to_itself.code, error_code::SESSION_NOT_STARTED_BY_CALLER);
 	assert_eq!(introduced, json!({ "session": started, "parent": parent }));
 	assert_eq!(asked, json!({ "queued": true }), "the parent has a turn");
 
 	host.finish(&parent).await;
-	host.wait_until("the message", |host| return host.read_by_agents().len() == 3)
+	host.wait_until("the message", |host| return host.read_by_agents().len() == 4)
 		.await;
 
 	// The agent of the started session can read its brief later than the parent reads this.

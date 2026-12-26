@@ -33,7 +33,7 @@ open_union! {
 
 /// The update of kind `session/snapshot`: the whole state of a session, which
 /// replaces what the client had (D-0041, D-0083).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshot {
 	/// The session as the index has it.

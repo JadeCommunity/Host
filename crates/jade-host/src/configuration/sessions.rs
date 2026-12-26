@@ -14,6 +14,13 @@ pub const DEFAULT_STARTED_AT_ONCE: u64 = 8;
 /// to 245 MB, so more would not fit in the memory of any host today.
 pub const MAXIMUM_STARTED_AT_ONCE: u64 = 64;
 
+/// How many times in a row other sessions wake an agent without a word of the
+/// person, when nobody says it (T-0200).
+pub const DEFAULT_WAKES_IN_A_ROW: u64 = 50;
+
+/// The most of them that a person can set.
+pub const MAXIMUM_WAKES_IN_A_ROW: u64 = 1000;
+
 /// What the configuration file says about sessions, under `[sessions]`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +32,10 @@ pub struct SessionsConfiguration {
 	/// How many sessions that agents started have a turn at the same time. It wins
 	/// over what a client set.
 	pub started_at_once: Option<u64>,
+
+	/// How many times in a row other sessions wake an agent without a word of the
+	/// person, before it pauses. It wins over what a client set.
+	pub wakes_in_a_row: Option<u64>,
 }
 
 impl SessionsConfiguration {
@@ -47,6 +58,16 @@ impl SessionsConfiguration {
 			return Err(ConfigurationError::invalid(
 				"sessions.started_at_once",
 				format!("the limit must be at most {MAXIMUM_STARTED_AT_ONCE}"),
+			));
+		}
+
+		if self
+			.wakes_in_a_row
+			.is_some_and(|wakes| return !(1..=MAXIMUM_WAKES_IN_A_ROW).contains(&wakes))
+		{
+			return Err(ConfigurationError::invalid(
+				"sessions.wakes_in_a_row",
+				format!("the limit must be from 1 to {MAXIMUM_WAKES_IN_A_ROW}"),
 			));
 		}
 

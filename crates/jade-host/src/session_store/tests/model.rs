@@ -106,6 +106,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 		status: None,
 		content: None,
 		locations: None,
+		started_session: None,
 	}));
 
 	content.apply(&Update::SessionToolCall(ToolCallUpdate {
@@ -118,6 +119,7 @@ fn a_new_tool_call_takes_the_defaults_for_what_its_update_leaves_out() {
 		status: Some(ToolCallStatus::Completed),
 		content: None,
 		locations: None,
+		started_session: None,
 	}));
 
 	let snapshot = snapshot(&mut content);

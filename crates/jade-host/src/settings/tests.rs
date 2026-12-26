@@ -534,6 +534,7 @@ async fn a_limit_of_started_sessions_in_the_file_wins() {
 	let fixture = Fixture::new(
 		"[sessions]
 started_at_once = 3
+wakes_in_a_row = 7
 ",
 	)
 	.await;
@@ -542,4 +543,5 @@ started_at_once = 3
 
 	assert_eq!(refused.code, error_code::SETTING_SET_IN_FILE);
 	assert_eq!(fixture.served.host.started_at_once(), 3);
+	assert_eq!(fixture.served.host.wakes_in_a_row(), 7);
 }

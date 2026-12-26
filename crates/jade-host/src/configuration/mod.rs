@@ -13,7 +13,9 @@ pub use self::paths::default_configuration_path;
 pub use self::plugin::PluginConfiguration;
 pub use self::sessions::DEFAULT_START_LIMIT;
 pub use self::sessions::DEFAULT_STARTED_AT_ONCE;
+pub use self::sessions::DEFAULT_WAKES_IN_A_ROW;
 pub use self::sessions::MAXIMUM_STARTED_AT_ONCE;
+pub use self::sessions::MAXIMUM_WAKES_IN_A_ROW;
 pub use self::sessions::SessionsConfiguration;
 
 pub(crate) use self::environment::is_valid_variable_name;

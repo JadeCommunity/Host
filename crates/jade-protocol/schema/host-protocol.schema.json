@@ -255,7 +255,7 @@
 							"type": "null"
 						}
 					],
-					"description": "The session that started it. Only a session without one starts others."
+					"description": "The session that started it. Absent, a person did."
 				},
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier",
@@ -342,6 +342,19 @@
 					"properties": {
 						"reason": {
 							"const": "parentUnavailable",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/TurnStopped",
+					"properties": {
+						"reason": {
+							"const": "turnStopped",
 							"type": "string"
 						}
 					},
@@ -595,10 +608,23 @@
 					"type": "object"
 				},
 				{
-					"$ref": "#/$defs/StartsNoSession",
+					"$ref": "#/$defs/UnfinishedLimitReached",
 					"properties": {
 						"reason": {
-							"const": "startsNoSession",
+							"const": "unfinishedLimitReached",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/TurnStopped",
+					"properties": {
+						"reason": {
+							"const": "turnStopped",
 							"type": "string"
 						}
 					},
@@ -812,7 +838,7 @@
 			"description": "The result of `agent_tool/stop`.",
 			"properties": {
 				"stopped": {
-					"description": "Whether a turn ran. Without one, a report that waits still comes.",
+					"description": "Whether something went on there: a turn of the session, or one that it waited\nfor. Without it, a report that waits still comes.",
 					"type": "boolean"
 				}
 			},
@@ -1624,6 +1650,51 @@
 			"description": "The parameters of a method that takes none. A request sends them as `{}`.",
 			"type": "object"
 		},
+		"EndedTurn": {
+			"description": "How a turn of a started session ended.",
+			"properties": {
+				"cost": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Cost"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "What the session cost up to then, when its agent says it. Only with a report."
+				},
+				"endedAt": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Timestamp"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "When the turn ended. Absent when the host did not see it end, as after a\ncrash."
+				},
+				"startedAt": {
+					"$ref": "#/$defs/Timestamp"
+				},
+				"stopReason": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/StopReason"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Why the turn ended. Absent for one that failed."
+				}
+			},
+			"required": [
+				"startedAt"
+			],
+			"type": "object"
+		},
 		"ErrorObject": {
 			"description": "The error of a failed request.",
 			"properties": {
@@ -2238,6 +2309,17 @@
 				},
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
+				},
+				"turn": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/EndedTurn"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "How the turn ended that a `report` is about: from the start of what the other\nsession asked for to the end of the last turn of it, also when that waited for\nsessions of its own. Its cost is that of the session so far. The line of the\nhost in the block says the same for the agent. Absent for another purpose, and\nfrom a host that is older than the member."
 				}
 			},
 			"required": [
@@ -3413,7 +3495,7 @@
 							"type": "null"
 						}
 					],
-					"description": "Why the queue waits for the person. Absent, it goes on by itself. An empty\nqueue is paused only while a session that this one started works, whose\nreport then waits too. The next prompt of the person ends such a pause, and\none that holds back reports alone."
+					"description": "Why the queue waits for the person. Absent, it goes on by itself. An empty\nqueue is paused only while a report of a session that this one started is to\ncome, which then waits too. The next prompt of the person ends such a pause,\nand one that holds back what other sessions wrote alone."
 				},
 				"prompts": {
 					"description": "The prompts, in the order they run.",
@@ -3428,6 +3510,15 @@
 						"$ref": "#/$defs/SessionIdentifier"
 					},
 					"type": "array"
+				},
+				"wakes": {
+					"description": "How many times in a row other sessions woke the agent, with the pause\n`wokenTooOften` only. A prompt of the person and `queue/continue` count from\nzero again.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
 				}
 			},
 			"required": [
@@ -4288,13 +4379,18 @@
 					"description": "The host could not read the next prompt from its database. The error of the session says why."
 				},
 				{
+					"const": "wokenTooOften",
+					"description": "Other sessions woke the agent as many times in a row as the setting `sessions.wakes_in_a_row` lets, without a word of the person (T-0200). So two sessions that answer each other stop. What they wrote waits, and `PromptQueue.wakes` says how many times it was."
+				},
+				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
 					"not": {
 						"enum": [
 							"turnNotFinished",
 							"hostStopped",
 							"imagesNotTaken",
-							"notReadable"
+							"notReadable",
+							"wokenTooOften"
 						]
 					},
 					"type": "string"
@@ -4472,6 +4568,15 @@
 				},
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
+				},
+				"wakes": {
+					"description": "How many times in a row other sessions woke the agent, as in `PromptQueue`.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
 				}
 			},
 			"required": [
@@ -4872,7 +4977,7 @@
 							"type": "null"
 						}
 					],
-					"description": "The session whose agent started this one (T-0200). It never changes, and\nthe parent has none itself. Absent, a person started the session."
+					"description": "The session whose agent started this one (T-0200). It never changes. Another\nsession can have started the parent too, at any depth. Absent, a person\nstarted the session."
 				},
 				"project": {
 					"anyOf": [
@@ -4911,6 +5016,11 @@
 				},
 				"waitingForPerson": {
 					"description": "Whether a permission request or a question waits for the person.",
+					"type": "boolean"
+				},
+				"wokenTooOften": {
+					"default": false,
+					"description": "Whether the queue is paused because other sessions woke the agent too often\nin a row, the pause `wokenTooOften` (T-0200). Only the person lets it go on.",
 					"type": "boolean"
 				}
 			},
@@ -5281,6 +5391,12 @@
 					]
 				},
 				"waitingForPerson": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"wokenTooOften": {
 					"type": [
 						"boolean",
 						"null"
@@ -6600,6 +6716,17 @@
 						"null"
 					]
 				},
+				"paused": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/QueuePause"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Why its queue waits for the person."
+				},
 				"queued": {
 					"description": "How many messages wait in its queue.",
 					"format": "uint64",
@@ -6643,6 +6770,13 @@
 						"string",
 						"null"
 					]
+				},
+				"waitsForSessions": {
+					"default": 0,
+					"description": "How many sessions that it started it still waits for. With some, it has not\nfinished, although no turn runs.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
 				}
 			},
 			"required": [
@@ -6650,18 +6784,6 @@
 				"title",
 				"state",
 				"queued"
-			],
-			"type": "object"
-		},
-		"StartsNoSession": {
-			"description": "Another session started the one of the caller, and such a session starts none\nitself (D-0160).",
-			"properties": {
-				"session": {
-					"$ref": "#/$defs/SessionIdentifier"
-				}
-			},
-			"required": [
-				"session"
 			],
 			"type": "object"
 		},
@@ -7064,6 +7186,17 @@
 					],
 					"description": "The tool call that this one runs in, such as a script that calls tools or\na call that started another agent (T-0181). Left out for a tool that the\nagent of the session called itself."
 				},
+				"startedSession": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The session that the tool call started (T-0200). Left out for any other tool\ncall, and when the plugin does not say it."
+				},
 				"status": {
 					"$ref": "#/$defs/ToolCallStatus"
 				},
@@ -7272,6 +7405,17 @@
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
 				},
+				"startedSession": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionIdentifier"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The session that the tool call started, as in `ToolCall`."
+				},
 				"status": {
 					"anyOf": [
 						{
@@ -7398,7 +7542,7 @@
 					"$ref": "#/$defs/MessageRole"
 				},
 				"senders": {
-					"description": "Who wrote a message of the role `user` when it was not the person: one\nsender for each block, in the same order (T-0200). Each of these blocks is a\ntext that starts with a line of the host about its sender, and an empty line\nafter it. Empty for a message of the person or of the agent.",
+					"description": "Who wrote a message of the role `user` when it was not the person: one\nsender for each block, in the same order (T-0200). Empty for a message of the\nperson or of the agent.\n\nEach of these blocks is a text for the agent. It starts with a line of the host\nabout the sender. After an empty line comes what the session wrote, with `>`\nbefore each of its lines and a space after the `>` unless the line is empty, so\nthat the agent takes none of them for a line of the host. A client that shows\nthe text to the person takes these marks away. A block without a text of the\nsession has the line alone.",
 					"items": {
 						"$ref": "#/$defs/MessageSender"
 					},
@@ -7475,6 +7619,10 @@
 			],
 			"description": "Where the turn of a session is (D-0040)."
 		},
+		"TurnStopped": {
+			"description": "The person or a session above stopped the turn of the caller, so its agent gives\nno more work to others before its next turn.",
+			"type": "object"
+		},
 		"TurnTimes": {
 			"description": "When one turn ran. The person's message that started the turn identifies\nit, so a client finds the times of a turn of the transcript from the\nturn's first message.",
 			"properties": {
@@ -7549,6 +7697,20 @@
 			"required": [
 				"session",
 				"state"
+			],
+			"type": "object"
+		},
+		"UnfinishedLimitReached": {
+			"description": "Too many sessions under the one of the person have not finished, at all levels\ntogether.\n\nThose that wait for others count, so a tree of sessions that start others without\nan end stops here. No use that is meant comes near it.",
+			"properties": {
+				"maximum": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"maximum"
 			],
 			"type": "object"
 		},

@@ -511,17 +511,22 @@ impl CallerNotFound {
 	pub const CODE: i64 = error_code::CALLER_NOT_FOUND;
 }
 
-/// Another session started the one of the caller, and such a session starts none
-/// itself (D-0160).
+/// Too many sessions under the one of the person have not finished, at all levels
+/// together.
+///
+/// Those that wait for others count, so a tree of sessions that start others without
+/// an end stops here. No use that is meant comes near it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]
-#[error("another session started {session}, so it cannot start any")]
-pub struct StartsNoSession {
-	pub session: SessionIdentifier,
+#[error(
+	"{maximum} sessions that agents started here have not finished, and no more can start. Do the work yourself, or end your turn and say what is left"
+)]
+pub struct UnfinishedLimitReached {
+	pub maximum: u64,
 }
 
-impl StartsNoSession {
-	pub const CODE: i64 = error_code::STARTS_NO_SESSION;
+impl UnfinishedLimitReached {
+	pub const CODE: i64 = error_code::UNFINISHED_LIMIT_REACHED;
 }
 
 /// As many started sessions have a turn as the host lets work at once (D-0160).
@@ -575,4 +580,15 @@ pub struct ParentUnavailable {}
 
 impl ParentUnavailable {
 	pub const CODE: i64 = error_code::PARENT_UNAVAILABLE;
+}
+
+/// The person or a session above stopped the turn of the caller, so its agent gives
+/// no more work to others before its next turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("your turn was stopped, so it starts no session and sends no message any more")]
+pub struct TurnStopped {}
+
+impl TurnStopped {
+	pub const CODE: i64 = error_code::TURN_STOPPED;
 }

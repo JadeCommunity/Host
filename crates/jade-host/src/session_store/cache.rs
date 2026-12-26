@@ -15,13 +15,16 @@ use super::requests::Ask;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
+use jade_protocol::Cost;
 use jade_protocol::ImageIdentifier;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::PromptQueue;
+use jade_protocol::QueuePause;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionError;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::TurnTimes;
 use jade_protocol::Update;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -49,6 +52,28 @@ pub struct SessionCache {
 	/// Whether the last write to the store failed. The session shows the
 	/// first failure of a series, and not one error for each update.
 	store_failed: bool,
+
+	facts: SessionFacts,
+}
+
+/// What an overview of many sessions shows of one, without its content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionFacts {
+	/// What the session cost so far.
+	pub cost: Option<Cost>,
+
+	/// The turn that runs, or the last one.
+	pub last_turn: Option<TurnTimes>,
+}
+
+impl SessionFacts {
+	fn apply(&mut self, update: &Update) {
+		match update {
+			Update::SessionUsage(usage) => self.cost.clone_from(&usage.usage.cost),
+			Update::SessionTurn(turn) if turn.times.is_some() => self.last_turn.clone_from(&turn.times),
+			_ => {}
+		}
+	}
 }
 
 /// What changed in the content since the store last saved it.
@@ -162,6 +187,7 @@ impl SessionCache {
 			folder: folder.to_path_buf(),
 			sequence: 0,
 			report_marks: ReportMarks::default(),
+			facts: SessionFacts::default(),
 		};
 
 		let inserted = store.insert(&stored);
@@ -175,6 +201,7 @@ impl SessionCache {
 			index,
 			unsaved: Unsaved::default(),
 			store_failed: false,
+			facts: SessionFacts::default(),
 		};
 
 		if let Err(error) = inserted {
@@ -186,8 +213,23 @@ impl SessionCache {
 
 	/// The cache of a session that the store kept, whose details the index
 	/// already has. `topic` goes on from the session's newest sequence number.
-	pub fn restore(details: Session, topic: Topic, store: Arc<SessionStore>, index: Arc<SessionIndex>) -> Self {
-		return Self { details, content: None, topic, store, index, unsaved: Unsaved::default(), store_failed: false };
+	pub fn restore(
+		details: Session,
+		facts: SessionFacts,
+		topic: Topic,
+		store: Arc<SessionStore>,
+		index: Arc<SessionIndex>,
+	) -> Self {
+		return Self {
+			details,
+			content: None,
+			topic,
+			store,
+			index,
+			unsaved: Unsaved::default(),
+			store_failed: false,
+			facts,
+		};
 	}
 
 	/// The session as the index has it.
@@ -198,6 +240,18 @@ impl SessionCache {
 	/// The content of the session, which loads from the store the first time.
 	pub fn content(&mut self) -> &SessionContent {
 		return self.load();
+	}
+
+	/// What an overview shows of the session. It is there without the content.
+	pub const fn facts(&self) -> &SessionFacts {
+		return &self.facts;
+	}
+
+	/// The content of the session when something loaded it since the host started.
+	/// Until then no turn runs, nothing waits for an answer, and a queue with
+	/// something in it is paused.
+	pub const fn loaded_content(&self) -> Option<&SessionContent> {
+		return self.content.as_ref();
 	}
 
 	/// Applies an update of the session, publishes it on the topic, and saves
@@ -217,6 +271,8 @@ impl SessionCache {
 		let mut published = Vec::with_capacity(updates.len());
 
 		for update in updates {
+			self.facts.apply(update);
+
 			let change = match update {
 				Update::SessionDetails(details) => {
 					apply_details(&mut self.details, details);
@@ -302,17 +358,20 @@ impl SessionCache {
 		}));
 	}
 
-	/// Publishes whether the queue is paused, when that differs from what the
-	/// details say.
+	/// Publishes whether the queue is paused, and by the brake, when that differs
+	/// from what the details say.
 	fn publish_queue_pause(&mut self) {
-		let is_paused = self.load().queue().paused.is_some();
+		let paused = &self.load().queue().paused;
+		let is_paused = paused.is_some();
+		let woken_too_often = *paused == Some(QueuePause::WokenTooOften);
 
-		if is_paused == self.details.queue_paused {
+		if (is_paused, woken_too_often) == (self.details.queue_paused, self.details.woken_too_often) {
 			return;
 		}
 
 		self.publish(&Update::SessionDetails(SessionDetailsUpdate {
 			queue_paused: Some(is_paused),
+			woken_too_often: Some(woken_too_often),
 			..SessionDetailsUpdate::new(self.details.identifier.clone())
 		}));
 	}
@@ -428,7 +487,7 @@ impl SessionCache {
 			}
 		};
 
-		let queue = PromptQueue { prompts: stored.queue, reports: stored.reports, paused: None };
+		let queue = PromptQueue { prompts: stored.queue, reports: stored.reports, ..PromptQueue::default() };
 		let mut content = SessionContent::new(stored.transcript, stored.extras, stored.requests, queue);
 
 		// The store has the newest details already, and an update of the log

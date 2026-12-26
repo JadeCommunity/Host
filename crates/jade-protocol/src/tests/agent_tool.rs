@@ -26,6 +26,7 @@ use crate::AgentToolStopResult;
 use crate::Cost;
 use crate::MessageRole;
 use crate::ProjectIdentifier;
+use crate::QueuePause;
 use crate::ReadMessage;
 use crate::SessionSecret;
 use crate::SessionState;
@@ -87,6 +88,8 @@ fn the_requests_and_the_results_come_back_the_same() -> TestResult {
 		error: None,
 		queued: 0,
 		cost: Some(Cost { amount: 4.1, currency: "USD".to_owned() }),
+		waits_for_sessions: 2,
+		paused: Some(QueuePause::HostStopped),
 	};
 
 	let waiting = StartedSession {
@@ -142,9 +145,9 @@ fn every_error_of_the_tools_comes_back_the_same() -> TestResult {
 	assert_errors_round_trip(vec![
 		(AgentToolStartError::from(caller()), error_code::CALLER_NOT_FOUND, "callerNotFound"),
 		(
-			AgentToolStartError::from(reason::StartsNoSession { session: session() }),
-			error_code::STARTS_NO_SESSION,
-			"startsNoSession",
+			AgentToolStartError::from(reason::UnfinishedLimitReached { maximum: 100 }),
+			error_code::UNFINISHED_LIMIT_REACHED,
+			"unfinishedLimitReached",
 		),
 		(AgentToolStartError::from(limit()), error_code::STARTED_LIMIT_REACHED, "startedLimitReached"),
 		(AgentToolStartError::from(reason::NameEmpty {}), error_code::NAME_EMPTY, "nameEmpty"),
@@ -163,6 +166,7 @@ fn every_error_of_the_tools_comes_back_the_same() -> TestResult {
 			error_code::SESSION_NOT_STARTED_BY_CALLER,
 			"sessionNotStartedByCaller",
 		),
+		(AgentToolMessageError::from(reason::TurnStopped {}), error_code::TURN_STOPPED, "turnStopped"),
 		(
 			AgentToolMessageError::from(reason::ParentUnavailable {}),
 			error_code::PARENT_UNAVAILABLE,

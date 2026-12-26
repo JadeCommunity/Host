@@ -42,8 +42,10 @@ use jade_protocol::method::SessionSettle;
 /// `session/cancel_started`, `session/set_config_option`, `session/settle`,
 /// `session/bring_back`, `session/delete`, `queue/edit`, `queue/remove`,
 /// `queue/move`, `queue/send_now`, `queue/continue`, `permission/answer` and
-/// `question/answer`, and those of the agents, which start with `agent_tool/`. The topic of a session is `session/<identifier>`, and the
-/// topic of the index is `index`.
+/// `question/answer`, and those of the agents, which start with `agent_tool/`.
+///
+/// The topic of a session is `session/<identifier>`, and the topic of the index is
+/// `index`.
 #[must_use]
 pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	let topics = sessions.clone();

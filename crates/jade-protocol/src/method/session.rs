@@ -290,12 +290,16 @@ method_error! {
 	}
 }
 
-/// `session/cancel_started`: cancels the running turn of every session that the
-/// agent of this one started (T-0200). The turn of this session goes on, as
-/// theirs do after `session/cancel` of this one.
+/// `session/cancel_started`: cancels the running turn of every session under this
+/// one, at every level (T-0200).
 ///
-/// The turns end as after `session/cancel`. A session that started none, or none
-/// that works, stays as it is.
+/// Those are the sessions that its agent started, and the ones that they started. The
+/// turn of this session goes on, as theirs do after `session/cancel` of this one.
+///
+/// The turns end as after `session/cancel`. The queue of this session and of each
+/// one under it pauses when it waits for a report, so that no report of a turn that
+/// the person stopped wakes its agent. A session that started none, or none that
+/// works, stays as it is.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionCancelStarted;
 

@@ -3,6 +3,7 @@
 //! is paid with the whole context (T-0198).
 
 use super::letter;
+use crate::agent::letter::Stopper;
 use crate::agent::letter::Writer;
 use crate::agent::letter::brief_line;
 use crate::agent::letter::join;
@@ -41,8 +42,15 @@ use jade_protocol::method::reason::ParentUnavailable;
 use jade_protocol::method::reason::SessionNotStartedByCaller;
 use jade_protocol::method::reason::SessionStartFailed;
 use jade_protocol::method::reason::StartedLimitReached;
-use jade_protocol::method::reason::StartsNoSession;
+use jade_protocol::method::reason::TurnStopped;
+use jade_protocol::method::reason::UnfinishedLimitReached;
 use std::sync::Arc;
+
+/// The most sessions under one of a person that have not finished, at all levels
+/// together. It stops a tree whose sessions start others without an end, which
+/// neither the limit of those that work at once nor the count of the wakes does. A
+/// run of 8 at once is far below it.
+const MAXIMUM_UNFINISHED: usize = 100;
 
 impl Sessions {
 	/// The session whose agent has the secret.
@@ -65,13 +73,13 @@ impl Sessions {
 	///
 	/// The session gets the model and the effort of the caller unless
 	/// `parameters` name others, and always its permission mode, so it never does
-	/// more without asking than the caller does (D-0160).
+	/// more without asking than the caller does (D-0160). It can start others itself.
 	///
 	/// # Errors
 	///
-	/// Fails when no agent that runs has the secret, when another session started
-	/// the caller, when as many started sessions work as the host lets, when the
-	/// title is empty, when the brief is too long, when the agent does not offer the
+	/// Fails when no agent that runs has the secret, when as many started sessions
+	/// work as the host lets, when too many of the tree of the caller have not
+	/// finished, when the turn of the caller was stopped, when the title is empty, when the brief is too long, when the agent does not offer the
 	/// model or the effort, when the folder of the project is gone, when the agent
 	/// does not start, and when the host stops.
 	pub async fn start_session(
@@ -83,10 +91,6 @@ impl Sessions {
 		let caller = self.inner.caller(&secret)?;
 		let details = caller.details();
 
-		if details.parent.is_some() {
-			return Err(StartsNoSession { session: details.identifier }.into());
-		}
-
 		// The person sees the title in one line of the list.
 		let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
 
@@ -94,7 +98,7 @@ impl Sessions {
 			return Err(NameEmpty {}.into());
 		}
 
-		let sender = MessageSender { session: details.identifier.clone(), purpose: SenderPurpose::Brief };
+		let sender = MessageSender::new(details.identifier.clone(), SenderPurpose::Brief);
 		let prompt = CheckedPrompt::from_session(join(&brief_line(&details), &brief), sender)?;
 
 		let runtime = self.inner.runtime.wait().await;
@@ -102,7 +106,10 @@ impl Sessions {
 
 		// Held until the turn shows in the index, so that two at once cannot both take the last place.
 		let room = self.inner.started_turns.lock().await;
-		self.inner.check_room()?;
+
+		self.inner.check_room(&caller)?;
+		check_unfinished(&caller)?;
+		check_goes_on(&caller)?;
 
 		let models = runtime.statuses.models(&details.agent);
 		let is_chosen = model.is_some() || effort.is_some();
@@ -152,8 +159,8 @@ impl Sessions {
 	///
 	/// # Errors
 	///
-	/// Fails when no agent that runs has the secret, when the caller did not start
-	/// the session, when nobody started the caller or the person settled or deleted
+	/// Fails when no agent that runs has the secret, when the turn of the caller was
+	/// stopped, when the caller did not start the session, when nobody started the caller or the person settled or deleted
 	/// that session, when the text would start a turn and as many started sessions work
 	/// as the host lets, when the text is too long, when the queue is full, when the
 	/// agent of the session cannot start, and when the host stops.
@@ -164,27 +171,31 @@ impl Sessions {
 		let AgentToolMessageParameters { secret, session, text } = parameters;
 		let caller = self.inner.caller(&secret)?;
 
+		check_goes_on(&caller)?;
+
 		let Some(session) = session else {
 			let parent = caller
 				.parent()
 				.filter(|parent| return parent.hears_others())
 				.ok_or(ParentUnavailable {})?;
 
-			let prompt = letter(&caller, &Writer::Started, &text)?;
+			let prompt = letter(&caller, &parent, Writer::Started, &text)?;
 			let result = self.send_prompt::<AgentToolMessageError>(parent.identifier(), prompt).await?;
 
 			return Ok(AgentToolMessageResult { queued: result.queued });
 		};
 
 		let started = started_by(&caller, &session)?;
-		let prompt = letter(&caller, &Writer::Parent, &text)?;
+		let prompt = letter(&caller, &started, Writer::Parent, &text)?;
 
 		// Only a text that starts a turn needs room. One that waits goes after a turn that counts already.
 		let room = self.inner.started_turns.lock().await;
 
 		if !started.works() {
-			self.inner.check_room()?;
+			self.inner.check_room(&caller)?;
 		}
+
+		check_goes_on(&caller)?;
 
 		let result = self.send_prompt::<AgentToolMessageError>(&session, prompt).await?;
 		drop(room);
@@ -227,8 +238,8 @@ impl Sessions {
 		return Ok(AgentToolReadResult { messages: started.last_messages(count) });
 	}
 
-	/// Cancels the running turn of a session that the caller started. Its report
-	/// does not come, because the caller knows how it ended.
+	/// Stops a session that the caller started, and every one under it. Its report does
+	/// not come, because the caller knows how it ended.
 	///
 	/// # Errors
 	///
@@ -241,12 +252,14 @@ impl Sessions {
 		let caller = self.inner.caller(&parameters.secret)?;
 		let started = started_by(&caller, &parameters.session)?;
 
-		if !caller.forget_running_turn_of(&started) {
+		if !caller.forget_work_of(&started) {
 			return Ok(AgentToolStopResult { stopped: false });
 		}
 
-		// A turn that ended just now needs no cancel.
-		let _ = self.cancel(&parameters.session).await;
+		// First, so that it starts no other. One that only waits has no turn to cancel.
+		let _ = self.cancel_for(Stopper::Parent, &parameters.session).await;
+
+		self.stop_below(&started, Stopper::Parent, Stopper::Above).await;
 
 		return Ok(AgentToolStopResult { stopped: true });
 	}
@@ -263,16 +276,42 @@ impl Inner {
 			.ok_or(CallerNotFound {});
 	}
 
-	/// Checks that one more started session can have a turn.
-	fn check_room(&self) -> Result<(), StartedLimitReached> {
+	/// Checks that one more started session can have a turn, to which `caller` gives
+	/// work. The place of a started caller is free for it, because the caller ends its
+	/// turn to wait. Without that, nobody could answer a question or start a session
+	/// from below when all places are taken.
+	fn check_room(&self, caller: &SessionRecord) -> Result<(), StartedLimitReached> {
 		let maximum = self.settings.started_at_once();
+		let freed = u64::from(caller.parent().is_some() && caller.works());
 
-		if self.storage.index.working_started() >= maximum {
+		if self.storage.index.working_started() >= maximum.saturating_add(freed) {
 			return Err(StartedLimitReached { maximum });
 		}
 
 		return Ok(());
 	}
+}
+
+/// Checks that not too many sessions under the one of the person have finished
+/// nothing yet, with all that `caller` and the others there started.
+fn check_unfinished(caller: &Arc<SessionRecord>) -> Result<(), UnfinishedLimitReached> {
+	let mut top = Arc::clone(caller);
+
+	while let Some(parent) = top.parent() {
+		top = parent;
+	}
+
+	if top.count_unfinished_below() >= MAXIMUM_UNFINISHED {
+		return Err(UnfinishedLimitReached { maximum: u64::try_from(MAXIMUM_UNFINISHED).unwrap_or(u64::MAX) });
+	}
+
+	return Ok(());
+}
+
+/// Checks that nobody stopped the turn of `caller`, whose agent can go on for a
+/// moment, and calls that waited longer.
+fn check_goes_on(caller: &SessionRecord) -> Result<(), TurnStopped> {
+	return if caller.is_stopped() { Err(TurnStopped {}) } else { Ok(()) };
 }
 
 /// The session `session`, when the agent of `caller` started it.

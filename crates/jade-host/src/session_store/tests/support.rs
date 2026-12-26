@@ -151,7 +151,7 @@ impl TestSession {
 
 		return Arc::new_cyclic(|session| {
 			let topic = topic(session, stored.sequence, store);
-			let cache = SessionCache::restore(stored.details, topic.clone(), Arc::clone(store), index);
+			let cache = SessionCache::restore(stored.details, stored.facts, topic.clone(), Arc::clone(store), index);
 
 			return Self { cache: Mutex::new(cache), topic };
 		});
@@ -234,6 +234,7 @@ pub fn details(identifier: &str) -> Session {
 		waiting_for_person: false,
 		settles_after_turn: false,
 		queue_paused: false,
+		woken_too_often: false,
 		error: None,
 		created_at: Timestamp(1),
 		updated_at: Timestamp(1),

@@ -195,6 +195,22 @@ impl Requests {
 		return self.asks.iter().filter(|ask| return ask.is_pending());
 	}
 
+	/// The permission requests and the questions that wait for an answer, as a client
+	/// gets them.
+	pub fn pending_for_client(&self) -> (Vec<PermissionRequest>, Vec<Question>) {
+		let mut permission_requests = Vec::new();
+		let mut questions = Vec::new();
+
+		for ask in self.pending() {
+			match ask {
+				Ask::Permission(request) => permission_requests.push(request.clone()),
+				Ask::Question(question) => questions.push(question.clone()),
+			}
+		}
+
+		return (permission_requests, questions);
+	}
+
 	/// The update that answers the permission request of `parameters` with
 	/// its option, as the client `by` did. Only a request that waits takes an
 	/// answer, so the first answer wins. The answer takes the content away,

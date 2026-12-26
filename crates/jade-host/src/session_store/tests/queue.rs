@@ -41,6 +41,7 @@ fn order(prompts: &[&str]) -> Update {
 		prompts: prompts.iter().copied().map(MessageIdentifier::new).collect(),
 		reports: Vec::new(),
 		paused: None,
+		wakes: None,
 	});
 }
 
@@ -93,7 +94,7 @@ async fn the_prompts_wait_in_their_order_after_a_restart_and_the_queue_is_paused
 async fn a_prompt_of_another_session_keeps_its_sender_after_a_restart_and_in_the_transcript() {
 	let host = TestHost::new(DEFAULT_RETENTION);
 	let session = host.create(SESSION);
-	let sender = MessageSender { session: SessionIdentifier::new("parent"), purpose: SenderPurpose::Message };
+	let sender = MessageSender::new(SessionIdentifier::new("parent"), SenderPurpose::Message);
 
 	let Update::SessionQueuedPrompt(joined) = prompt("a", "a") else {
 		panic!("the prompt joins the queue");

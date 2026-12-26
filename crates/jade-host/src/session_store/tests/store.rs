@@ -7,6 +7,7 @@ use super::support::messages;
 use super::support::snapshot_of;
 use super::support::turn;
 use crate::session_store::ReportMarks;
+use crate::session_store::SessionFacts;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
@@ -183,6 +184,7 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		folder: "/tmp".into(),
 		sequence: 0,
 		report_marks: ReportMarks::default(),
+		facts: SessionFacts::default(),
 	};
 
 	store.insert(&without).expect("the session is written");
@@ -222,6 +224,7 @@ async fn the_index_keeps_the_details_of_a_session() {
 		waiting_for_person: Some(true),
 		settles_after_turn: Some(true),
 		queue_paused: None,
+		woken_too_often: None,
 		error: None,
 		updated_at: Some(jade_protocol::Timestamp(5)),
 		lines_added: None,

@@ -227,9 +227,14 @@ impl ToolHost {
 	/// Starts a session as the agent of the parent, and follows it from its first
 	/// update.
 	pub async fn start(&mut self, title: &str) -> SessionIdentifier {
-		let parent = self.parent.clone();
+		return self.start_under(&self.parent.clone(), title).await;
+	}
+
+	/// Starts a session as the agent of `caller`, and follows it from its first
+	/// update.
+	pub async fn start_under(&mut self, caller: &SessionIdentifier, title: &str) -> SessionIdentifier {
 		let started = self
-			.tool(&parent, "start", json!({ "title": title, "brief": format!("Do {title}") }))
+			.tool(caller, "start", json!({ "title": title, "brief": format!("Do {title}") }))
 			.await
 			.expect("the session starts");
 
@@ -352,6 +357,42 @@ impl ToolHost {
 		self.wait_until("the report", |host| return host.reports().len() >= count).await;
 
 		return self.reports();
+	}
+}
+
+impl ToolHost {
+	/// The reports of the session `title` that agents read.
+	pub fn reports_of(&self, title: &str) -> Vec<String> {
+		let line = format!("Report of the session \"{title}\"");
+
+		return self.reports().into_iter().filter(|text| return text.contains(&line)).collect();
+	}
+
+	/// Waits until `session` rests.
+	pub async fn until_rest(&self, session: &SessionIdentifier) {
+		self.wait_until("the rest", |host| return host.details(session).state != SessionState::Working)
+			.await;
+	}
+
+	/// Waits until agents read `count` prompts with a report of the session `title`.
+	pub async fn until_reports_of(&self, title: &str, count: usize) -> Vec<String> {
+		self.wait_until("the report", |host| return host.reports_of(title).len() >= count)
+			.await;
+
+		return self.reports_of(title);
+	}
+
+	/// Waits until an agent read the report of the session `title`, once.
+	pub async fn until_report_of(&self, title: &str) -> String {
+		let [report] = self.until_reports_of(title, 1).await.try_into().expect("one report");
+
+		return report;
+	}
+
+	pub fn state(&self, session: &SessionIdentifier) -> (SessionState, bool) {
+		let details = self.details(session);
+
+		return (details.state, details.settles_after_turn);
 	}
 }
 

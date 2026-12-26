@@ -193,3 +193,21 @@ fn a_limit_of_started_sessions_that_no_host_can_run_is_an_error() {
 		"{error}"
 	);
 }
+
+#[test]
+fn an_agent_is_woken_at_least_once_before_it_waits_for_the_person() {
+	for wakes in [0, 1001] {
+		let error = Configuration::parse(&format!("[sessions]\nwakes_in_a_row = {wakes}\n")).unwrap_err();
+
+		assert!(
+			error
+				.to_string()
+				.contains("sessions.wakes_in_a_row: the limit must be from 1 to 1000"),
+			"{error}"
+		);
+	}
+
+	let configuration = Configuration::parse("[sessions]\nwakes_in_a_row = 12\n").expect("a valid file");
+
+	assert_eq!(configuration.sessions.wakes_in_a_row, Some(12));
+}

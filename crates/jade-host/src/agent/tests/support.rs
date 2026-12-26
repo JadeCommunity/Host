@@ -182,6 +182,15 @@ impl Fixture {
 			.update(&BTreeMap::from([("sessions.started_at_once".to_owned(), limit)]));
 	}
 
+	/// Lets other sessions wake an agent this many times in a row, until the host
+	/// restarts.
+	pub fn set_wakes_in_a_row(&self, wakes: u64) {
+		let limit = toml::Value::Integer(i64::try_from(wakes).expect("a small number"));
+
+		self.settings
+			.update(&BTreeMap::from([("sessions.wakes_in_a_row".to_owned(), limit)]));
+	}
+
 	/// Gives the scripted agent `script` from its next start on.
 	pub fn write_script(&self, script: &Value) {
 		fs::write(self.directory.path().join(SCRIPT), script.to_string()).expect("the script");

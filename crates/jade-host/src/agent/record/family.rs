@@ -1,13 +1,20 @@
 //! The sessions that the agent of a session started (T-0200).
 //!
-//! The record of a session holds those of the sessions that it started. A record
-//! locks its own state before theirs, and one of theirs never locks that of its
-//! parent while it holds its own.
+//! The record of a session holds those of the sessions that it started, and each of
+//! them can have started others, at any depth. Locks go from the top down: a record
+//! can lock the states of those under it while it holds its own, and never that of
+//! one above it. What a change means for those above is looked at after it, with no
+//! lock held.
+//!
+//! A session has not finished what its parent asked for while it waits for a report
+//! itself. It rests then, without a turn, and its parent hears of it once at the
+//! end, and not at each level.
 
 use super::RecordState;
 use super::SessionRecord;
 use super::Standing;
 use crate::agent::prompt::CheckedPrompt;
+use jade_protocol::QueuePause;
 use jade_protocol::Session;
 use jade_protocol::SessionState;
 use std::sync::Arc;
@@ -16,8 +23,7 @@ use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
-/// Who started a session, and which sessions it started. A started session
-/// starts none (D-0160).
+/// Who started a session, and which sessions it started.
 #[derive(Default)]
 pub(super) struct Family {
 	parent: OnceLock<Weak<SessionRecord>>,
@@ -28,10 +34,14 @@ pub(super) struct Family {
 
 impl SessionRecord {
 	/// The agent of this session started `session`, which no other one did.
-	pub(in crate::agent) fn add_started(self: &Arc<Self>, session: Arc<Self>) {
+	pub(in crate::agent) fn add_started(self: &Arc<Self>, session: &Arc<Self>) {
 		let _ = session.family.parent.set(Arc::downgrade(self));
 
-		self.family.started.lock().unwrap_or_else(PoisonError::into_inner).push(session);
+		self.family
+			.started
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.push(Arc::clone(session));
 	}
 
 	/// The session whose agent started this one.
@@ -42,6 +52,34 @@ impl SessionRecord {
 	/// The sessions that the agent of this one started, oldest first.
 	pub(in crate::agent) fn started(&self) -> Vec<Arc<Self>> {
 		return self.family.started.lock().unwrap_or_else(PoisonError::into_inner).clone();
+	}
+
+	/// Every session under this one, at all levels, each after the one that started
+	/// it.
+	pub(in crate::agent) fn below(&self) -> Vec<Arc<Self>> {
+		let mut below = self.started();
+		let mut next = 0;
+
+		while let Some(session) = below.get(next).cloned() {
+			below.extend(session.started());
+			next += 1;
+		}
+
+		return below;
+	}
+
+	/// How many sessions under this one have not finished, at all levels.
+	pub(in crate::agent) fn count_unfinished_below(&self) -> usize {
+		return self
+			.below()
+			.iter()
+			.filter(|session| return session.works() || session.is_awaited())
+			.count();
+	}
+
+	/// How many of the sessions that this one started it still waits for.
+	pub(in crate::agent) fn count_awaited(&self) -> usize {
+		return self.started().iter().filter(|session| return session.is_awaited()).count();
 	}
 
 	/// Whether the session has a turn, or goes on with its queue.
@@ -61,9 +99,14 @@ impl SessionRecord {
 	}
 
 	/// Whether `prompt` waits in the queue although no turn runs: a started session
-	/// wrote it, and the person stopped this one. Only a person, or the parent of
-	/// the session, goes past a paused queue.
+	/// wrote it, and the person stopped this one, or other sessions woke this one too
+	/// often. Only a person goes past a paused queue, and the parent of the session
+	/// past one that is paused for another reason.
 	pub(in crate::agent) fn keeps_waiting(&self, prompt: &CheckedPrompt) -> bool {
+		if prompt.senders.is_empty() {
+			return false;
+		}
+
 		let mut state = self.lock();
 		let parent = state.cache.details().parent.clone();
 
@@ -72,7 +115,11 @@ impl SessionRecord {
 			.iter()
 			.any(|sender| return Some(&sender.session) != parent.as_ref());
 
-		return is_from_started && state.cache.content().queue().paused.is_some();
+		return match state.cache.content().queue().paused {
+			None => self.was_woken_too_often(&state),
+			Some(QueuePause::WokenTooOften) => true,
+			Some(_) => is_from_started || self.was_woken_too_often(&state),
+		};
 	}
 
 	/// Whether the person settled the session.
@@ -93,16 +140,15 @@ impl SessionRecord {
 		return state.standing == Standing::Kept && state.cache.details().state != SessionState::Settled;
 	}
 
-	/// Settles a session that the person settled while others that it started
-	/// worked, once none of them does and no report is about to wake it. Returns
-	/// whether it settled.
+	/// Settles a session that the person settled while others under it worked, once
+	/// nothing goes on there and no report is about to wake it. Returns whether it
+	/// settled.
 	pub(in crate::agent) fn settle_when_done(&self) -> bool {
 		let mut state = self.lock();
 
-		self.find_reports(&mut state);
-
-		let settles =
-			state.cache.details().state == SessionState::Active && self.may_settle(&state) && !state.can_take_reports();
+		let settles = state.cache.details().state == SessionState::Active
+			&& self.may_settle(&state)
+			&& !self.is_about_to_wake(&mut state);
 
 		if settles {
 			self.change_state(&mut state, SessionState::Settled);
@@ -113,15 +159,68 @@ impl SessionRecord {
 		return settles;
 	}
 
-	/// Whether the person settled the session meanwhile, and no report is to come.
+	/// Whether the person settled the session meanwhile, and nothing goes on under
+	/// it. That of one that they deleted does not matter.
 	pub(super) fn may_settle(&self, state: &RecordState) -> bool {
-		return state.cache.details().settles_after_turn && !self.expects_reports(state);
+		let is_free = || return state.standing == Standing::Deleted || !self.has_moving_started();
+
+		return state.cache.details().settles_after_turn && is_free();
 	}
 
-	/// Whether a session that this one started works, and the person did not delete
-	/// this one.
+	/// Whether something goes on under this session without the person.
+	pub(super) fn has_moving_started(&self) -> bool {
+		return self.started().iter().any(|session| return session.is_moving());
+	}
+
+	/// Whether something goes on in this session or under it without the person: a
+	/// turn runs, or a report is about to wake an agent.
+	fn is_moving(&self) -> bool {
+		let mut state = self.lock();
+
+		return state.cache.details().state == SessionState::Working
+			|| self.is_about_to_wake(&mut state)
+			|| self.has_moving_started();
+	}
+
+	/// Whether a report of a session that this one started is to come, also when it
+	/// waits for the person first. The person did not delete this one.
 	pub(super) fn expects_reports(&self, state: &RecordState) -> bool {
-		return state.standing == Standing::Kept && self.started().iter().any(|session| return session.works());
+		return state.standing == Standing::Kept && self.started().iter().any(|session| return session.is_awaited());
+	}
+
+	/// Whether the parent has something to come from this session: it asked for a turn
+	/// that it did not hear about, or a message of it waits here and goes on without
+	/// another one of it.
+	fn is_awaited(&self) -> bool {
+		let state = self.lock();
+
+		if state.report_marks.is_open() {
+			return true;
+		}
+
+		let parent = state.cache.details().parent.as_ref();
+
+		return state.cache.loaded_content().is_some_and(|content| {
+			let queue = content.queue();
+
+			// The person decides whether one that was woken too often goes on, so it is still to come.
+			return matches!(queue.paused, None | Some(QueuePause::WokenTooOften))
+				&& queue.prompts.iter().any(|prompt| {
+					return prompt.senders.iter().any(|sender| return Some(&sender.session) == parent);
+				});
+		});
+	}
+
+	/// Whether the session has not finished although no turn of it runs: it waits for
+	/// a session that it started. One that is settled or paused does not go on by
+	/// itself, so its parent hears of it now. One that other sessions woke too often
+	/// has not finished, because the person decides whether it goes on.
+	pub(super) fn waits_for_started(&self, state: &mut RecordState) -> bool {
+		if state.cache.details().state == SessionState::Settled || !self.expects_reports(state) {
+			return false;
+		}
+
+		return matches!(state.cache.content().queue().paused, None | Some(QueuePause::WokenTooOften));
 	}
 }
 

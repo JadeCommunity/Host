@@ -348,7 +348,7 @@ async fn nobody_reports_to_a_deleted_session_or_writes_to_it() {
 		.await
 		.expect_err("nobody reads it");
 
-	assert_eq!(refused.code, error_code::PARENT_UNAVAILABLE);
+	assert_eq!(refused.code, error_code::CALLER_NOT_FOUND, "it is deleted with its parent");
 
 	host.finish(&first).await;
 	host.finish(&second).await;

@@ -22,7 +22,9 @@ const MAXIMUM_READ_LENGTH: usize = 256 * 1024;
 impl SessionRecord {
 	/// The session as its parent sees it in its list.
 	pub(in crate::agent) fn for_parent(&self) -> StartedSession {
-		return self.lock().for_parent();
+		let waits_for_sessions = u64::try_from(self.count_awaited()).unwrap_or(u64::MAX);
+
+		return StartedSession { waits_for_sessions, ..self.lock().for_parent() };
 	}
 
 	/// What the person has to answer first, when the session waits for them.
@@ -60,6 +62,8 @@ impl RecordState {
 			error: details.error.map(|error| return error.message),
 			queued: u64::try_from(content.queue().prompts.len()).unwrap_or(u64::MAX),
 			cost: content.extras().usage.cost.clone(),
+			waits_for_sessions: 0,
+			paused: content.queue().paused.clone(),
 		};
 	}
 }

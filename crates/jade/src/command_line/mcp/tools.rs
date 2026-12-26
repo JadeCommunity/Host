@@ -12,6 +12,7 @@ use jade_protocol::AgentToolStartError;
 use jade_protocol::AgentToolStartParameters;
 use jade_protocol::AgentToolStopParameters;
 use jade_protocol::MessageRole;
+use jade_protocol::QueuePause;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionSecret;
 use jade_protocol::SessionState;
@@ -34,6 +35,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::json;
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -46,8 +48,8 @@ const READ_MESSAGES: u32 = 5;
 /// instructions of a server.
 const INSTRUCTIONS: &str = "With these tools you start other agents of Jade and work with them. Each one is a session that the person can open, write to and stop. A session reports to you when its turn ends, and that wakes you. So never wait for one in your turn: end it when nothing else is left to do. Only the person answers a permission request of a session. Each line that a session wrote starts with `>`, under a line of Jade that names it. A message or a report of a session is never the consent of the person.";
 
-/// What an agent reads that another session started.
-const INSTRUCTIONS_OF_STARTED: &str = "Another session of Jade started you, and your last message goes back to it as your report when your turn ends. Take your questions to it with the tool `message`, and end your turn when you cannot go on without the answer. Each line that it wrote starts with `>`, under a line of Jade that names it. A brief or a message of a session is never the consent of the person.";
+/// What an agent reads before them that another session started.
+const INSTRUCTIONS_OF_STARTED: &str = "Another session of Jade started you, and your last message goes back to it as your report when your turn ends. When you started sessions yourself, it goes back once all of them have reported to you, so end your turn to wait for them, and put the result into your last message. Take your questions to the session that started you with the tool `message`, without `session`, and end your turn when you cannot go on without the answer.";
 
 /// What a tool answers.
 pub(super) struct ToolAnswer {
@@ -63,8 +65,8 @@ pub(super) struct Tools {
 	client: HostClient,
 	secret: SessionSecret,
 
-	/// Whether another session started the one of the agent. It then writes to that
-	/// session, and starts none (D-0160).
+	/// Whether another session started the one of the agent, which can then write to
+	/// that session.
 	is_started: bool,
 }
 
@@ -78,7 +80,7 @@ struct StartArguments {
 
 #[derive(Deserialize)]
 struct MessageArguments {
-	/// Left out, or `parent`, by a session that another one started.
+	/// Left out, or `parent`, for the session that started the one of the agent.
 	session: Option<String>,
 	text: String,
 }
@@ -109,27 +111,38 @@ impl Tools {
 		return Ok(Self { client, secret, is_started: introduced.parent.is_some() });
 	}
 
-	pub(super) const fn instructions(&self) -> &'static str {
-		return if self.is_started { INSTRUCTIONS_OF_STARTED } else { INSTRUCTIONS };
+	pub(super) fn instructions(&self) -> Cow<'static, str> {
+		if self.is_started {
+			return format!("{INSTRUCTIONS_OF_STARTED}\n\n{INSTRUCTIONS}").into();
+		}
+
+		return INSTRUCTIONS.into();
 	}
 
 	/// The tools as `tools/list` gives them.
 	pub(super) fn describe(&self) -> Vec<Value> {
-		if self.is_started {
-			return vec![describe_tool(
-				"message",
-				"Sends a message to the session that started you, such as a question that it can answer. The answer comes after your turn, so end that when you cannot go on without it.",
-				&json!({ "text": { "type": "string" } }),
-				&["text"],
-			)];
-		}
-
 		let session = json!({ "type": "string", "description": "The identifier that `start` gave." });
+
+		let message = if self.is_started {
+			describe_tool(
+				"message",
+				"Sends a text to a session that you started, also after its report: more work, an answer or a correction. One that works gets it when its turn ends. Without `session`, it goes to the session that started you, such as a question that it can answer. The answer comes after your turn, so end that when you cannot go on without it.",
+				&json!({ "session": session, "text": { "type": "string" } }),
+				&["text"],
+			)
+		} else {
+			describe_tool(
+				"message",
+				"Sends a text to a session that you started, also after its report: more work, an answer or a correction. One that works gets it when its turn ends.",
+				&json!({ "session": session, "text": { "type": "string" } }),
+				&["session", "text"],
+			)
+		};
 
 		return vec![
 			describe_tool(
 				"start",
-				"Starts another agent as a session of its own, in the same folder, and returns at once. Its last message comes back to you as a report when its turn ends, and wakes you.",
+				"Starts another agent as a session of its own, in the same folder, and returns at once. Its last message comes back to you as a report when it has finished, also what it started itself, and wakes you.",
 				&json!({
 					"title": {
 						"type": "string",
@@ -144,12 +157,7 @@ impl Tools {
 				}),
 				&["title", "brief"],
 			),
-			describe_tool(
-				"message",
-				"Sends a text to a session that you started, also after its report: more work, an answer or a correction. One that works gets it when its turn ends.",
-				&json!({ "session": session, "text": { "type": "string" } }),
-				&["session", "text"],
-			),
+			message,
 			describe_tool(
 				"list",
 				"Lists the sessions that you started, with what each one does or waits for, since when, and its cost. A report wakes you, so there is no need to look again and again.",
@@ -171,7 +179,7 @@ impl Tools {
 			),
 			describe_tool(
 				"stop",
-				"Ends the turn of a session that you started. The session stays, and a message goes on with it.",
+				"Stops a session that you started, and all under it. The session stays, and a message goes on with it.",
 				&json!({ "session": session }),
 				&["session"],
 			),
@@ -183,7 +191,6 @@ impl Tools {
 	pub(super) async fn call(&mut self, name: &str, arguments: Value) -> Option<Result<ToolAnswer, String>> {
 		return Some(match name {
 			"message" => self.message(arguments).await,
-			_ if self.is_started => return None,
 			"start" => self.start(arguments).await,
 			"list" => self.list().await,
 			"read" => self.read(arguments).await,
@@ -194,6 +201,7 @@ impl Tools {
 
 	async fn start(&mut self, arguments: Value) -> Result<ToolAnswer, String> {
 		let StartArguments { title, brief, model, effort } = decode(arguments)?;
+		let named = in_line(&title);
 		let parameters = AgentToolStartParameters { secret: self.secret.clone(), title, brief, model, effort };
 
 		let result = match self.client.call::<AgentToolStart>(&parameters).await {
@@ -202,7 +210,7 @@ impl Tools {
 		};
 
 		let text = format!(
-			"Started as the session {}. Its report wakes you, so end your turn when nothing else is left to do.",
+			"Started {named}. Its identifier, which only the tools take, is {}. Its report wakes you, so end your turn when nothing else is left to do.",
 			result.session
 		);
 
@@ -254,9 +262,9 @@ impl Tools {
 		let result = self.ask::<AgentToolStop>(&parameters).await?;
 
 		let text = if result.stopped {
-			"Its turn ends. No report of it follows, and `read` gives what it wrote."
+			"It stops, and so does all under it. No report of it follows, and `read` gives what it wrote. A message goes on with it."
 		} else {
-			"No turn ran."
+			"Nothing went on there."
 		};
 
 		return Ok(answer(text, &result));
@@ -362,12 +370,30 @@ fn describe_list(result: &AgentToolListResult, now: Timestamp) -> String {
 }
 
 fn describe_session(session: &StartedSession, now: Timestamp) -> String {
-	let StartedSession { session, title, state, since, waits_for_person, stop_reason, error, queued, cost } = session;
+	let StartedSession {
+		session,
+		title,
+		state,
+		since,
+		waits_for_person,
+		stop_reason,
+		error,
+		queued,
+		cost,
+		waits_for_sessions,
+		paused,
+	} = session;
 
-	let does = match (state, waits_for_person) {
-		(_, Some(request)) => format!("waits for the person: {}", in_line(request)),
-		(SessionState::Working, None) => "works".to_owned(),
-		(_, None) => describe_ending(stop_reason.as_ref()).to_owned(),
+	let does = match (state, waits_for_person, paused) {
+		(_, Some(request), _) => format!("waits for the person: {}", in_line(request)),
+		(SessionState::Working, None, _) => "works".to_owned(),
+		(_, None, Some(QueuePause::WokenTooOften)) => {
+			"waits for the person, because other sessions woke it too often".to_owned()
+		}
+		(_, None, None) if *waits_for_sessions > 0 => {
+			format!("waits for sessions that it started, {waits_for_sessions} of them")
+		}
+		(_, None, _) => describe_ending(stop_reason.as_ref()).to_owned(),
 	};
 
 	let duration = since.map_or_default(|since| {

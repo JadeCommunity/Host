@@ -2,6 +2,7 @@ use super::identifier::now;
 use super::identifier::random_identifier;
 use super::identity::AgentAccess;
 use super::identity::AgentIdentity;
+use super::letter::Stopper;
 use super::options::SessionOptions;
 use super::process::AgentProcess;
 use super::prompt::CheckedPrompt;
@@ -242,7 +243,7 @@ impl Sessions {
 		}
 
 		let index = SessionIndex::new(stored.iter().map(|session| return session.details.clone()).collect());
-		let storage = Storage { store, index };
+		let storage = Storage { store, index, settings: Arc::clone(&settings) };
 
 		// Oldest first, as the store gives them.
 		let started: Vec<(SessionIdentifier, SessionIdentifier)> = stored
@@ -265,7 +266,7 @@ impl Sessions {
 
 		for (parent, session) in &started {
 			if let (Some(parent), Some(session)) = (records.get(parent), records.get(session)) {
-				parent.add_started(Arc::clone(session));
+				parent.add_started(session);
 			}
 		}
 
@@ -368,6 +369,7 @@ impl Sessions {
 			waiting_for_person: false,
 			settles_after_turn: false,
 			queue_paused: false,
+			woken_too_often: false,
 			error: None,
 			created_at,
 			updated_at: created_at,
@@ -507,7 +509,11 @@ impl Sessions {
 	pub fn remove_queued_prompt(&self, parameters: &QueuedPromptParameters) -> Result<(), QueueRemoveError> {
 		let QueuedPromptParameters { session, message } = parameters;
 
-		self.inner.record(session)?.remove_queued_prompt(message)?;
+		let record = self.inner.record(session)?;
+
+		record.remove_queued_prompt(message)?;
+		// The session that wrote it can have waited for its report.
+		self.tell_above(&record);
 
 		return Ok(());
 	}
@@ -573,7 +579,14 @@ impl Sessions {
 		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
 
-		if !record.is_queue_paused() || record.continue_empty_queue() {
+		if !record.is_queue_paused() {
+			return Ok(());
+		}
+
+		if record.continue_empty_queue() {
+			// Those above can wait for it again.
+			self.tell_above(&record);
+
 			return Ok(());
 		}
 
@@ -617,10 +630,21 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, and when no agent runs it.
 	pub async fn cancel(&self, session: &SessionIdentifier) -> Result<(), SessionCancelError> {
+		return self.cancel_for(Stopper::Person, session).await;
+	}
+
+	/// Cancels as [`cancel`](Self::cancel) does, for `stopper`. The agent gives no more
+	/// work to other sessions after this returns.
+	pub(super) async fn cancel_for(
+		&self,
+		stopper: Stopper,
+		session: &SessionIdentifier,
+	) -> Result<(), SessionCancelError> {
 		let run = self.running::<SessionCancelError>(session)?;
 		let (reply, answer) = oneshot::channel();
 
-		run.send(Request::Cancel { reply }).map_err(|_| return not_open(session))?;
+		run.send(Request::Cancel { stopper, reply })
+			.map_err(|_| return not_open(session))?;
 		answer.await.map_err(|_| return not_open(session))?;
 
 		return Ok(());
@@ -725,8 +749,8 @@ impl Sessions {
 	/// The agent of a settled session ends, because it takes memory and has nothing
 	/// to do. The next prompt starts it again.
 	///
-	/// A session whose agent started others waits until none of them works, and they
-	/// settle with it.
+	/// A session whose agent started others waits until nothing goes on under it, at
+	/// any level, and all of them settle with it.
 	///
 	/// # Errors
 	///
@@ -735,6 +759,7 @@ impl Sessions {
 		let record = self.inner.record(session)?;
 
 		self.inner.settle(&record);
+		self.tell_above(&record);
 
 		return Ok(());
 	}
@@ -765,8 +790,8 @@ impl Sessions {
 	/// No plugin of M-0001 deletes from an agent's history (D-0080), so the
 	/// agent keeps it, and the session settles instead: the result says so,
 	/// and the cache stays. The prompts that wait go, because no agent has them,
-	/// and none may run in a session that the person deleted. The sessions that its
-	/// agent started settle too, each one when its turn ends.
+	/// and none may run in a session that the person deleted. Every session under it
+	/// settles too, each one when its turn ends.
 	///
 	/// # Errors
 	///
@@ -776,6 +801,7 @@ impl Sessions {
 
 		record.empty_queue();
 		self.inner.settle_deleted(&record);
+		self.tell_above(&record);
 
 		return Ok(SessionDeleteResult { outcome: SessionDeleteOutcome::Settled });
 	}
@@ -1206,7 +1232,7 @@ impl Inner {
 		let record = create();
 
 		if let Some(parent) = parent {
-			parent.add_started(Arc::clone(&record));
+			parent.add_started(&record);
 		}
 
 		records.insert(identifier, Arc::clone(&record));
