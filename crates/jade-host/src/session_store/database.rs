@@ -25,6 +25,7 @@ use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
 use jade_protocol::ContentBlock;
 use jade_protocol::MessageRole;
+use jade_protocol::ModelChoice;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::QueuedPrompt;
 use jade_protocol::Session;
@@ -40,6 +41,8 @@ use rusqlite::OptionalExtension;
 use rusqlite::Params;
 use rusqlite::Row;
 use rusqlite::params;
+use serde::Deserialize;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -60,7 +63,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
 /// all of them. They are one transaction, so a database has the version of the
 /// host before or that of this one, and none in between.
-const MIGRATIONS: [&str; 14] = [
+const MIGRATIONS: [&str; 15] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -75,6 +78,7 @@ const MIGRATIONS: [&str; 14] = [
 	MARKS_MIGRATION,
 	ASSIGNMENTS_SCHEMA,
 	TURN_MARKS_REMOVAL,
+	PICK_MIGRATION,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -185,6 +189,14 @@ ALTER TABLE sessions RENAME COLUMN optional_project TO project;
 /// none, because a person started it.
 const PARENT_MIGRATION: &str = "ALTER TABLE sessions ADD COLUMN parent TEXT;";
 
+/// What a session starts with and what it is to become, which only the memory of the
+/// host had (T-0228). `pick` is the JSON of a [`SessionPick`], or null when the person
+/// picked nothing.
+const PICK_MIGRATION: &str = "
+ALTER TABLE sessions ADD COLUMN pick TEXT;
+ALTER TABLE sessions ADD COLUMN settles_after_turn INTEGER NOT NULL DEFAULT FALSE;
+";
+
 /// The kind of a row of `requests` that holds a permission request.
 const PERMISSION_KIND: &str = "permission";
 
@@ -206,12 +218,26 @@ pub struct StoredSession {
 	/// The sequence number of the newest update of the session's topic, or 0.
 	pub sequence: u64,
 
+	/// What its agent starts with until it gave its options.
+	pub pick: SessionPick,
+
 	/// The work that its parent waits for, and the last that it heard of, oldest first.
 	pub assignments: Vec<Assignment>,
 
 	/// What an overview shows of the session. Only read for one that another session
 	/// started, because no other is in an overview.
 	pub facts: SessionFacts,
+}
+
+/// What the person picked for a new session, from what its agent offers. The host
+/// checked it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionPick {
+	/// The model and its effort (T-0078).
+	pub model: Option<ModelChoice>,
+
+	/// The permission mode (T-0152).
+	pub mode: Option<String>,
 }
 
 /// The cache of a session as the store keeps it.
@@ -347,7 +373,7 @@ impl SessionStore {
 			.prepare(
 				"SELECT
 					identifier, agent, agent_session, project, parent, plugin, folder, title, state, error,
-					created_at, updated_at, lines_added, lines_removed,
+					created_at, updated_at, lines_added, lines_removed, settles_after_turn, pick,
 					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier)
 						OR EXISTS (
 							SELECT 1 FROM sessions AS started
@@ -386,14 +412,18 @@ impl SessionStore {
 		let extras = serde_json::to_string(&Extras::default())?;
 		let error = details.error.as_ref().map(serde_json::to_string).transpose()?;
 
+		let pick = (session.pick != SessionPick::default())
+			.then(|| return serde_json::to_string(&session.pick))
+			.transpose()?;
+
 		let mut connection = self.lock();
 		let transaction = connection.transaction()?;
 
 		transaction.execute(
 			"INSERT INTO sessions
 				(identifier, agent, agent_session, project, parent, plugin, folder, title, state, error, created_at,
-				updated_at, lines_added, lines_removed)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+				updated_at, lines_added, lines_removed, pick)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
 			params![
 				details.identifier.as_str(),
 				details.agent.as_str(),
@@ -409,6 +439,7 @@ impl SessionStore {
 				details.updated_at.0,
 				details.lines_added,
 				details.lines_removed,
+				pick,
 			],
 		)?;
 
@@ -537,7 +568,7 @@ impl SessionStore {
 				.prepare_cached(
 					"UPDATE sessions
 					SET agent_session = ?2, title = ?3, state = ?4, error = ?5, updated_at = ?6,
-						lines_added = ?7, lines_removed = ?8
+						lines_added = ?7, lines_removed = ?8, settles_after_turn = ?9
 					WHERE identifier = ?1",
 				)?
 				.execute(params![
@@ -549,6 +580,7 @@ impl SessionStore {
 					details.updated_at.0,
 					details.lines_added,
 					details.lines_removed,
+					details.settles_after_turn,
 				])?;
 		}
 
@@ -749,6 +781,7 @@ fn read_session(
 ) -> Result<StoredSession, StoreError> {
 	let folder: Vec<u8> = row.get("folder")?;
 	let error: Option<String> = row.get("error")?;
+	let pick: Option<String> = row.get("pick")?;
 
 	let details = Session {
 		identifier: SessionIdentifier(row.get("identifier")?),
@@ -760,8 +793,7 @@ fn read_session(
 		state: SessionState::from(row.get::<_, String>("state")?),
 		// Only a running agent asks the person, and none runs yet.
 		waiting_for_person: false,
-		// Only a session with a turn, or with started sessions that work, settles later.
-		settles_after_turn: false,
+		settles_after_turn: row.get("settles_after_turn")?,
 		// Every queue is paused when the host starts, also one that has only reports.
 		queue_paused: row.get("has_queue")?,
 		woken_too_often: false,
@@ -778,6 +810,10 @@ fn read_session(
 		plugin: row.get("plugin")?,
 		folder: PathBuf::from(OsStr::from_bytes(&folder)),
 		sequence: row.get("sequence")?,
+		pick: pick
+			.map(|pick| return serde_json::from_str(&pick))
+			.transpose()?
+			.unwrap_or_default(),
 		facts: read_facts(row)?,
 	});
 }

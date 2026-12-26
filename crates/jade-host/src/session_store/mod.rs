@@ -32,6 +32,7 @@ pub(crate) use self::cache::SessionCache;
 pub(crate) use self::cache::SessionFacts;
 pub(crate) use self::cache::Watcher;
 pub use self::database::DATABASE_FILE_NAME;
+pub(crate) use self::database::SessionPick;
 pub use self::database::SessionStore;
 pub(crate) use self::database::StoredSession;
 pub use self::error::StoreError;

@@ -111,6 +111,18 @@ async fn agent_modes_pick_holds_for_an_agent_that_starts_again_before_its_first_
 	assert_eq!(lines[0]["mode"], "plan");
 }
 
+/// The host ends before the agent gave its options, which would have the mode.
+#[tokio::test]
+async fn agent_modes_pick_holds_on_the_next_host() {
+	let (mut fixture, mut client) = fixture(&script(&json!(["echo"]))).await;
+	let session = create(&mut client, AGENT, "plan").await.expect("the agent offers the mode");
+
+	let _crashed = fixture.crash_and_restart().await;
+	let lines = lines_of_first_turn(&mut fixture.client().await, &session).await;
+
+	assert_eq!(lines[0]["mode"], "plan");
+}
+
 #[tokio::test]
 async fn agent_modes_create_refuses_a_mode_that_the_agent_does_not_offer() {
 	let (fixture, mut client) = fixture(&script(&json!(["echo"]))).await;

@@ -8,6 +8,7 @@ use super::support::snapshot_of;
 use super::support::turn;
 use crate::session_store::Ask;
 use crate::session_store::SessionFacts;
+use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredSession;
 use crate::session_store::database::StoreChange;
@@ -141,6 +142,7 @@ fn a_database_of_version_3_gains_the_requests() {
 		plugin: "scripted".to_owned(),
 		folder: PathBuf::from("/"),
 		sequence: 0,
+		pick: SessionPick::default(),
 		assignments: Vec::new(),
 		facts: SessionFacts::default(),
 	};

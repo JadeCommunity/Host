@@ -5,6 +5,7 @@
 use crate::agent::tests::support::Client;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
+use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::session_store::StoredSession;
@@ -137,6 +138,7 @@ impl TestSession {
 				details,
 				"scripted",
 				Path::new("/tmp"),
+				&SessionPick::default(),
 				topic.clone(),
 				Arc::clone(store),
 				Arc::clone(index),
@@ -194,7 +196,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What takes each migration back that added something, the newest first, with the
 /// version that it made.
-const UNDONE_MIGRATIONS: [(i64, &str); 11] = [
+const UNDONE_MIGRATIONS: [(i64, &str); 12] = [
+	(
+		15,
+		"ALTER TABLE sessions DROP COLUMN pick;
+		ALTER TABLE sessions DROP COLUMN settles_after_turn;",
+	),
 	(
 		14,
 		"ALTER TABLE sessions ADD COLUMN asked_turn TEXT;
