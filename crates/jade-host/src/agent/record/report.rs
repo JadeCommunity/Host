@@ -100,7 +100,9 @@ impl SessionRecord {
 		let mut state = self.lock();
 
 		// The rows say it without the transcript, which would have to load.
-		return state.has_open_work() && !self.waits_for_started(&mut state) && !state.ended_work().is_empty();
+		let has_untold = state.assignments.iter().any(|work| return !work.stage.is_told());
+
+		return has_untold && !self.waits_for_started(&mut state) && !state.ended_work().is_empty();
 	}
 
 	/// Reads the sessions that have something to report from the database, unless that
@@ -177,7 +179,7 @@ impl SessionRecord {
 	pub(super) fn note_waiting(&self, state: &mut RecordState) {
 		state.report_notes.waited = self.waits_for_started(state);
 
-		if let Some(work) = state.assignments.last().filter(|work| return work.stage == Stage::Open) {
+		if let Some(work) = state.assignments.last().filter(|work| return !work.stage.is_told()) {
 			let event = if state.report_notes.waited { "work-waits" } else { "work-ended" };
 
 			state.cache.write_event(event, &[("work", Detail::Turn(&work.first_turn))]);
@@ -378,8 +380,8 @@ impl RecordState {
 		}
 	}
 
-	/// Whether the parent asked for work that it did not hear about. The session can
-	/// still be at it.
+	/// Whether the parent waits for work that it asked for. The session can still be at
+	/// it.
 	pub(super) fn has_open_work(&self) -> bool {
 		return self.assignments.iter().any(|work| return work.stage == Stage::Open);
 	}
@@ -387,7 +389,7 @@ impl RecordState {
 	/// The work of the parent that a turn with the prompt `turn` belongs to, as its row
 	/// has it once the turn starts. Nothing when the parent did not ask for the turn.
 	///
-	/// Other sessions wake this one for the work that is open. The person goes on with
+	/// Other sessions wake this one for the work that the parent did not hear of. The person goes on with
 	/// it when it did not finish, and the parent when it only waited. Whoever goes on
 	/// after the parent heard that the work did not finish begins another piece of it,
 	/// and the parent hears how that ends, because it asked for it.
@@ -396,7 +398,7 @@ impl RecordState {
 		let last = self.assignments.last();
 		let is_of_parent = senders.iter().any(|sender| return sender.session == *parent);
 
-		if let Some(last) = last.filter(|last| return last.stage == Stage::Open) {
+		if let Some(last) = last.filter(|last| return !last.stage.is_told()) {
 			let goes_on = match senders {
 				[] => self.cache.facts().last_turn.as_ref().is_some_and(|ended| {
 					return ended.prompt == last.last_turn && ended.stop_reason != Some(StopReason::TurnEnded);
@@ -427,13 +429,13 @@ impl RecordState {
 			None => self.assignments.push(assignment),
 		}
 
-		let last_heard = self.assignments.iter().rposition(|known| return known.stage != Stage::Open);
+		let last_heard = self.assignments.iter().rposition(|known| return known.stage.is_told());
 		let mut position = 0..;
 
 		self.assignments.retain(|known| {
 			let is_last_heard = position.next() == last_heard;
 
-			return known.stage == Stage::Open || is_last_heard;
+			return !known.stage.is_told() || is_last_heard;
 		});
 	}
 
@@ -465,8 +467,7 @@ impl RecordState {
 			.assignments
 			.iter()
 			.filter(|work| {
-				return work.stage == Stage::Open
-					&& running.is_none_or(|running| return running.prompt != work.last_turn);
+				return !work.stage.is_told() && running.is_none_or(|running| return running.prompt != work.last_turn);
 			})
 			.filter_map(|work| {
 				let last = find(&work.last_turn)?;
@@ -490,7 +491,7 @@ impl SessionRecord {
 		let heard = state
 			.assignments
 			.iter()
-			.rfind(|work| return work.stage != Stage::Open)
+			.rfind(|work| return work.stage.is_told())
 			.map(|work| return work.last_turn.clone());
 
 		let content = state.cache.content();

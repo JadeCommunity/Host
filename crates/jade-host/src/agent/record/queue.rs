@@ -295,6 +295,7 @@ impl SessionRecord {
 		let mut state = self.lock();
 
 		state.wakes = 0;
+		self.end_silence(&mut state);
 		self.find_reports(&mut state);
 
 		if !state.cache.content().queue().is_empty() {
@@ -691,7 +692,8 @@ impl SessionRecord {
 	}
 
 	/// Publishes the order of the queue, its reports and its pause, when they
-	/// change. A queue with nothing in it is paused only while a report can come.
+	/// change. A queue with nothing in it is paused only while a report can come, and
+	/// after one that does not come until somebody goes on.
 	pub(super) fn publish_queue(
 		&self,
 		state: &mut RecordState,
@@ -700,7 +702,8 @@ impl SessionRecord {
 		paused: Option<QueuePause>,
 	) {
 		let has_nothing = prompts.is_empty() && reports.is_empty();
-		let paused = paused.filter(|_| return !has_nothing || self.expects_reports(state));
+		let is_held = state.silence.is_some() || self.expects_reports(state);
+		let paused = paused.filter(|_| return !has_nothing || is_held);
 
 		let is_same_order = prompts == order(state);
 		let queue = state.cache.content().queue();

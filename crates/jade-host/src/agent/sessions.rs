@@ -1337,8 +1337,13 @@ async fn look_for_silence(sessions: Weak<Inner>) {
 
 		let records: Vec<_> = inner.lock_records().values().cloned().collect();
 
+		let sessions = Sessions { inner };
+
+		// One that is paused waits for nobody, so its own parent can hear of what it did.
 		for record in records {
-			record.look_for_silence();
+			if record.look_for_silence() {
+				sessions.tell_above(&record);
+			}
 		}
 	}
 }
