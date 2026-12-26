@@ -26,8 +26,12 @@ jobs:
     # On macOS, .cargo/config.toml turns off forced unwind tables to keep the __eh_frame of debug builds under the 16 MB
     # that ld-prime can index (T-0089). An empty RUSTFLAGS replaces those flags, so CI's macOS builds keep the default
     # tables.
+    #
+    # Only main writes to the cache of sccache. Another pull request cannot read what one writes, and together they pushed
+    # the entries of main out of the 10 GB that a repository has.
     env:
       RUSTFLAGS: ""
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}
     strategy:
       fail-fast: false
       # Pull requests run on Linux only. Pushes to main and manual runs add macOS (D-0079).
