@@ -1,14 +1,11 @@
-use super::BACKUP_COUNT;
 use super::CURRENT_VERSION;
 use super::DEFAULT_PROFILE;
 use super::DIRECTORY_MODE;
 use super::HostLock;
 use super::LOCK_FILE_NAME;
-use super::Migration;
 use super::RotatingLog;
 use super::StateDirectory;
 use super::StateError;
-use super::backup;
 use super::version;
 use std::error::Error;
 use std::fs;
@@ -28,37 +25,6 @@ use std::time::Duration;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-fn append_marker(directory: &Path, marker: &str) -> io::Result<()> {
-	for path in [directory.join("host.sqlite"), directory.join("profiles/Default/profile.sqlite")] {
-		let mut content = fs::read_to_string(&path).unwrap_or_default();
-		content.push_str(marker);
-		fs::write(path, content)?;
-	}
-
-	return Ok(());
-}
-
-fn migrate_one(directory: &Path) -> io::Result<()> {
-	return append_marker(directory, "1->2;");
-}
-
-fn migrate_two(directory: &Path) -> io::Result<()> {
-	return append_marker(directory, "2->3;");
-}
-
-// The signature is the one of `Migration::apply`.
-#[allow(clippy::unnecessary_wraps)]
-fn do_nothing(_: &Path) -> io::Result<()> {
-	return Ok(());
-}
-
-fn fail(_: &Path) -> io::Result<()> {
-	return Err(io::Error::other("broken"));
-}
-
-const MIGRATIONS: &[Migration] =
-	&[Migration { from: 1, apply: migrate_one }, Migration { from: 2, apply: migrate_two }];
-
 #[test]
 fn creates_the_directory_when_missing() -> TestResult {
 	let root = tempfile::tempdir()?;
@@ -70,7 +36,6 @@ fn creates_the_directory_when_missing() -> TestResult {
 	assert_eq!(fs::read_to_string(path.join("version"))?, "1\n");
 	assert!(path.join("logs").is_dir());
 	assert!(path.join("profiles/Default").is_dir());
-	assert_eq!(backup::list(state.path())?.len(), 0);
 
 	return Ok(());
 }
@@ -127,48 +92,6 @@ fn opening_twice_changes_nothing() -> TestResult {
 	let state = StateDirectory::open(root.path())?;
 
 	assert_eq!(version::read(state.path())?, Some(CURRENT_VERSION));
-	assert_eq!(backup::list(state.path())?.len(), 0);
-
-	return Ok(());
-}
-
-#[test]
-fn migrates_an_older_directory_and_copies_the_databases() -> TestResult {
-	let root = tempfile::tempdir()?;
-	StateDirectory::open_with(root.path(), 1, &[])?;
-	fs::write(root.path().join("host.sqlite"), "host;")?;
-	fs::write(root.path().join("profiles/Default/profile.sqlite"), "profile;")?;
-
-	let state = StateDirectory::open_with(root.path(), 3, MIGRATIONS)?;
-
-	assert_eq!(version::read(state.path())?, Some(3));
-	assert_eq!(fs::read_to_string(root.path().join("host.sqlite"))?, "host;1->2;2->3;");
-
-	let backups = backup::list(state.path())?;
-
-	assert_eq!(backups.len(), 1);
-	assert_eq!(fs::read_to_string(backups[0].join("host.sqlite"))?, "host;");
-	assert_eq!(fs::read_to_string(backups[0].join("profiles/Default/profile.sqlite"))?, "profile;");
-	assert_eq!(fs::read_to_string(backups[0].join("version"))?, "1\n");
-
-	return Ok(());
-}
-
-#[test]
-fn a_migration_does_not_copy_what_agents_keep_in_the_folders_of_sessions() -> TestResult {
-	let root = tempfile::tempdir()?;
-	let state = StateDirectory::open_with(root.path(), 1, &[])?;
-	let folder = state.session_folders(DEFAULT_PROFILE)?.join("a-session");
-
-	fs::create_dir_all(&folder)?;
-	fs::write(folder.join("project.sqlite"), "of the agent;")?;
-
-	let state = StateDirectory::open_with(root.path(), 3, MIGRATIONS)?;
-	let copy = &backup::list(state.path())?[0];
-
-	assert!(copy.join("version").is_file());
-	assert!(!copy.join("profiles/Default/session-folders").exists());
-	assert_eq!(fs::read_to_string(folder.join("project.sqlite"))?, "of the agent;");
 
 	return Ok(());
 }
@@ -189,25 +112,6 @@ fn the_folders_of_sessions_have_a_resolved_path() -> TestResult {
 }
 
 #[test]
-fn keeps_at_most_three_copies() -> TestResult {
-	let root = tempfile::tempdir()?;
-	let migrations: Vec<Migration> = (1..=6).map(|from| Migration { from, apply: do_nothing }).collect();
-	StateDirectory::open_with(root.path(), 1, &[])?;
-
-	for version in 2..=7 {
-		StateDirectory::open_with(root.path(), version, &migrations)?;
-	}
-
-	let backups = backup::list(StateDirectory::open_with(root.path(), 7, &migrations)?.path())?;
-
-	assert_eq!(backups.len(), BACKUP_COUNT);
-	assert!(backups[0].ends_with("000004-version-4"), "{backups:?}");
-	assert!(backups[2].ends_with("000006-version-6"), "{backups:?}");
-
-	return Ok(());
-}
-
-#[test]
 fn refuses_a_newer_directory_and_changes_nothing() -> TestResult {
 	let root = tempfile::tempdir()?;
 	fs::write(root.path().join("version"), "9\n")?;
@@ -221,36 +125,6 @@ fn refuses_a_newer_directory_and_changes_nothing() -> TestResult {
 	assert!(message.contains('9') && message.contains('1'), "{message}");
 	assert_eq!(fs::read_dir(root.path())?.count(), 1);
 	assert_eq!(fs::read_to_string(root.path().join("version"))?, "9\n");
-
-	return Ok(());
-}
-
-#[test]
-fn failed_migration_keeps_the_old_version_and_the_copy() -> TestResult {
-	let root = tempfile::tempdir()?;
-	StateDirectory::open_with(root.path(), 1, &[])?;
-	fs::write(root.path().join("host.sqlite"), "host;")?;
-
-	let error = StateDirectory::open_with(root.path(), 2, &[Migration { from: 1, apply: fail }]).unwrap_err();
-
-	assert!(matches!(error, StateError::Migration { from: 1, .. }));
-	assert_eq!(fs::read_to_string(root.path().join("version"))?, "1\n");
-
-	let state = StateDirectory::open_with(root.path(), 1, &[])?;
-
-	assert_eq!(backup::list(state.path())?.len(), 1);
-
-	return Ok(());
-}
-
-#[test]
-fn missing_migration_is_an_error() -> TestResult {
-	let root = tempfile::tempdir()?;
-	StateDirectory::open_with(root.path(), 1, &[])?;
-
-	let error = StateDirectory::open_with(root.path(), 2, &[]).unwrap_err();
-
-	assert!(matches!(error, StateError::MissingMigration { from: 1 }));
 
 	return Ok(());
 }

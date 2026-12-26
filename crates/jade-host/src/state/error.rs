@@ -3,7 +3,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// A failure to open or migrate the state directory.
+/// A failure to open the state directory.
 #[derive(Debug, Error)]
 pub enum StateError {
 	/// The directory was written by a newer host.
@@ -16,18 +16,6 @@ pub enum StateError {
 	/// The version file does not hold a version number.
 	#[error("the version file {} is not valid: {content:?}", path.display())]
 	InvalidVersion { path: PathBuf, content: String },
-
-	/// No migration takes the directory forward from `from`.
-	#[error("no migration from version {from}")]
-	MissingMigration { from: u32 },
-
-	/// A migration failed. The copy made before it is in `backups`.
-	#[error("the migration from version {from} failed: {source}")]
-	Migration {
-		from: u32,
-		#[source]
-		source: io::Error,
-	},
 
 	/// Another host holds the lock of the state directory.
 	#[error("another host holds the lock {}", path.display())]
