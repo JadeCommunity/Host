@@ -77,6 +77,7 @@ use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::SessionSetConfigurationOptionParameters;
 use jade_protocol::SessionSettleError;
 use jade_protocol::SessionState;
+use jade_protocol::method::MethodError;
 use jade_protocol::method::reason::AgentNotFound;
 use jade_protocol::method::reason::AgentNotReady;
 use jade_protocol::method::reason::HostStopping;
@@ -443,19 +444,24 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the folder of its project
 	/// is gone, when its agent cannot start, when the queue is full, when the host
-	/// does not take an image or the length of the prompt (T-0022), and when the
-	/// host stops. An image fails the prompt before the agent starts.
+	/// does not take an image or the length of the prompt (T-0022), when the database
+	/// cannot be read, and when the host stops. An image fails the prompt before the
+	/// agent starts.
 	pub async fn prompt(
 		&self,
 		session: &SessionIdentifier,
 		prompt: Vec<PromptContent>,
-	) -> Result<SessionPromptResult, SessionPromptError> {
+	) -> Result<SessionPromptResult, RequestFailure<SessionPromptError>> {
 		let runtime = self.inner.runtime.wait().await;
-		let record = self.inner.record(session)?;
+		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
+
+		// The images need the options of the session.
+		record.load()?;
 
 		let prompt = CheckedPrompt::check(prompt, || {
 			return record.images_taken(&runtime.statuses.models(&record.details().agent));
-		})?;
+		})
+		.map_err(RequestFailure::rejected)?;
 
 		return self.send_prompt(session, prompt).await;
 	}
@@ -467,24 +473,25 @@ impl Sessions {
 		&self,
 		session: &SessionIdentifier,
 		prompt: CheckedPrompt,
-	) -> Result<SessionPromptResult, E>
+	) -> Result<SessionPromptResult, RequestFailure<E>>
 	where
-		E: From<SessionNotFound>
+		E: MethodError
+			+ From<SessionNotFound>
 			+ From<SessionNotOpen>
 			+ From<ProjectFolderMissing>
 			+ From<AgentNotReady>
 			+ From<HostStopping>
 			+ From<QueueFull>,
 	{
-		let _start = self.inner.starts.begin()?;
+		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let (reply, answer) = oneshot::channel();
 
-		self.ask_agent::<E>(session, Request::Prompt { prompt, reply }).await?;
+		self.ask_agent(session, Request::Prompt { prompt, reply }).await?;
 
 		return match answer.await {
 			Ok(Ok(result)) => Ok(result),
-			Ok(Err(PromptNotTaken::QueueFull(reason))) => Err(reason.into()),
-			Ok(Err(PromptNotTaken::NotOpen)) | Err(_) => Err(not_open(session).into()),
+			Ok(Err(PromptNotTaken::QueueFull(reason))) => Err(RequestFailure::rejected(reason)),
+			Ok(Err(PromptNotTaken::NotOpen)) | Err(_) => Err(RequestFailure::rejected(not_open(session))),
 		};
 	}
 
@@ -494,24 +501,32 @@ impl Sessions {
 	/// # Errors
 	///
 	/// Fails when no session has the identifier, when the queue does not have the
-	/// prompt, when the prompt does not have one of the images, and when the new
-	/// content is too long.
-	pub fn edit_queued_prompt(&self, parameters: &QueueEditParameters) -> Result<(), QueueEditError> {
-		return self.inner.record(&parameters.session)?.edit_queued_prompt(parameters);
+	/// prompt, when the prompt does not have one of the images, when the new content is
+	/// too long, and when the database cannot be read.
+	pub fn edit_queued_prompt(&self, parameters: &QueueEditParameters) -> Result<(), RequestFailure<QueueEditError>> {
+		let record = self.inner.record(&parameters.session).map_err(RequestFailure::rejected)?;
+
+		record.load()?;
+
+		return record.edit_queued_prompt(parameters).map_err(RequestFailure::Rejected);
 	}
 
 	/// Removes a prompt from the queue of a session, with its images.
 	///
 	/// # Errors
 	///
-	/// Fails when no session has the identifier, and when the queue does not have
-	/// the prompt.
-	pub fn remove_queued_prompt(&self, parameters: &QueuedPromptParameters) -> Result<(), QueueRemoveError> {
+	/// Fails when no session has the identifier, when the queue does not have the
+	/// prompt, and when the database cannot be read.
+	pub fn remove_queued_prompt(
+		&self,
+		parameters: &QueuedPromptParameters,
+	) -> Result<(), RequestFailure<QueueRemoveError>> {
 		let QueuedPromptParameters { session, message } = parameters;
 
-		let record = self.inner.record(session)?;
+		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
 
-		record.remove_queued_prompt(message)?;
+		record.load()?;
+		record.remove_queued_prompt(message).map_err(RequestFailure::rejected)?;
 		// The session that wrote it can have waited for its report.
 		self.tell_above(&record);
 
@@ -523,12 +538,14 @@ impl Sessions {
 	///
 	/// # Errors
 	///
-	/// Fails when no session has the identifier, and when the queue does not have
-	/// one of the prompts.
-	pub fn move_queued_prompt(&self, parameters: &QueueMoveParameters) -> Result<(), QueueMoveError> {
-		self.inner.record(&parameters.session)?.move_queued_prompt(parameters)?;
+	/// Fails when no session has the identifier, when the queue does not have one of
+	/// the prompts, and when the database cannot be read.
+	pub fn move_queued_prompt(&self, parameters: &QueueMoveParameters) -> Result<(), RequestFailure<QueueMoveError>> {
+		let record = self.inner.record(&parameters.session).map_err(RequestFailure::rejected)?;
 
-		return Ok(());
+		record.load()?;
+
+		return record.move_queued_prompt(parameters).map_err(RequestFailure::rejected);
 	}
 
 	/// Sends a prompt of the queue before the others. A turn that runs is
@@ -550,14 +567,14 @@ impl Sessions {
 		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
 
+		record.load()?;
 		// Without the prompt, no agent starts.
 		record.check_queued(message).map_err(RequestFailure::rejected)?;
 
 		let (reply, answer) = oneshot::channel();
 
-		self.ask_agent::<QueueSendNowError>(session, Request::SendNow { message: message.clone(), reply })
-			.await
-			.map_err(RequestFailure::Rejected)?;
+		self.ask_agent(session, Request::SendNow { message: message.clone(), reply })
+			.await?;
 
 		return answer.await.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
 	}
@@ -571,17 +588,21 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the folder of the project is
 	/// gone, when the agent cannot start, when the model does not take an image of
-	/// the first prompt, when the database cannot be read, and when the host
-	/// stops. The queue stays paused.
+	/// the first prompt, when the database cannot be read, also a session that has
+	/// something to report, and when the host stops. The queue stays paused.
 	pub async fn continue_queue(&self, session: &SessionIdentifier) -> Result<(), RequestFailure<QueueContinueError>> {
 		self.inner.runtime.wait().await;
 
 		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
 
+		record.load()?;
+
 		if !record.is_queue_paused() {
 			return Ok(());
 		}
+
+		record.load_reports()?;
 
 		if record.continue_empty_queue() {
 			// Those above can wait for it again.
@@ -592,9 +613,7 @@ impl Sessions {
 
 		let (reply, answer) = oneshot::channel();
 
-		self.ask_agent::<QueueContinueError>(session, Request::ContinueQueue { reply })
-			.await
-			.map_err(RequestFailure::Rejected)?;
+		self.ask_agent(session, Request::ContinueQueue { reply }).await?;
 
 		return answer.await.map_err(|_| return RequestFailure::rejected(not_open(session)))?;
 	}
@@ -659,22 +678,25 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the folder of its project
 	/// is gone, when its agent cannot start, when the driver gave no option
-	/// with the identifier, when the value does not fit the option, and when the
-	/// host stops.
+	/// with the identifier, when the value does not fit the option, when the database
+	/// cannot be read, and when the host stops.
 	pub async fn set_configuration_option(
 		&self,
 		parameters: SessionSetConfigurationOptionParameters,
-	) -> Result<(), SessionSetConfigurationOptionError> {
+	) -> Result<(), RequestFailure<SessionSetConfigurationOptionError>> {
 		self.inner.runtime.wait().await;
 
-		let _start = self.inner.starts.begin()?;
+		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let session = &parameters.session;
 		let (reply, answer) = oneshot::channel();
 		let request = Request::Configure { option: parameters.option, value: parameters.value, reply };
 
-		self.ask_agent::<SessionSetConfigurationOptionError>(session, request).await?;
+		self.ask_agent(session, request).await?;
 
-		return answer.await.map_err(|_| return not_open(session))?;
+		return answer
+			.await
+			.map_err(|_| return RequestFailure::rejected(not_open(session)))?
+			.map_err(RequestFailure::Rejected);
 	}
 
 	/// Answers a permission request of the agent of a session, for the client
@@ -795,10 +817,14 @@ impl Sessions {
 	///
 	/// # Errors
 	///
-	/// Fails when no session has the identifier.
-	pub fn delete(&self, session: &SessionIdentifier) -> Result<SessionDeleteResult, SessionDeleteError> {
-		let record = self.inner.record(session)?;
+	/// Fails when no session has the identifier, and when the database cannot be read.
+	pub fn delete(
+		&self,
+		session: &SessionIdentifier,
+	) -> Result<SessionDeleteResult, RequestFailure<SessionDeleteError>> {
+		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
 
+		record.load()?;
 		record.empty_queue();
 		self.inner.settle_deleted(&record);
 		self.tell_above(&record);
@@ -928,12 +954,20 @@ impl Sessions {
 	}
 
 	/// Sends `request` to the agent of a session, which starts when none runs it.
-	pub(super) async fn ask_agent<E>(&self, session: &SessionIdentifier, mut request: Request) -> Result<(), E>
+	pub(super) async fn ask_agent<E>(
+		&self,
+		session: &SessionIdentifier,
+		mut request: Request,
+	) -> Result<(), RequestFailure<E>>
 	where
-		E: From<SessionNotFound> + From<SessionNotOpen> + From<ProjectFolderMissing> + From<AgentNotReady>,
+		E: MethodError
+			+ From<SessionNotFound>
+			+ From<SessionNotOpen>
+			+ From<ProjectFolderMissing>
+			+ From<AgentNotReady>,
 	{
 		loop {
-			let run = self.start_if_needed::<E>(session).await?;
+			let run = self.start_if_needed(session).await?;
 
 			let Err(refused) = run.send(request) else {
 				return Ok(());
@@ -941,19 +975,26 @@ impl Sessions {
 
 			// An agent that leaves takes nothing more, and the next one gets the request.
 			if !run.is_leaving() {
-				return Err(not_open(session).into());
+				return Err(RequestFailure::rejected(not_open(session)));
 			}
 
 			request = refused;
 		}
 	}
 
-	/// The agent that runs a session, which starts when none runs it.
-	async fn start_if_needed<E>(&self, session: &SessionIdentifier) -> Result<RunHandle, E>
+	/// The agent that runs a session, which starts when none runs it. None starts for
+	/// a session that cannot be read, because what it does could not be kept.
+	async fn start_if_needed<E>(&self, session: &SessionIdentifier) -> Result<RunHandle, RequestFailure<E>>
 	where
-		E: From<SessionNotFound> + From<SessionNotOpen> + From<ProjectFolderMissing> + From<AgentNotReady>,
+		E: MethodError
+			+ From<SessionNotFound>
+			+ From<SessionNotOpen>
+			+ From<ProjectFolderMissing>
+			+ From<AgentNotReady>,
 	{
-		let record = self.inner.record(session)?;
+		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
+
+		record.load()?;
 
 		let guard = record.starting.lock().await;
 
@@ -971,18 +1012,21 @@ impl Sessions {
 		if let Some(project) = &details.project
 			&& !record.folder().is_dir()
 		{
-			return Err(missing_folder(project, record.folder()).into());
+			return Err(RequestFailure::rejected(missing_folder(project, record.folder())));
 		}
 
 		let runtime = self.inner.runtime.wait().await;
 
-		runtime.check_agent(&details.agent).await?;
+		runtime.check_agent(&details.agent).await.map_err(RequestFailure::rejected)?;
 
 		self.start(&record, details.agent_session).await;
 		drop(guard);
 
 		// A start that failed shows its error on the session.
-		return self.inner.run(session).ok_or_else(|| return not_open(session).into());
+		return self
+			.inner
+			.run(session)
+			.ok_or_else(|| return RequestFailure::rejected(not_open(session)));
 	}
 
 	/// The agent that runs a session.

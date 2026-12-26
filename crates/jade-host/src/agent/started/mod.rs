@@ -12,6 +12,7 @@ use super::record::SessionRecord;
 use super::run::Request;
 use super::sessions::Inner;
 use super::sessions::Sessions;
+use crate::session_store::RequestFailure;
 use jade_protocol::AgentToolMessageError;
 use jade_protocol::MessageSender;
 use jade_protocol::QueueContinueError;
@@ -145,7 +146,7 @@ impl Sessions {
 		});
 	}
 
-	async fn deliver_reports(&self, parent: &SessionRecord) -> Result<(), QueueContinueError> {
+	async fn deliver_reports(&self, parent: &SessionRecord) -> Result<(), RequestFailure<QueueContinueError>> {
 		for _ in 0..DELIVERIES {
 			// Another turn started meanwhile, after which the reports go by themselves, or the person stopped it.
 			if !parent.look_for_reports() {
@@ -154,8 +155,7 @@ impl Sessions {
 
 			let (reply, taken) = oneshot::channel();
 
-			self.ask_agent::<QueueContinueError>(parent.identifier(), Request::TakeReports { reply })
-				.await?;
+			self.ask_agent(parent.identifier(), Request::TakeReports { reply }).await?;
 
 			if taken.await.is_ok() {
 				return Ok(());
@@ -167,7 +167,7 @@ impl Sessions {
 			}
 		}
 
-		return Err(super::sessions::not_open(parent.identifier()).into());
+		return Err(RequestFailure::rejected(super::sessions::not_open(parent.identifier())));
 	}
 
 	/// Sends `text` to the session of `to`, as a message of the session `from` with
@@ -178,12 +178,12 @@ impl Sessions {
 		from: &SessionIdentifier,
 		line: &str,
 		text: &str,
-	) -> Result<bool, AgentToolMessageError> {
+	) -> Result<bool, RequestFailure<AgentToolMessageError>> {
 		let sender = MessageSender::new(from.clone(), SenderPurpose::Message);
-		let prompt = CheckedPrompt::from_session(join(line, text), sender)?;
+		let prompt = CheckedPrompt::from_session(join(line, text), sender).map_err(RequestFailure::rejected)?;
 
 		return self
-			.send_prompt::<AgentToolMessageError>(to.identifier(), prompt)
+			.send_prompt(to.identifier(), prompt)
 			.await
 			.map(|result| return result.queued);
 	}

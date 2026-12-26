@@ -6,6 +6,7 @@ use crate::agent::tests::support::Client;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
 use crate::session_store::SessionStore;
+use crate::session_store::StoreError;
 use crate::session_store::StoredSession;
 use crate::socket::Router;
 use crate::socket::Server;
@@ -162,6 +163,11 @@ impl TestSession {
 	}
 
 	pub fn snapshot(&self) -> Snapshot {
+		return self.read().expect("the session reads");
+	}
+
+	/// A snapshot as the host takes one, which fails while the store cannot be read.
+	pub fn read(&self) -> Result<Snapshot, StoreError> {
 		return self.lock().snapshot();
 	}
 
@@ -173,8 +179,8 @@ impl TestSession {
 fn topic(session: &Weak<TestSession>, latest: u64, store: &SessionStore) -> Topic {
 	let session = session.clone();
 
-	return Topic::with_snapshots(store.retention(), latest, move || {
-		return session.upgrade().map(|session| return session.snapshot());
+	return Topic::with_stored_snapshots(store.retention(), latest, move || {
+		return session.upgrade().map(|session| return session.read());
 	});
 }
 

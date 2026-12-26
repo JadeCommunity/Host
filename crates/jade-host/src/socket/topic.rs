@@ -18,7 +18,7 @@ pub(super) struct Update {
 }
 
 /// Why a subscription cannot start from the sequence number the client gave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StartFailure {
 	/// The topic dropped updates that the client has not seen.
 	BehindRetention { oldest: u64 },
@@ -29,6 +29,10 @@ pub(super) enum StartFailure {
 
 	/// What the topic publishes is gone, so no snapshot can be taken.
 	Dropped,
+
+	/// The host could not read what the topic publishes. The text says why, and
+	/// a later subscription can work.
+	Unreadable(String),
 }
 
 /// Why a subscription stopped getting updates.
@@ -49,12 +53,38 @@ pub struct Snapshot {
 	pub payload: Payload,
 }
 
-/// Takes a snapshot of what a topic publishes, or nothing when that is gone.
+/// Why a topic has no snapshot of what it publishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SnapshotFailure {
+	Gone,
+	Unreadable(String),
+}
+
+impl From<SnapshotFailure> for StartFailure {
+	fn from(failure: SnapshotFailure) -> Self {
+		return match failure {
+			SnapshotFailure::Gone => Self::Dropped,
+			SnapshotFailure::Unreadable(reason) => Self::Unreadable(reason),
+		};
+	}
+}
+
+impl From<SnapshotFailure> for EndReason {
+	fn from(failure: SnapshotFailure) -> Self {
+		return match failure {
+			SnapshotFailure::Gone => Self::Dropped,
+			// The client subscribes again, and hears why that fails.
+			SnapshotFailure::Unreadable(_) => Self::Behind,
+		};
+	}
+}
+
+/// Takes a snapshot of what a topic publishes.
 ///
 /// The owner of the topic publishes under a lock of its own, and takes the
 /// snapshot and the topic's newest sequence number under that lock too, so no
 /// update falls between the snapshot and its sequence number.
-type SnapshotSource = Box<dyn Fn() -> Option<Snapshot> + Send + Sync>;
+type SnapshotSource = Box<dyn Fn() -> Result<Snapshot, SnapshotFailure> + Send + Sync>;
 
 /// A stream of updates that the host publishes to every subscriber
 /// (D-0041).
@@ -126,12 +156,32 @@ impl Topic {
 
 	/// A topic with snapshots that `source` takes, whose next update gets the
 	/// sequence number after `latest`, as for a session that the host kept
-	/// across a restart. Its log starts empty.
+	/// across a restart. Its log starts empty. The source returns nothing when what
+	/// the topic publishes is gone.
 	pub(crate) fn with_snapshots<F>(retention: usize, latest: u64, source: F) -> Self
 	where
 		F: Fn() -> Option<Snapshot> + Send + Sync + 'static,
 	{
-		return Self::build(retention, latest, Some(Box::new(source)));
+		return Self::build(retention, latest, Some(Box::new(move || return source().ok_or(SnapshotFailure::Gone))));
+	}
+
+	/// A topic as [`with_snapshots`](Self::with_snapshots) makes one, whose snapshots
+	/// come from the database. While it cannot be read, a subscription that needs one
+	/// fails with the error of the source, and the next one tries again.
+	pub(crate) fn with_stored_snapshots<F, E>(retention: usize, latest: u64, source: F) -> Self
+	where
+		F: Fn() -> Option<Result<Snapshot, E>> + Send + Sync + 'static,
+		E: fmt::Display,
+	{
+		return Self::build(
+			retention,
+			latest,
+			Some(Box::new(move || {
+				return source()
+					.ok_or(SnapshotFailure::Gone)?
+					.map_err(|error| return SnapshotFailure::Unreadable(error.to_string()));
+			})),
+		);
 	}
 
 	/// Publishes an update to the subscribers, and returns its sequence number.
@@ -197,7 +247,7 @@ impl Topic {
 			}
 		}
 
-		if self.shared.snapshots.is_none() {
+		let Some(source) = &self.shared.snapshots else {
 			if last_sequence.is_some() {
 				return Err(StartFailure::BehindRetention { oldest: state.oldest() });
 			}
@@ -207,11 +257,11 @@ impl Topic {
 			drop(state);
 
 			return Ok((subscription, latest));
-		}
+		};
 
 		drop(state);
 
-		let snapshot = self.shared.take_snapshot().ok_or(StartFailure::Dropped)?;
+		let snapshot = self.shared.take_snapshot(source)?;
 		let sequence = snapshot.sequence;
 
 		let update = Update { sequence, payload: snapshot.payload };
@@ -244,15 +294,15 @@ impl Topic {
 impl Shared {
 	/// A snapshot whose sequence number the log still reaches, so that the
 	/// updates after it follow.
-	fn take_snapshot(&self) -> Option<Snapshot> {
+	fn take_snapshot(&self, source: &SnapshotSource) -> Result<Snapshot, SnapshotFailure> {
 		loop {
-			let snapshot = (self.snapshots.as_ref()?)()?;
+			let snapshot = source()?;
 
 			// Taken outside the topic's lock, so the source can take its own
 			// lock first, as it does when it publishes. More updates than the
 			// topic keeps can come in between, and then the next one is newer.
 			if self.lock().after(snapshot.sequence).is_some() {
-				return Some(snapshot);
+				return Ok(snapshot);
 			}
 		}
 	}
@@ -294,13 +344,13 @@ impl Subscription {
 		loop {
 			match self.take_ready() {
 				Some(Ok(updates)) => return Ok(updates),
-				Some(Err(EndReason::Behind)) if self.shared.snapshots.is_some() => {
-					let snapshot = self.shared.take_snapshot().ok_or(EndReason::Dropped)?;
+				Some(Err(reason)) => {
+					let source = self.shared.snapshots.as_ref().ok_or(reason)?;
+					let snapshot = self.shared.take_snapshot(source)?;
 					self.delivered = snapshot.sequence;
 
 					return Ok(vec![Update { sequence: snapshot.sequence, payload: snapshot.payload }]);
 				}
-				Some(Err(reason)) => return Err(reason),
 				None => {}
 			}
 

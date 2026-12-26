@@ -41,6 +41,7 @@ impl SessionRecord {
 
 impl RecordState {
 	fn for_parent(&mut self) -> StartedSession {
+		let unread = self.cache.load().err();
 		let details = self.cache.details().clone();
 		let content = self.cache.content();
 		let turn = content.turn();
@@ -59,7 +60,10 @@ impl RecordState {
 			since,
 			waits_for_person: content.requests().pending().next().map(|ask| return ask.title().to_owned()),
 			stop_reason: turn.stop_reason.clone(),
-			error: details.error.map(|error| return error.message),
+			error: details
+				.error
+				.map(|error| return error.message)
+				.or_else(|| return unread.map(|error| return error.to_string())),
 			queued: u64::try_from(content.queue().prompts.len()).unwrap_or(u64::MAX),
 			cost: content.extras().usage.cost.clone(),
 			waits_for_sessions: 0,

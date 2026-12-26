@@ -23,5 +23,6 @@ mod thought;
 mod title;
 mod turn_time;
 mod turns;
+mod unreadable;
 mod without_project;
 mod write_ahead_log;
