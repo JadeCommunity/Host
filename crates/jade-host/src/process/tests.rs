@@ -62,30 +62,39 @@ async fn a_program_that_does_not_exist_fails_to_start() {
 
 #[tokio::test]
 async fn a_background_process_ends_at_the_time_limit() -> TestResult {
-	let folder = tempfile::tempdir()?;
-	let file = folder.path().join("background");
-
-	let body = format!("{}; wait", start_background_process(&file));
-	let result = timeout(TEST_LIMIT, run(script(&body), limits(500, 1024))).await?;
-
-	assert!(matches!(result, Err(RunFailure::TimedOut)));
-	assert_gone(background_process(&file));
-
-	return Ok(());
+	return ends_at_the_time_limit("sleep 60 & echo started >&2; wait").await;
 }
 
 #[tokio::test]
 async fn a_background_process_that_holds_the_output_ends_at_the_time_limit() -> TestResult {
-	let folder = tempfile::tempdir()?;
-	let file = folder.path().join("background");
+	return ends_at_the_time_limit("sleep 60 & echo started >&2").await;
+}
 
-	let body = format!("{}; echo started", start_background_process(&file));
-	let result = timeout(TEST_LIMIT, run(script(&body), limits(500, 1024))).await?;
+/// Lets the time limit of `body` pass once its background process runs, however
+/// long the machine takes to start that.
+async fn ends_at_the_time_limit(body: &str) -> TestResult {
+	let limit = Duration::from_hours(1);
+	let (mut processes, standard_error) = Processes::watch()?;
+	let mut command = script(body);
+	command.stderr(standard_error);
 
-	assert!(matches!(result, Err(RunFailure::TimedOut)));
-	assert_gone(background_process(&file));
+	let mut call = Box::pin(run(command, RunLimits { timeout: limit, output_bytes: 1024 }));
 
-	return Ok(());
+	tokio::select! {
+		result = &mut call => return Err(format!("the call ended before its limit: {result:?}").into()),
+		started = processes.started() => started?,
+	}
+
+	tokio::time::pause();
+	tokio::time::advance(limit).await;
+
+	let result = call.await;
+
+	tokio::time::resume();
+
+	assert!(matches!(result, Err(RunFailure::TimedOut)), "{result:?}");
+
+	return processes.ended().await;
 }
 
 #[tokio::test]
@@ -104,16 +113,20 @@ async fn a_background_process_ends_at_the_output_limit() -> TestResult {
 
 #[tokio::test]
 async fn a_dropped_call_ends_the_group() -> TestResult {
-	let folder = tempfile::tempdir()?;
-	let file = folder.path().join("background");
+	let (mut processes, standard_error) = Processes::watch()?;
+	let mut command = script("sleep 60 & echo started >&2; wait");
+	command.stderr(standard_error);
 
-	let body = format!("{}; wait", start_background_process(&file));
-	let result = tokio::time::timeout(Duration::from_millis(500), run(script(&body), limits(30_000, 1024))).await;
+	let mut call = Box::pin(run(command, limits(30_000, 1024)));
 
-	assert!(result.is_err(), "the clock should have dropped the call");
-	assert_gone(background_process(&file));
+	tokio::select! {
+		result = &mut call => return Err(format!("the call ended by itself: {result:?}").into()),
+		started = processes.started() => started?,
+	}
 
-	return Ok(());
+	drop(call);
+
+	return processes.ended().await;
 }
 
 /// macOS does not tell a process of the signal for its group while another one is
@@ -154,6 +167,13 @@ impl Processes {
 		let (reader, writer) = io::pipe()?;
 
 		return Ok((Self { output: pipe::Receiver::from_owned_fd(reader.into())? }, writer));
+	}
+
+	/// Waits until the script wrote something.
+	async fn started(&mut self) -> TestResult {
+		timeout(TEST_LIMIT, self.output.read_u8()).await??;
+
+		return Ok(());
 	}
 
 	/// Waits until none of them is left.
