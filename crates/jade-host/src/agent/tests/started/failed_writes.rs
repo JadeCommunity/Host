@@ -16,9 +16,14 @@ struct FailingWrites {
 }
 
 impl FailingWrites {
-	/// The writes of a column of the sessions.
-	fn of(host: &ToolHost, column: &str) -> Self {
-		return Self::before(host, &format!("UPDATE OF {column} ON sessions"));
+	/// The writes of the work that a parent asks for.
+	fn of_asked(host: &ToolHost) -> Self {
+		return Self::before(host, "INSERT ON assignments WHEN NEW.stage = 'open'");
+	}
+
+	/// The writes of what a parent heard of it.
+	fn of_told(host: &ToolHost) -> Self {
+		return Self::before(host, "UPDATE OF stage ON assignments");
 	}
 
 	/// The writes of everything that happens in `session`.
@@ -57,7 +62,7 @@ async fn a_turn_whose_start_was_not_saved_is_still_reported_after_a_crash() {
 	host.finish(&parent).await;
 	host.until_reported(1).await;
 
-	let failing = FailingWrites::of(&host, "asked_turn");
+	let failing = FailingWrites::of_asked(&host);
 
 	assert!(!host.message(&started, "More").await);
 	drop(failing);
@@ -72,7 +77,7 @@ async fn a_turn_whose_start_was_not_saved_is_still_reported_after_a_crash() {
 }
 
 #[tokio::test]
-async fn a_report_whose_mark_was_not_saved_does_not_come_again_after_a_crash() {
+async fn a_report_whose_row_was_not_saved_does_not_come_again_after_a_crash() {
 	let mut host = ToolHost::new(&working_script()).await;
 	let parent = host.parent.clone();
 
@@ -82,7 +87,7 @@ async fn a_report_whose_mark_was_not_saved_does_not_come_again_after_a_crash() {
 
 	host.finish(&started).await;
 
-	let failing = FailingWrites::of(&host, "reported_turn");
+	let failing = FailingWrites::of_told(&host);
 
 	host.finish(&parent).await;
 	host.until_reported(1).await;
@@ -93,10 +98,10 @@ async fn a_report_whose_mark_was_not_saved_does_not_come_again_after_a_crash() {
 	assert_eq!(host.waiting().await.0, []);
 }
 
-/// The mark of a report that a failed write kept is older than the one of a turn
-/// that the parent stopped after it.
+/// What a failed write kept of a report is older than the row of a turn that the parent
+/// stopped after it.
 #[tokio::test]
-async fn a_mark_that_was_not_saved_never_takes_the_place_of_a_newer_one() {
+async fn a_row_that_was_not_saved_never_takes_back_a_newer_one() {
 	let mut host = ToolHost::new(&working_script()).await;
 	let parent = host.parent.clone();
 
@@ -106,7 +111,7 @@ async fn a_mark_that_was_not_saved_never_takes_the_place_of_a_newer_one() {
 
 	host.finish(&started).await;
 
-	let failing = FailingWrites::of(&host, "reported_turn");
+	let failing = FailingWrites::of_told(&host);
 
 	host.finish(&parent).await;
 	host.until_reported(1).await;
