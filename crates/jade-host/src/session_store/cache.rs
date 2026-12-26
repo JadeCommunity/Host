@@ -1,6 +1,7 @@
 use super::assignments::Assignment;
 use super::assignments::Stage;
 use super::database::SavedCache;
+use super::database::SessionPick;
 use super::database::SessionStore;
 use super::database::StoreChange;
 use super::database::StoredSession;
@@ -198,6 +199,7 @@ impl SessionCache {
 		details: Session,
 		plugin: &str,
 		folder: &Path,
+		pick: &SessionPick,
 		topic: Topic,
 		store: Arc<SessionStore>,
 		index: Arc<SessionIndex>,
@@ -207,6 +209,7 @@ impl SessionCache {
 			plugin: plugin.to_owned(),
 			folder: folder.to_path_buf(),
 			sequence: 0,
+			pick: pick.clone(),
 			assignments: Vec::new(),
 			facts: SessionFacts::default(),
 		};

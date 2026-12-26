@@ -6,7 +6,6 @@ use super::letter::Stopper;
 use super::options::SessionOptions;
 use super::process::AgentProcess;
 use super::prompt::CheckedPrompt;
-use super::record::SessionPick;
 use super::record::SessionRecord;
 use super::record::Storage;
 use super::run::Answer;
@@ -28,6 +27,7 @@ use crate::plugin::PluginHost;
 use crate::plugin::SessionStart;
 use crate::session_store::RequestFailure;
 use crate::session_store::SessionIndex;
+use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::settings::HostSettings;
@@ -93,6 +93,7 @@ use jade_protocol::method::reason::SessionNotFound;
 use jade_protocol::method::reason::SessionNotOpen;
 use jade_protocol::method::reason::SessionsWorking;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -208,7 +209,8 @@ impl Sessions {
 	/// what needs one waits until then.
 	///
 	/// No agent runs yet, so a session that worked when the host stopped is
-	/// active. A session that got its first prompt from a host that gave no
+	/// active. One that was to settle after that settles now, with those that it
+	/// started, because nothing goes on there any more. A session that got its first prompt from a host that gave no
 	/// titles gets its title now (T-0153).
 	///
 	/// # Errors
@@ -221,9 +223,18 @@ impl Sessions {
 		store: Arc<SessionStore>,
 	) -> Result<Self, StoreError> {
 		let mut stored = store.sessions()?;
+		let mut settled = HashSet::new();
 
+		// A session comes after the one that started it.
 		for session in &mut stored {
 			let worked = session.details.state == SessionState::Working;
+
+			let settles = session.details.settles_after_turn
+				|| session
+					.details
+					.parent
+					.as_ref()
+					.is_some_and(|parent| return settled.contains(parent));
 
 			// A prompt that cannot be read leaves its session without a title. The
 			// session shows the error when its transcript loads.
@@ -232,11 +243,15 @@ impl Sessions {
 				.flatten()
 				.and_then(|prompt| return title_for(&session.details, &prompt));
 
-			if !worked && title.is_none() {
+			if !worked && !settles && title.is_none() {
 				continue;
 			}
 
-			if worked {
+			if settles {
+				settled.insert(session.details.identifier.clone());
+				session.details.state = SessionState::Settled;
+				session.details.settles_after_turn = false;
+			} else if worked {
 				session.details.state = SessionState::Active;
 			}
 

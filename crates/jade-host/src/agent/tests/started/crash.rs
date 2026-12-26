@@ -120,6 +120,29 @@ async fn a_correction_after_a_crash_is_reported_too() {
 	assert_eq!(host.waiting().await.0, []);
 }
 
+/// The person settled the parent while a session under it worked, and the host ends
+/// before both are done. Nothing goes on there any more, so both settle.
+#[tokio::test]
+async fn a_session_that_was_to_settle_does_so_on_the_next_host() {
+	let mut host = ToolHost::new(&working_script()).await;
+	let parent = host.parent.clone();
+	let started = host.start("Task").await;
+
+	host.call("session/settle", &parent).await;
+
+	assert!(host.details(&parent).settles_after_turn);
+
+	host.crash().await;
+
+	for session in [&parent, &started] {
+		assert_eq!(host.state(session), (SessionState::Settled, false));
+	}
+
+	host.call("session/bring_back", &parent).await;
+
+	assert_eq!(host.waiting().await.0, [started], "its report still waits");
+}
+
 /// A host that ends in order writes how each turn ended, and its reports wait as
 /// after a crash.
 #[tokio::test]

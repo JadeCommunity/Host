@@ -16,6 +16,7 @@ use crate::session_store::Besides;
 use crate::session_store::Requests;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
+use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::session_store::StoredImage;
@@ -96,17 +97,6 @@ pub(super) struct SessionRecord {
 
 	/// Held while the agent gets the reports that wait, also while it starts for them.
 	pub waking: tokio::sync::Mutex<()>,
-}
-
-/// What the person picked for a new session, from what its agent offers. The
-/// host checked it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct SessionPick {
-	/// The model and its effort (T-0078).
-	pub model: Option<ModelChoice>,
-
-	/// The permission mode (T-0152).
-	pub mode: Option<String>,
 }
 
 struct RecordState {
@@ -232,6 +222,7 @@ impl SessionRecord {
 				details,
 				&plugin,
 				&folder,
+				&pick,
 				topic.clone(),
 				Arc::clone(&storage.store),
 				Arc::clone(&storage.index),
@@ -257,9 +248,9 @@ impl SessionRecord {
 			)
 			.watched_by(watcher(record));
 
-			let StoredSession { plugin, folder, assignments, .. } = stored;
+			let StoredSession { plugin, folder, pick, assignments, .. } = stored;
 
-			return Self::from_cache(cache, plugin, folder, topic, SessionPick::default(), assignments, storage);
+			return Self::from_cache(cache, plugin, folder, topic, pick, assignments, storage);
 		});
 	}
 

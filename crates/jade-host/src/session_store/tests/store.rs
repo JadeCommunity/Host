@@ -7,6 +7,7 @@ use super::support::messages;
 use super::support::snapshot_of;
 use super::support::turn;
 use crate::session_store::SessionFacts;
+use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::Stage;
 use crate::session_store::StoredImage;
@@ -272,6 +273,7 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		plugin: "scripted".to_owned(),
 		folder: "/tmp".into(),
 		sequence: 0,
+		pick: SessionPick::default(),
 		assignments: Vec::new(),
 		facts: SessionFacts::default(),
 	};
@@ -326,9 +328,10 @@ async fn the_index_keeps_the_details_of_a_session() {
 	expected.title = Some("A title".to_owned());
 	expected.state = SessionState::Settled;
 	expected.updated_at = jade_protocol::Timestamp(5);
+	expected.settles_after_turn = true;
 
 	assert_eq!(stored.len(), 1);
-	assert_eq!(stored[0].details, expected, "the store does not keep what only a turn sets");
+	assert_eq!(stored[0].details, expected, "the next host settles what was to settle");
 	assert_eq!(stored[0].sequence, 1);
 	assert_eq!(host.index.list().sessions[0].title.as_deref(), Some("A title"));
 }

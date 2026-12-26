@@ -111,6 +111,27 @@ async fn agent_models_create_starts_the_agent_on_the_picked_model_and_effort() {
 	assert_eq!(line["model"], json!({ "model": "large", "effort": "high" }));
 }
 
+/// The host ends before the agent gave its options, which would have the model.
+#[tokio::test]
+async fn agent_models_pick_holds_on_the_next_host() {
+	let (mut fixture, mut client) = fixture(true).await;
+
+	let session = create(&mut client, &json!({ "model": "large", "effort": "high" }))
+		.await
+		.expect("the agent offers the model");
+
+	start_line(&mut client, &session).await;
+
+	let _crashed = fixture.crash_and_restart().await;
+	let mut client = fixture.client().await;
+
+	client.prompt(&session.identifier, "Hello").await.expect("the prompt starts");
+
+	let line = start_line(&mut client, &session).await;
+
+	assert_eq!(line["model"], json!({ "model": "large", "effort": "high" }));
+}
+
 #[tokio::test]
 async fn agent_models_create_without_an_effort_starts_the_agent_on_its_default_effort() {
 	let (_fixture, mut client) = fixture(true).await;
