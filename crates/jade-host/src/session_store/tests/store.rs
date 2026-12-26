@@ -6,7 +6,6 @@ use super::support::details;
 use super::support::messages;
 use super::support::snapshot_of;
 use super::support::turn;
-use crate::session_store::ReportMarks;
 use crate::session_store::SessionFacts;
 use crate::session_store::SessionStore;
 use crate::session_store::Stage;
@@ -273,7 +272,6 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		plugin: "scripted".to_owned(),
 		folder: "/tmp".into(),
 		sequence: 0,
-		report_marks: ReportMarks::default(),
 		assignments: Vec::new(),
 		facts: SessionFacts::default(),
 	};

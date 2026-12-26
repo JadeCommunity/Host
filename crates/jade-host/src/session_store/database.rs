@@ -1,5 +1,7 @@
 use super::assignments::ASSIGNMENTS_SCHEMA;
 use super::assignments::Assignment;
+use super::assignments::TURN_MARKS_MIGRATION;
+use super::assignments::TURN_MARKS_REMOVAL;
 use super::assignments::read_assignments;
 use super::assignments::read_reports;
 use super::assignments::write_assigned;
@@ -16,15 +18,11 @@ use super::queue::SENDERS_MIGRATION;
 use super::queue::SavedQueue;
 use super::queue::decode_prompt;
 use super::queue::read_queue;
-use super::reports::REPORTS_MIGRATION;
-use super::reports::ReportMarks;
-use super::reports::write_marks;
 use super::requests::Ask;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
 use jade_protocol::ContentBlock;
-use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::ProjectIdentifier;
 use jade_protocol::QueuedPrompt;
@@ -61,7 +59,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
 /// all of them. They are one transaction, so a database has the version of the
 /// host before or that of this one, and none in between.
-const MIGRATIONS: [&str; 13] = [
+const MIGRATIONS: [&str; 14] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -72,9 +70,10 @@ const MIGRATIONS: [&str; 13] = [
 	QUEUE_SCHEMA,
 	PARENT_MIGRATION,
 	SENDERS_MIGRATION,
-	REPORTS_MIGRATION,
+	TURN_MARKS_MIGRATION,
 	MARKS_MIGRATION,
 	ASSIGNMENTS_SCHEMA,
+	TURN_MARKS_REMOVAL,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -206,9 +205,6 @@ pub struct StoredSession {
 	/// The sequence number of the newest update of the session's topic, or 0.
 	pub sequence: u64,
 
-	/// What the parent of the session heard of it, as the marks of T-0200 say it.
-	pub report_marks: ReportMarks,
-
 	/// The work that its parent waits for, and the last that it heard of, oldest first.
 	pub assignments: Vec<Assignment>,
 
@@ -334,7 +330,7 @@ impl SessionStore {
 			.prepare(
 				"SELECT
 					identifier, agent, agent_session, project, parent, plugin, folder, title, state, error,
-					created_at, updated_at, lines_added, lines_removed, asked_turn, reported_turn,
+					created_at, updated_at, lines_added, lines_removed,
 					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier)
 						OR EXISTS (
 							SELECT 1 FROM sessions AS started
@@ -610,7 +606,6 @@ impl SessionStore {
 
 		write_assigned(&transaction, session, change.assigned)?;
 		write_told(&transaction, change.told)?;
-		write_marks(&transaction, session, change.assigned, change.told)?;
 
 		if let Some((sequence, _)) = change.updates.last() {
 			let retention = u64::try_from(self.retention).unwrap_or(u64::MAX);
@@ -762,10 +757,6 @@ fn read_session(
 		plugin: row.get("plugin")?,
 		folder: PathBuf::from(OsStr::from_bytes(&folder)),
 		sequence: row.get("sequence")?,
-		report_marks: ReportMarks {
-			asked: row.get::<_, Option<String>>("asked_turn")?.map(MessageIdentifier),
-			reported: row.get::<_, Option<String>>("reported_turn")?.map(MessageIdentifier),
-		},
 		facts: read_facts(row)?,
 	});
 }

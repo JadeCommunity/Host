@@ -11,7 +11,6 @@ use super::model::SessionContent;
 use super::model::apply_details;
 use super::queue::SavedQueue;
 use super::queue::images_of;
-use super::reports::ReportMarks;
 use super::requests::Ask;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
@@ -197,7 +196,6 @@ impl SessionCache {
 			plugin: plugin.to_owned(),
 			folder: folder.to_path_buf(),
 			sequence: 0,
-			report_marks: ReportMarks::default(),
 			assignments: Vec::new(),
 			facts: SessionFacts::default(),
 		};
