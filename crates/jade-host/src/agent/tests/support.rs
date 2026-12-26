@@ -225,6 +225,8 @@ impl Fixture {
 	/// turns nor save anything more. Returns those sessions, whose agents run
 	/// until the caller drops them.
 	pub async fn crash_and_restart(&mut self) -> Sessions {
+		self.sessions.inner.storage.store.crash();
+
 		return self.serve_again().await;
 	}
 

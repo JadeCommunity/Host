@@ -100,7 +100,8 @@ impl SessionFacts {
 	}
 }
 
-/// What changed in the content since the store last saved it.
+/// What changed in the content since the last write. The store keeps a write that
+/// failed.
 #[derive(Debug, Default)]
 struct Unsaved {
 	entries: BTreeSet<usize>,
@@ -119,12 +120,6 @@ struct Unsaved {
 
 	/// The images of prompts that the person removed.
 	dropped_images: BTreeSet<ImageIdentifier>,
-
-	/// The work of the parent that turns belong to, oldest first.
-	assigned: Vec<Assignment>,
-
-	/// What this session heard of the work of those that it started, oldest first.
-	told: Vec<(SessionIdentifier, Assignment)>,
 }
 
 impl Unsaved {
@@ -462,13 +457,12 @@ impl SessionCache {
 	/// hear of it.
 	pub fn save_told(&mut self, told: &[(SessionIdentifier, Assignment)]) {
 		self.log_told(told);
-		self.unsaved.told.extend_from_slice(told);
 
-		let change = StoreChange { told: &self.unsaved.told, ..StoreChange::default() };
-
-		match self.store.write(&self.details.identifier, &change) {
-			Ok(()) => self.unsaved.told.clear(),
-			Err(error) => self.report(&error),
+		if let Err(error) = self
+			.store
+			.write(&self.details.identifier, &StoreChange { told, ..StoreChange::default() })
+		{
+			self.report(&error);
 		}
 	}
 
@@ -549,9 +543,6 @@ impl SessionCache {
 			self.unsaved.streaming = streaming.cloned();
 		}
 
-		self.unsaved.assigned.extend(besides.assigned.cloned());
-		self.unsaved.told.extend_from_slice(besides.told);
-
 		let sequence = published.last().map_or_default(|published| return published.sequence);
 
 		// A content that is not loaded has nothing unsaved, and the log holds
@@ -579,28 +570,24 @@ impl SessionCache {
 				.as_ref()
 				.map_or_default(|content| return asks_at(content, &requests)),
 			images: besides.images,
-			assigned: &self.unsaved.assigned,
-			told: &self.unsaved.told,
+			assigned: besides.assigned,
+			told: besides.told,
 			queue: self.content.as_ref().and_then(|content| return self.unsaved.queue(content)),
 		};
 
-		match self.store.write(&self.details.identifier, &change) {
-			Ok(()) => {
-				if std::mem::take(&mut self.store_failed) {
-					self.write_event("write-works", &[]);
-				}
+		let written = self.store.write(&self.details.identifier, &change);
 
-				self.unsaved.queue = false;
-				self.unsaved.queued_prompts.clear();
-				self.unsaved.dropped_images.clear();
-				self.unsaved.assigned.clear();
-				self.unsaved.told.clear();
+		self.unsaved.queue = false;
+		self.unsaved.queued_prompts.clear();
+		self.unsaved.dropped_images.clear();
 
-				if saves_cache {
-					self.unsaved.entries.clear();
-					self.unsaved.extras = false;
-				}
-			}
+		if saves_cache {
+			self.unsaved.entries.clear();
+			self.unsaved.extras = false;
+		}
+
+		match written {
+			Ok(()) => self.store_failed = false,
 			Err(error) => self.report(&error),
 		}
 	}
@@ -657,28 +644,28 @@ impl SessionCache {
 			let requests = asks_at(&content, &requests);
 			let change = StoreChange { cache: Some(cache), requests, ..StoreChange::default() };
 
-			match self.store.write(&self.details.identifier, &change) {
-				Ok(()) => {
-					self.unsaved.entries.clear();
-					self.unsaved.extras = false;
-				}
-				// The next write has them, and lets the log go that they came from.
-				Err(error) => self.report(&error),
+			let written = self.store.write(&self.details.identifier, &change);
+
+			self.unsaved.entries.clear();
+			self.unsaved.extras = false;
+
+			if let Err(error) = written {
+				self.report(&error);
 			}
 		}
 
 		return Ok(content);
 	}
 
-	/// Shows a failure of the store as the error of the session, once for a
-	/// series of failures. The session goes on in memory.
+	/// Shows a failure of the store as the error of the session, for as long as nothing is
+	/// saved. The session goes on in memory.
 	fn report(&mut self, error: &StoreError) {
-		if self.store_failed {
+		// An agent that starts takes the error away while nothing is saved yet.
+		if self.store_failed && self.details.error.is_some() {
 			return;
 		}
 
 		self.store_failed = true;
-		self.write_event("write-failed", &[("code", Detail::Number(error.code().into()))]);
 
 		let error = SessionError::new(format!("the host could not save the session: {error}"));
 

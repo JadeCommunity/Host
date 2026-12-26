@@ -59,6 +59,7 @@ mod projects;
 mod queue;
 mod requests;
 mod settings;
+mod writes;
 
 #[cfg(test)]
 pub(crate) mod tests;

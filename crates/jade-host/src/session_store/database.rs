@@ -19,6 +19,13 @@ use super::queue::SavedQueue;
 use super::queue::decode_prompt;
 use super::queue::read_queue;
 use super::requests::Ask;
+use super::writes::DELETE_UPDATES;
+use super::writes::Families;
+use super::writes::INSERT_UPDATE;
+use super::writes::Statements;
+use super::writes::UPDATE_SEQUENCE;
+use super::writes::number;
+use super::writes::text;
 use crate::event_log::EventLog;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::AgentIdentifier;
@@ -41,6 +48,7 @@ use rusqlite::OptionalExtension;
 use rusqlite::Params;
 use rusqlite::Row;
 use rusqlite::params;
+use rusqlite::types::Value;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -283,11 +291,119 @@ pub struct StoreChange<'a> {
 	/// The queue of the session, when it changed.
 	pub queue: Option<SavedQueue<'a>>,
 
-	/// The work of the parent that turns of the session belong to.
-	pub assigned: &'a [Assignment],
+	/// The work of the parent that the turn that starts belongs to.
+	pub assigned: Option<&'a Assignment>,
 
 	/// What the session heard of the work of those that it started.
 	pub told: &'a [(SessionIdentifier, Assignment)],
+}
+
+impl StoreChange<'_> {
+	/// What this changes in the rows of `session`, of which the log keeps the last
+	/// `retention` updates.
+	fn statements(&self, session: &SessionIdentifier, retention: usize) -> Result<Statements, StoreError> {
+		let mut statements = Statements::default();
+		let row = || return text(session.as_str());
+
+		if let Some(details) = self.details {
+			statements.add(
+				"UPDATE sessions
+				SET agent_session = ?2, title = ?3, state = ?4, error = ?5, updated_at = ?6,
+					lines_added = ?7, lines_removed = ?8, settles_after_turn = ?9
+				WHERE identifier = ?1",
+				1,
+				[
+					row(),
+					details
+						.agent_session
+						.as_ref()
+						.map(|session| return session.as_str().to_owned())
+						.into(),
+					details.title.clone().into(),
+					text(details.state.as_str()),
+					error_of(details)?,
+					number(details.updated_at.0),
+					number(details.lines_added),
+					number(details.lines_removed),
+					details.settles_after_turn.into(),
+				],
+			);
+		}
+
+		for image in self.images {
+			statements.add(
+				"INSERT INTO images (session, identifier, media_type, bytes) VALUES (?1, ?2, ?3, ?4)",
+				0,
+				[row(), text(image.identifier.as_str()), text(image.media_type.as_str()), image.bytes.clone().into()],
+			);
+		}
+
+		for (sequence, payload) in &self.updates {
+			statements.add(INSERT_UPDATE, 0, [row(), number(*sequence), text(*payload)]);
+		}
+
+		if let Some(cache) = &self.cache {
+			for (position, entry) in &cache.entries {
+				statements.add(
+					"INSERT OR REPLACE INTO transcript_entries (session, position, entry) VALUES (?1, ?2, ?3)",
+					2,
+					[row(), number(*position), text(serde_json::to_string(entry)?)],
+				);
+			}
+
+			if let Some(extras) = cache.extras {
+				let extras = text(serde_json::to_string(extras)?);
+
+				statements.add("UPDATE caches SET extras = ?2 WHERE session = ?1", 1, [row(), extras]);
+			}
+
+			statements.add(UPDATE_SEQUENCE, 1, [row(), number(cache.sequence)]);
+		}
+
+		for (position, ask) in &self.requests {
+			let (kind, identifier, status, json) = match ask {
+				Ask::Permission(request) => (
+					PERMISSION_KIND,
+					request.identifier.as_str(),
+					request.status.as_str(),
+					serde_json::to_string(request)?,
+				),
+				Ask::Question(question) => (
+					QUESTION_KIND,
+					question.identifier.as_str(),
+					question.status.as_str(),
+					serde_json::to_string(question)?,
+				),
+			};
+
+			statements.add(
+				"INSERT OR REPLACE INTO requests (session, kind, identifier, position, status, ask)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+				3,
+				[row(), text(kind), text(identifier), number(*position), text(status), text(json)],
+			);
+		}
+
+		if let Some(queue) = &self.queue {
+			queue.write(&mut statements, session)?;
+		}
+
+		write_assigned(&mut statements, session, self.assigned);
+		write_told(&mut statements, self.told);
+
+		if let Some((sequence, _)) = self.updates.last() {
+			let retention = u64::try_from(retention).unwrap_or(u64::MAX);
+
+			statements.add(DELETE_UPDATES, 1, [row(), number(sequence.saturating_sub(retention))]);
+		}
+
+		return Ok(statements);
+	}
+}
+
+/// The error of a session, as its column has it.
+fn error_of(details: &Session) -> Result<Value, StoreError> {
+	return Ok(details.error.as_ref().map(serde_json::to_string).transpose()?.into());
 }
 
 /// The parts of a cache that changed since it was saved, and the sequence
@@ -309,6 +425,7 @@ pub struct SessionStore {
 	connection: Mutex<Connection>,
 	retention: usize,
 	events: EventLog,
+	pub(super) families: Mutex<Families>,
 }
 
 impl SessionStore {
@@ -369,7 +486,7 @@ impl SessionStore {
 
 		let mut assignments = read_assignments(&connection)?;
 
-		let sessions = connection
+		let sessions: Vec<StoredSession> = connection
 			.prepare(
 				"SELECT
 					identifier, agent, agent_session, project, parent, plugin, folder, title, state, error,
@@ -394,11 +511,19 @@ impl SessionStore {
 				ORDER BY created_at, identifier",
 			)?
 			.query_and_then([], |row| return read_session(row, &mut assignments))?
-			.collect();
+			.collect::<Result<_, _>>()?;
 
 		drop(connection);
 
-		return sessions;
+		let mut families = self.families();
+
+		for StoredSession { details, .. } in &sessions {
+			families.add(&details.identifier, details.parent.as_ref());
+		}
+
+		drop(families);
+
+		return Ok(sessions);
 	}
 
 	/// Adds a session to the index, with an empty cache.
@@ -409,49 +534,58 @@ impl SessionStore {
 	/// already in it.
 	pub fn insert(&self, session: &StoredSession) -> Result<(), StoreError> {
 		let details = &session.details;
-		let extras = serde_json::to_string(&Extras::default())?;
-		let error = details.error.as_ref().map(serde_json::to_string).transpose()?;
+		let mut statements = Statements::default();
 
 		let pick = (session.pick != SessionPick::default())
 			.then(|| return serde_json::to_string(&session.pick))
 			.transpose()?;
 
-		let mut connection = self.lock();
-		let transaction = connection.transaction()?;
-
-		transaction.execute(
+		statements.add(
 			"INSERT INTO sessions
 				(identifier, agent, agent_session, project, parent, plugin, folder, title, state, error, created_at,
 				updated_at, lines_added, lines_removed, pick)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-			params![
-				details.identifier.as_str(),
-				details.agent.as_str(),
-				details.agent_session.as_ref().map(AgentSessionIdentifier::as_str),
-				details.project.as_ref().map(ProjectIdentifier::as_str),
-				details.parent.as_ref().map(SessionIdentifier::as_str),
-				session.plugin,
-				session.folder.as_os_str().as_bytes(),
-				details.title,
-				details.state.as_str(),
-				error,
-				details.created_at.0,
-				details.updated_at.0,
-				details.lines_added,
-				details.lines_removed,
-				pick,
+			0,
+			[
+				text(details.identifier.as_str()),
+				text(details.agent.as_str()),
+				details
+					.agent_session
+					.as_ref()
+					.map(|session| return session.as_str().to_owned())
+					.into(),
+				details
+					.project
+					.as_ref()
+					.map(|project| return project.as_str().to_owned())
+					.into(),
+				details.parent.as_ref().map(|parent| return parent.as_str().to_owned()).into(),
+				text(&session.plugin),
+				session.folder.as_os_str().as_bytes().to_vec().into(),
+				details.title.clone().into(),
+				text(details.state.as_str()),
+				error_of(details)?,
+				number(details.created_at.0),
+				number(details.updated_at.0),
+				number(details.lines_added),
+				number(details.lines_removed),
+				pick.into(),
 			],
-		)?;
+		);
 
-		transaction.execute(
+		statements.add(
 			"INSERT INTO caches (session, sequence, extras) VALUES (?1, ?2, ?3)",
-			params![details.identifier.as_str(), session.sequence, extras],
-		)?;
+			0,
+			[
+				text(details.identifier.as_str()),
+				number(session.sequence),
+				text(serde_json::to_string(&Extras::default())?),
+			],
+		);
 
-		transaction.commit()?;
-		drop(connection);
+		self.families().add(&details.identifier, details.parent.as_ref());
 
-		return Ok(());
+		return self.save(&details.identifier, statements);
 	}
 
 	/// Replaces the details of a session in the index.
@@ -558,120 +692,7 @@ impl SessionStore {
 	///
 	/// Fails when the database cannot be written.
 	pub fn write(&self, session: &SessionIdentifier, change: &StoreChange<'_>) -> Result<(), StoreError> {
-		let mut connection = self.lock();
-		let transaction = connection.transaction()?;
-
-		if let Some(details) = change.details {
-			let error = details.error.as_ref().map(serde_json::to_string).transpose()?;
-
-			transaction
-				.prepare_cached(
-					"UPDATE sessions
-					SET agent_session = ?2, title = ?3, state = ?4, error = ?5, updated_at = ?6,
-						lines_added = ?7, lines_removed = ?8, settles_after_turn = ?9
-					WHERE identifier = ?1",
-				)?
-				.execute(params![
-					session.as_str(),
-					details.agent_session.as_ref().map(AgentSessionIdentifier::as_str),
-					details.title,
-					details.state.as_str(),
-					error,
-					details.updated_at.0,
-					details.lines_added,
-					details.lines_removed,
-					details.settles_after_turn,
-				])?;
-		}
-
-		for image in change.images {
-			transaction
-				.prepare_cached("INSERT INTO images (session, identifier, media_type, bytes) VALUES (?1, ?2, ?3, ?4)")?
-				.execute(params![
-					session.as_str(),
-					image.identifier.as_str(),
-					image.media_type.as_str(),
-					image.bytes
-				])?;
-		}
-
-		for (sequence, payload) in &change.updates {
-			transaction
-				.prepare_cached("INSERT OR REPLACE INTO updates (session, sequence, payload) VALUES (?1, ?2, ?3)")?
-				.execute(params![session.as_str(), sequence, payload])?;
-		}
-
-		if let Some(cache) = &change.cache {
-			let mut insert = transaction.prepare_cached(
-				"INSERT OR REPLACE INTO transcript_entries (session, position, entry) VALUES (?1, ?2, ?3)",
-			)?;
-
-			for (position, entry) in &cache.entries {
-				insert.execute(params![session.as_str(), position, serde_json::to_string(entry)?])?;
-			}
-
-			drop(insert);
-
-			if let Some(extras) = cache.extras {
-				transaction
-					.prepare_cached("UPDATE caches SET extras = ?2 WHERE session = ?1")?
-					.execute(params![session.as_str(), serde_json::to_string(extras)?])?;
-			}
-
-			transaction
-				.prepare_cached("UPDATE caches SET sequence = ?2 WHERE session = ?1")?
-				.execute(params![session.as_str(), cache.sequence])?;
-		}
-
-		if !change.requests.is_empty() {
-			let mut insert = transaction.prepare_cached(
-				"INSERT OR REPLACE INTO requests (session, kind, identifier, position, status, ask)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-			)?;
-
-			for (position, ask) in &change.requests {
-				let (kind, identifier, status, json) = match ask {
-					Ask::Permission(request) => (
-						PERMISSION_KIND,
-						request.identifier.as_str(),
-						request.status.as_str(),
-						serde_json::to_string(request)?,
-					),
-					Ask::Question(question) => (
-						QUESTION_KIND,
-						question.identifier.as_str(),
-						question.status.as_str(),
-						serde_json::to_string(question)?,
-					),
-				};
-
-				insert.execute(params![session.as_str(), kind, identifier, position, status, json])?;
-			}
-		}
-
-		if let Some(queue) = &change.queue {
-			queue.write(&transaction, session)?;
-		}
-
-		write_assigned(&transaction, session, change.assigned)?;
-		write_told(&transaction, change.told)?;
-
-		if let Some((sequence, _)) = change.updates.last() {
-			let retention = u64::try_from(self.retention).unwrap_or(u64::MAX);
-
-			transaction
-				.prepare_cached(
-					"DELETE FROM updates
-					WHERE session = ?1
-					AND sequence <= min(?2, (SELECT sequence FROM caches WHERE session = ?1))",
-				)?
-				.execute(params![session.as_str(), sequence.saturating_sub(retention)])?;
-		}
-
-		transaction.commit()?;
-		drop(connection);
-
-		return Ok(());
+		return self.save(session, change.statements(session, self.retention)?);
 	}
 
 	/// Runs one statement, and returns how many rows it changed.
@@ -726,6 +747,7 @@ impl SessionStore {
 			connection: Mutex::new(connection),
 			retention: DEFAULT_RETENTION,
 			events: EventLog::default(),
+			families: Mutex::default(),
 		});
 	}
 }

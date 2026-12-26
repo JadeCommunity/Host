@@ -26,7 +26,8 @@ impl FailingWrites {
 		return Self::before(host, "UPDATE OF stage ON assignments");
 	}
 
-	/// The writes of everything that happens in `session`.
+	/// The writes of everything that happens in `session`, as when its rows are in a
+	/// damaged place of the file.
 	fn of_session(host: &ToolHost, session: &SessionIdentifier) -> Self {
 		return Self::before(host, &format!("INSERT ON updates WHEN NEW.session = '{session}'"));
 	}
@@ -133,8 +134,8 @@ async fn a_row_that_was_not_saved_never_takes_back_a_newer_one() {
 	assert_eq!(letters(&host.snapshot(&started).await).len(), 2);
 }
 
-/// Two turns of a started session that the parent heard about, of which the database
-/// has only the first (T-0227).
+/// Two turns of a started session that the parent heard about. The second one could not
+/// be saved, and what the parent heard of it was not either (T-0227).
 async fn told_without_its_turn() -> (ToolHost, SessionIdentifier, FailingWrites) {
 	let mut host = ToolHost::new(&working_script()).await;
 	let parent = host.parent.clone();
@@ -162,7 +163,8 @@ async fn a_session_whose_told_turn_was_not_saved_still_reports_what_it_does_afte
 	let (mut host, started, failing) = told_without_its_turn().await;
 	let parent = host.parent.clone();
 
-	assert_eq!(host.crash().await, 2);
+	assert_eq!(host.crash().await, 1, "the parent heard of no turn that its session does not have");
+	assert_eq!(letters(&host.snapshot(&started).await).len(), 1);
 	drop(failing);
 	assert_eq!(host.waiting().await.0, []);
 
@@ -204,4 +206,53 @@ async fn a_parent_is_saved_although_the_session_that_reports_to_it_never_was() {
 	assert_eq!(host.crash().await, 1);
 	assert_eq!(host.waiting().await.0, []);
 	assert_eq!(host.details(&parent).error, None);
+}
+
+#[tokio::test]
+async fn what_was_not_saved_goes_with_the_next_write_of_another_session_of_the_family() {
+	let (mut host, started, failing) = told_without_its_turn().await;
+	let parent = host.parent.clone();
+
+	drop(failing);
+	host.call("session/settle", &parent).await;
+
+	assert_eq!(host.crash().await, 2);
+	assert_eq!(letters(&host.snapshot(&started).await).len(), 2, "both turns are saved");
+	assert_eq!(host.waiting().await.0, []);
+}
+
+#[tokio::test]
+async fn what_was_not_saved_is_saved_when_nobody_writes() {
+	let (mut host, started, failing) = told_without_its_turn().await;
+
+	drop(failing);
+	host.events_until("write-works").await;
+
+	assert_eq!(host.crash().await, 2);
+	assert_eq!(letters(&host.snapshot(&started).await).len(), 2, "both turns are saved");
+	assert_eq!(host.waiting().await.0, []);
+}
+
+/// The person sees it on each session of the family that writes, also after an agent
+/// started again, which takes the error of a session away.
+#[tokio::test]
+async fn a_family_that_is_not_saved_says_so_until_it_is() {
+	let (mut host, started, failing) = told_without_its_turn().await;
+	let parent = host.parent.clone();
+
+	host.call("session/close", &started).await;
+	host.prompt(&started, "Go on").await;
+	host.wait_until("the agent", |host| return host.fixture.sessions.has_agent(&started))
+		.await;
+
+	for session in [&parent, &started] {
+		let error = host.details(session).error.expect("it is not saved");
+
+		assert!(error.message.contains("the host could not save the session"), "{error:?}");
+	}
+
+	let failures = host.events_until("write-failed").await;
+
+	assert_eq!(failures.iter().filter(|line| return line.starts_with("write-failed")).count(), 1, "one for the family");
+	drop(failing);
 }

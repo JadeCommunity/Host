@@ -2,17 +2,15 @@
 //!
 //! A row is written with the turn that begins the work, and it stays. Two sessions
 //! write it, and each of them only what it knows itself: the one that works says
-//! which turn is the last of the work, and its parent how much it heard. So neither
-//! takes back what the other wrote, whichever comes first, also when a write failed
-//! and goes with a later one. What the parent heard is in the write that puts it
-//! into the conversation of the parent.
+//! which turn is the last of the work, and its parent how much it heard. What the
+//! parent heard is in the write that puts it into the conversation of the parent.
 
 use super::error::StoreError;
+use super::writes::Statements;
+use super::writes::text;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::SessionIdentifier;
 use rusqlite::Connection;
-use rusqlite::Transaction;
-use rusqlite::params;
 use std::collections::HashMap;
 
 /// What a parent heard of a session, as T-0200 kept it: the last turn that it asked
@@ -119,44 +117,37 @@ impl Stage {
 	}
 }
 
-/// Saves the work that turns of `session` belong to. What its parent heard stays.
-pub(super) fn write_assigned(
-	transaction: &Transaction<'_>,
-	session: &SessionIdentifier,
-	assigned: &[Assignment],
-) -> Result<(), StoreError> {
-	for Assignment { first_turn, last_turn, resumed, stage } in assigned {
-		transaction
-			.prepare_cached(
-				"INSERT INTO assignments (session, first_turn, last_turn, resumed, stage) VALUES (?1, ?2, ?3, ?4, ?5)
-				ON CONFLICT (session, first_turn) DO UPDATE SET last_turn = excluded.last_turn",
-			)?
-			.execute(params![session.as_str(), first_turn.as_str(), last_turn.as_str(), resumed, stage.as_str()])?;
+/// Saves the work that a turn of `session` belongs to. What its parent heard stays.
+///
+/// A later one takes the place of this one while both are kept. That tells nothing wrong,
+/// because a session goes on only with work that its parent did not hear of, so no row is
+/// written again here after it was told.
+pub(super) fn write_assigned(statements: &mut Statements, session: &SessionIdentifier, assigned: Option<&Assignment>) {
+	if let Some(assignment) = assigned {
+		statements.add(
+			"INSERT INTO assignments (session, first_turn, last_turn, resumed, stage) VALUES (?1, ?2, ?3, ?4, ?5)
+			ON CONFLICT (session, first_turn) DO UPDATE SET last_turn = excluded.last_turn",
+			2,
+			[
+				text(session.as_str()),
+				text(assignment.first_turn.as_str()),
+				text(assignment.last_turn.as_str()),
+				assignment.resumed.into(),
+				text(assignment.stage.as_str()),
+			],
+		);
 	}
-
-	return Ok(());
 }
 
 /// Saves what the parent of the sessions in `told` heard of their work.
-///
-/// A row that is missing, because the write of its session failed, is added. Without
-/// it, that session would report the work again when its own write goes later. One
-/// that is not in the database itself has none.
-pub(super) fn write_told(
-	transaction: &Transaction<'_>,
-	told: &[(SessionIdentifier, Assignment)],
-) -> Result<(), StoreError> {
-	for (session, Assignment { first_turn, last_turn, resumed, stage }) in told {
-		transaction
-			.prepare_cached(
-				"INSERT INTO assignments (session, first_turn, last_turn, resumed, stage)
-				SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM sessions WHERE identifier = ?1)
-				ON CONFLICT (session, first_turn) DO UPDATE SET stage = excluded.stage",
-			)?
-			.execute(params![session.as_str(), first_turn.as_str(), last_turn.as_str(), resumed, stage.as_str()])?;
+pub(super) fn write_told(statements: &mut Statements, told: &[(SessionIdentifier, Assignment)]) {
+	for (session, Assignment { first_turn, stage, .. }) in told {
+		statements.add(
+			"UPDATE assignments SET stage = ?3 WHERE session = ?1 AND first_turn = ?2",
+			2,
+			[text(session.as_str()), text(first_turn.as_str()), text(stage.as_str())],
+		);
 	}
-
-	return Ok(());
 }
 
 /// The work of each session that its parent did not hear of, and the last that it heard

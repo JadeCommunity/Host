@@ -30,6 +30,7 @@ use crate::session_store::SessionIndex;
 use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
+use crate::session_store::StoredSession;
 use crate::settings::HostSettings;
 use crate::socket::Topic;
 use crate::state::DIRECTORY_MODE;
@@ -96,6 +97,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs::DirBuilder;
 use std::io;
+use std::iter::successors;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -107,12 +109,16 @@ use std::sync::Weak;
 use std::time::Duration;
 use tokio::sync::SetOnce;
 use tokio::sync::oneshot;
+use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 use tokio::time::timeout;
 
 /// How long [`Sessions::shutdown`] waits, beyond the grace of the agents, for
 /// their tasks to end.
 const SHUTDOWN_MARGIN: Duration = Duration::from_secs(2);
+
+/// How long after a write that failed the host tries again.
+const SAVE_AGAIN: Duration = Duration::from_secs(1);
 
 /// The sessions of a host and the agents that run them (D-0080).
 ///
@@ -223,18 +229,12 @@ impl Sessions {
 		store: Arc<SessionStore>,
 	) -> Result<Self, StoreError> {
 		let mut stored = store.sessions()?;
-		let mut settled = HashSet::new();
+		let settling = settling(&stored);
 
-		// A session comes after the one that started it.
 		for session in &mut stored {
 			let worked = session.details.state == SessionState::Working;
 
-			let settles = session.details.settles_after_turn
-				|| session
-					.details
-					.parent
-					.as_ref()
-					.is_some_and(|parent| return settled.contains(parent));
+			let settles = settling.contains(&session.details.identifier);
 
 			// A prompt that cannot be read leaves its session without a title. The
 			// session shows the error when its transcript loads.
@@ -248,7 +248,6 @@ impl Sessions {
 			}
 
 			if settles {
-				settled.insert(session.details.identifier.clone());
 				session.details.state = SessionState::Settled;
 				session.details.settles_after_turn = false;
 			} else if worked {
@@ -315,6 +314,7 @@ impl Sessions {
 	pub fn run_agents_with(&self, runtime: AgentRuntime) {
 		if self.inner.runtime.set(runtime).is_ok() {
 			tokio::spawn(look_for_silence(Arc::downgrade(&self.inner)));
+			tokio::spawn(save_kept_writes(&self.inner.storage.store));
 		}
 	}
 
@@ -883,7 +883,11 @@ impl Sessions {
 			drop(starting);
 		}
 
-		let count = self.inner.storage.store.delete_project_sessions(project)?;
+		let store = &self.inner.storage.store;
+
+		store.forget(records.iter().map(|record| return record.identifier()));
+
+		let count = store.delete_project_sessions(project)?;
 
 		for record in &records {
 			self.inner.storage.index.remove(record.identifier());
@@ -965,6 +969,8 @@ impl Sessions {
 		};
 
 		let _ = timeout(self.inner.options.stop_grace + SHUTDOWN_MARGIN, waiting).await;
+
+		self.inner.storage.store.save_kept();
 	}
 
 	/// The secret of the agent that runs the session.
@@ -1334,6 +1340,47 @@ impl Inner {
 	fn lock_runs(&self) -> MutexGuard<'_, HashMap<SessionIdentifier, RunHandle>> {
 		return lock(&self.runs);
 	}
+}
+
+/// The sessions that settle because they, or one above them, were to settle later.
+fn settling(sessions: &[StoredSession]) -> HashSet<SessionIdentifier> {
+	let known: HashMap<_, _> = sessions
+		.iter()
+		.map(|session| return (&session.details.identifier, &session.details))
+		.collect();
+
+	return sessions
+		.iter()
+		.filter(|session| {
+			let mut line = successors(Some(&session.details), |details| {
+				return details.parent.as_ref().and_then(|parent| return known.get(parent)).copied();
+			});
+
+			return line.any(|details| return details.settles_after_turn);
+		})
+		.map(|session| return session.details.identifier.clone())
+		.collect();
+}
+
+/// Saves what a write could not, when nobody writes after it.
+fn save_kept_writes(store: &Arc<SessionStore>) -> impl Future<Output = ()> + use<> {
+	let kept = store.kept_writes();
+	let store = Arc::downgrade(store);
+
+	return async move {
+		loop {
+			kept.notified().await;
+			sleep(SAVE_AGAIN).await;
+
+			let Some(store) = store.upgrade() else {
+				return;
+			};
+
+			// A database that is busy holds the write up for seconds. A write that fails again is kept again, and this hears
+			// of it.
+			let _ = spawn_blocking(move || return store.save_kept()).await;
+		}
+	};
 }
 
 /// Looks now and then for sessions that wait for nobody, as long as the host has its
