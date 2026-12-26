@@ -35,8 +35,8 @@ use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
-/// The projects of a profile (D-0045): folders that a person added, in the
-/// profile's database, and the topic `projects` that tells clients when the
+/// The projects (D-0045): folders that a person added, in the
+/// session database, and the topic `projects` that tells clients when the
 /// list changes (D-0083).
 ///
 /// A subscription to the topic that gives no sequence number starts with a

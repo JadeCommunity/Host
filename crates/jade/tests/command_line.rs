@@ -7,7 +7,6 @@ use jade_host::session_store::SessionStore;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
-use jade_host::state::DEFAULT_PROFILE;
 use jade_host::state::HostLock;
 use jade_host::state::LOCK_FILE_NAME;
 use jade_host::state::StateDirectory;
@@ -331,8 +330,8 @@ fn command_line_second_host_leaves_the_database_of_an_older_host_alone() {
 
 	let sandbox = Sandbox::new();
 	let state = StateDirectory::open(sandbox.state()).expect("the state directory");
-	let profile = state.profile(DEFAULT_PROFILE);
-	let database = profile.join(DATABASE_FILE_NAME);
+	let data = state.data();
+	let database = data.join(DATABASE_FILE_NAME);
 
 	drop(SessionStore::open(&database).expect("the store opens"));
 
@@ -345,7 +344,7 @@ fn command_line_second_host_leaves_the_database_of_an_older_host_alone() {
 
 	assert!(text(&output.stderr).contains("already running"), "{}", text(&output.stderr));
 	assert_eq!(fs::read(&database).expect("the database reads"), older);
-	assert!(!profile.join("backups").exists());
+	assert!(!data.join("backups").exists());
 
 	// The host that has the lock copies it. The change fails, because the tables are there already.
 	drop(lock);
@@ -356,7 +355,7 @@ fn command_line_second_host_leaves_the_database_of_an_older_host_alone() {
 	assert!(!output.status.success(), "the host ran");
 	assert!(message.contains("stays at version 1"), "{message}");
 	assert!(message.contains("000001-version-1.sqlite"), "{message}");
-	assert!(profile.join("backups/000001-version-1.sqlite").is_file());
+	assert!(data.join("backups/000001-version-1.sqlite").is_file());
 }
 
 #[test]

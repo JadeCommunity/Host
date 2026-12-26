@@ -1,5 +1,5 @@
 //! The state directory (D-0046): a version number, the logs, and the
-//! profiles. A host refuses the directory of a newer one.
+//! data of the person. A host refuses the directory of a newer one.
 //!
 //! ```text
 //! <state directory>/
@@ -20,12 +20,14 @@
 //! `listing/` stays empty: the host runs agents in it to list their models
 //! (T-0078), and creates it then.
 //!
-//! `session-folders/` of a profile holds a folder for each session without a
+//! `profiles/Default/` is the folder of the data (see [`StateDirectory::data`]).
+//!
+//! `session-folders/` holds a folder for each session without a
 //! project, named after the session (D-0143). Agents write in them, so the host
 //! reads nothing there. It creates each one when the agent of the session
 //! starts, and never deletes one.
 //!
-//! `sessions.sqlite` of a profile has a version of its own. `backups/` holds the
+//! `sessions.sqlite` has a version of its own. `backups/` holds the
 //! copies that the host makes before it migrates it (T-0234).
 
 use std::fs;
@@ -48,15 +50,20 @@ mod logs;
 mod tests;
 mod version;
 
-/// Name of the only profile in the first milestone (D-0036).
-pub const DEFAULT_PROFILE: &str = "Default";
+/// The folder of the data, whose name is from the time when Jade was to have
+/// profiles (T-0210).
+///
+/// It must not move. Agents find their own history by the folder that they run
+/// in, and that of a session without a project is inside this one: after a move,
+/// Pi goes on with an empty history and says nothing.
+const DATA_FOLDER: &str = "profiles/Default";
 
-/// The folder of a profile that holds the folders of its sessions without a
-/// project.
+/// The folder in that of the data that holds the folders of the sessions without
+/// a project.
 const SESSION_FOLDERS: &str = "session-folders";
 
 /// The mode of the state directory. The socket (D-0029), the logs and the
-/// profiles are inside it, and no other user has a reason to open it.
+/// data are inside it, and no other user has a reason to open it.
 pub const DIRECTORY_MODE: u32 = 0o700;
 
 /// The version of the state directory that this host writes. It is about where
@@ -125,15 +132,14 @@ impl StateDirectory {
 		return self.path.join("agent-files");
 	}
 
-	/// The folder of a profile.
+	/// The folder with the sessions, the projects and the settings.
 	#[must_use]
-	pub fn profile(&self, name: &str) -> PathBuf {
-		return self.path.join("profiles").join(name);
+	pub fn data(&self) -> PathBuf {
+		return self.path.join(DATA_FOLDER);
 	}
 
-	/// The folder that holds the folders of the sessions of a profile that have
-	/// no project (D-0143). It is in the folder of the profile, with the rest
-	/// of what the profile keeps of its sessions (D-0036).
+	/// The folder that holds the folders of the sessions that have no
+	/// project (D-0143).
 	///
 	/// The path is absolute and has no symbolic link, as the folder of a
 	/// project has. A session keeps the path of its folder, and the next host
@@ -141,11 +147,11 @@ impl StateDirectory {
 	///
 	/// # Errors
 	///
-	/// Returns an error when the folder of the profile cannot be resolved, as
+	/// Returns an error when the folder of the data cannot be resolved, as
 	/// when it does not exist.
-	pub fn session_folders(&self, profile: &str) -> Result<PathBuf, StateError> {
-		let profile = self.profile(profile);
-		let resolved = fs::canonicalize(&profile).map_err(|source| StateError::io(&profile, source))?;
+	pub fn session_folders(&self) -> Result<PathBuf, StateError> {
+		let data = self.data();
+		let resolved = fs::canonicalize(&data).map_err(|source| StateError::io(&data, source))?;
 
 		return Ok(resolved.join(SESSION_FOLDERS));
 	}
@@ -170,7 +176,7 @@ fn secure(path: &Path) -> Result<(), StateError> {
 }
 
 fn create_layout(path: &Path) -> Result<(), StateError> {
-	for directory in [path.join("logs"), path.join("profiles").join(DEFAULT_PROFILE)] {
+	for directory in [path.join("logs"), path.join(DATA_FOLDER)] {
 		fs::create_dir_all(&directory).map_err(|source| StateError::io(&directory, source))?;
 	}
 

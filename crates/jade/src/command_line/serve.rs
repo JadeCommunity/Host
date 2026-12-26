@@ -23,14 +23,13 @@ use jade_host::project::add_project_methods;
 use jade_host::session_store::DATABASE_FILE_NAME;
 use jade_host::session_store::SessionStore;
 use jade_host::session_store::StoredSettings;
+use jade_host::settings::AllSettings;
 use jade_host::settings::HostSettings;
-use jade_host::settings::ProfileSettings;
 use jade_host::settings::add_setting_methods;
 use jade_host::socket::LaterRouter;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
-use jade_host::state::DEFAULT_PROFILE;
 use jade_host::state::HostLock;
 use jade_host::state::StateDirectory;
 use jade_host::state::StateError;
@@ -103,7 +102,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let state = StateDirectory::open(path)?;
 	let listener = UnixSocketListener::bind_in(&state)?;
 	let session_options = SessionOptions::from(&configuration.sessions);
-	let store = Arc::new(SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME))?);
+	let store = Arc::new(SessionStore::open(&state.data().join(DATABASE_FILE_NAME))?);
 	let projects = Projects::new(Arc::clone(&store));
 	let stored_settings = store.settings()?;
 	let file_settings = configuration.plugins.clone();
@@ -113,12 +112,8 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	// The agents run in other folders, so the path cannot be relative.
 	let agent_files = path::absolute(state.agent_files()).map_err(ServeError::AgentFiles)?;
 
-	let sessions = Sessions::load(
-		state.session_folders(DEFAULT_PROFILE)?,
-		session_options,
-		Arc::clone(&host_settings),
-		Arc::clone(&store),
-	)?;
+	let sessions =
+		Sessions::load(state.session_folders()?, session_options, Arc::clone(&host_settings), Arc::clone(&store))?;
 
 	let stop = StopRequest::default();
 	let later = LaterRouter::new();
@@ -145,8 +140,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		// The listings of the models go on in the background.
 		let listing = ListingOptions::new(state.listing());
 		let statuses = AgentStatuses::detect(Arc::clone(&plugins), Arc::clone(&environment), listing).await;
-		let settings =
-			ProfileSettings::new(Arc::clone(&plugins), file_settings, host_settings, store, statuses.clone());
+		let settings = AllSettings::new(Arc::clone(&plugins), file_settings, host_settings, store, statuses.clone());
 
 		let work = sessions.clone();
 		let router = add_host_status(Router::new(), status, move || return work.work());
@@ -193,7 +187,7 @@ fn test_plugins() -> Option<PathBuf> {
 
 /// Captures the environment and loads the plugins, which write to `log`. They
 /// get their settings from `configuration` and from `stored_settings`, the values
-/// that the profile keeps. The files that their agents read go to `agent_files`.
+/// that the host keeps. The files that their agents read go to `agent_files`.
 fn load(
 	configuration: &Configuration,
 	stored_settings: &StoredSettings,

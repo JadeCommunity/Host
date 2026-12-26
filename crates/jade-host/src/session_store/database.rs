@@ -45,7 +45,8 @@ use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::time::Duration;
 
-/// The name of the session database in the folder of a profile (D-0036).
+/// The name of the session database in the folder of the data (see
+/// `StateDirectory::data`).
 pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 
 /// The migrations of the database, oldest first. The version of a database,
@@ -148,7 +149,7 @@ CREATE TABLE requests (
 ) STRICT, WITHOUT ROWID;
 ";
 
-/// The values of plugin settings that a client set for the profile (D-0102).
+/// The values of plugin settings that a client set (D-0102).
 /// `value` holds the JSON of the TOML value, so the host checks it as it
 /// checks a value of the configuration file.
 const SETTINGS_SCHEMA: &str = "
@@ -266,9 +267,9 @@ pub struct SavedCache<'a> {
 	pub extras: Option<&'a Extras>,
 }
 
-/// The session database of a profile (D-0041): the index of the sessions and
+/// The session database (D-0041): the index of the sessions and
 /// the cache of each transcript, with the log of its recent updates. It is one
-/// SQLite file in the folder of the profile (D-0036).
+/// SQLite file.
 ///
 /// The host writes as the sessions change. Each write is one transaction, so a
 /// host that stops in the middle leaves the last complete write.

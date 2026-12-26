@@ -148,20 +148,20 @@ impl PluginHost {
 	}
 
 	/// Reads the settings of every loaded plugin from `configuration` (D-0085),
-	/// and from `profile`, the values that the profile keeps by plugin and by
+	/// and from `stored`, the values that the host keeps by plugin and by
 	/// key (D-0102). The file wins.
 	///
 	/// A value that is not valid does not stop the host: the setting takes its
 	/// default, and the problem goes to [`settings_problems`](Self::settings_problems).
 	/// The calls that start after it read the new settings.
-	pub fn configure(&mut self, configuration: &Configuration, profile: &StoredSettings) {
+	pub fn configure(&mut self, configuration: &Configuration, stored: &StoredSettings) {
 		let mut problems = Vec::new();
 
 		for (identifier, plugin) in &self.plugins {
 			let settings = PluginSettings::resolve(
 				plugin.manifest(),
 				configuration.plugins.get(identifier),
-				profile.get(identifier),
+				stored.get(identifier),
 			);
 
 			problems.extend(settings.problems().iter().cloned());

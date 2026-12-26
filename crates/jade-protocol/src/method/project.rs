@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// `project/list`: the projects of the profile (T-0024).
+/// `project/list`: the projects (T-0024).
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectList;
 

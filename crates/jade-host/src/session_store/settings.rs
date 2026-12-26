@@ -3,12 +3,12 @@ use super::error::StoreError;
 use rusqlite::params;
 use std::collections::BTreeMap;
 
-/// The values of plugin settings that a profile keeps, by plugin and then by
+/// The values of plugin settings that the host keeps, by plugin and then by
 /// key, before the host checks them against the manifests.
 pub type StoredSettings = BTreeMap<String, BTreeMap<String, toml::Value>>;
 
 impl SessionStore {
-	/// The values of plugin settings that the profile keeps, by plugin and by
+	/// The values of plugin settings that the host keeps, by plugin and by
 	/// key (D-0102). The host checks them when it resolves the settings.
 	///
 	/// # Errors
@@ -34,7 +34,7 @@ impl SessionStore {
 		return Ok(settings);
 	}
 
-	/// The values of the settings of `plugin` that the profile keeps, by key.
+	/// The values of the settings of `plugin` that the host keeps, by key.
 	///
 	/// # Errors
 	///
@@ -57,7 +57,7 @@ impl SessionStore {
 	}
 
 	/// Keeps `value` for the setting `key` of `plugin`, in place of the one the
-	/// profile kept.
+	/// host kept.
 	///
 	/// # Errors
 	///
@@ -71,7 +71,7 @@ impl SessionStore {
 		return Ok(());
 	}
 
-	/// Forgets the value of the setting `key` of `plugin`, when the profile
+	/// Forgets the value of the setting `key` of `plugin`, when the host
 	/// keeps one.
 	///
 	/// # Errors
