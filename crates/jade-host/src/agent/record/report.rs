@@ -1,11 +1,11 @@
 //! The reports of the sessions that an agent started, which wake it (T-0200).
 //!
-//! Nothing stores a report. The database has, for each started session, the last
-//! turn that its parent asked for and the last one that it was told about. A turn
-//! after that one is a report once the session finished it, and its text comes from
-//! the transcript when the parent gets it. The parent looks at all that it started
-//! when something changes under it, when its own turn ends and when the host starts,
-//! so an event that got lost is found the next time.
+//! Nothing stores a report. The database has a row for each piece of work that a
+//! parent asked for, with its turns and with what the parent heard of it. Work that
+//! ended and that the parent did not hear of is a report, and its text comes from the
+//! transcript when the parent gets it. The parent looks at all that it started when
+//! something changes under it, when its own turn ends and when the host starts, so an
+//! event that got lost is found the next time.
 //!
 //! A session that started others itself often ends its turn only to wait for them.
 //! What it says then is no result. Their reports wake it, and it has finished when
@@ -13,8 +13,9 @@
 //! and how long all of it took.
 //!
 //! One write adds the reports to the transcript of the parent, starts its turn and
-//! moves the mark of each session. So a host that crashes finds a report still to
-//! come, or in the transcript of the parent, and never both.
+//! says in the row of each piece of work that the parent heard of it. So a host that
+//! crashes finds a report still to come, or in the transcript of the parent, and never
+//! both.
 
 use super::RecordState;
 use super::SessionRecord;
@@ -27,9 +28,10 @@ use super::reading::messages;
 use crate::agent::identifier::random_identifier;
 use crate::agent::letter::ReportLine;
 use crate::agent::letter::Stopper;
-use crate::agent::letter::Writer;
 use crate::agent::letter::join;
+use crate::session_store::Assignment;
 use crate::session_store::SessionContent;
+use crate::session_store::Stage;
 use crate::session_store::StoreError;
 use jade_protocol::ContentBlock;
 use jade_protocol::EndedTurn;
@@ -44,7 +46,6 @@ use jade_protocol::SessionState;
 use jade_protocol::StopReason;
 use jade_protocol::TextContent;
 use jade_protocol::Timestamp;
-use jade_protocol::TranscriptEntry;
 use jade_protocol::TurnState;
 use jade_protocol::TurnTimes;
 use std::sync::Arc;
@@ -58,7 +59,7 @@ const MAXIMUM_REPORT_LENGTH: usize = 32 * 1024;
 /// at once leave room in the context of the parent. The others follow.
 const MAXIMUM_REPORTS_LENGTH: usize = 256 * 1024;
 
-/// What the host knows of the reports of a session beside their marks, while it
+/// What the host knows of the reports of a session beside the work itself, while it
 /// runs. Without it a report says less, and none is lost.
 #[derive(Debug, Default)]
 pub(super) struct ReportNotes {
@@ -66,57 +67,39 @@ pub(super) struct ReportNotes {
 	/// sessions under this one.
 	stop: Option<(MessageIdentifier, Stopper)>,
 
-	/// The turns that ended only to wait for other sessions.
-	waited: Vec<MessageIdentifier>,
-
-	/// Whether the parent heard last that the session did not finish what it asked for,
-	/// and did not stop it itself.
-	pub told_unfinished: bool,
-
-	/// The turn with which the person went on after that, by its prompt.
-	pub resumed: Option<MessageIdentifier>,
+	/// Whether the last turn ended only to wait for other sessions.
+	waited: bool,
 }
 
-/// What the parent asked for in one turn, or in several of which the first ones only
-/// waited, and how it ended.
-struct AskedTurn {
-	first: TurnTimes,
-
-	/// The last turn of it. Other sessions woke this one after the first, or the person
-	/// went on with it after it was stopped.
-	last: TurnTimes,
-
-	/// The last turn that the parent asked for, by its prompt, which is the mark.
-	asked: MessageIdentifier,
+/// Work that the parent asked for, how it ended and how long all of its turns took.
+struct EndedWork {
+	assignment: Assignment,
+	turn: TurnTimes,
 }
 
-/// What a started session tells its parent about one turn that it asked for.
+/// What a started session tells its parent about work that it asked for.
 struct Report {
 	session: SessionIdentifier,
 
-	/// The turn, by its prompt.
-	turn: MessageIdentifier,
+	/// The work, with what the parent has heard of it once it has the report.
+	assignment: Assignment,
 
 	/// How it ended, for a client. The text says the same.
 	ended: EndedTurn,
 
-	/// Whether the session did not finish, and the parent did not stop it.
-	is_unfinished: bool,
-
-	/// When the turn ended, or started when the host did not see its end.
+	/// When the last turn ended, or started when the host did not see its end.
 	at: Timestamp,
 
 	text: String,
 }
 
 impl SessionRecord {
-	/// Whether the session finished a turn that the parent asked for and did not hear
-	/// about.
+	/// Whether the session ended work that the parent asked for and did not hear about.
 	pub(in crate::agent) fn has_report(&self) -> bool {
 		let mut state = self.lock();
 
-		// The marks say it without the transcript, which would have to load.
-		return state.report_marks.is_open() && !self.waits_for_started(&mut state) && !state.untold_turns().is_empty();
+		// The rows say it without the transcript, which would have to load.
+		return state.has_open_work() && !self.waits_for_started(&mut state) && !state.ended_work().is_empty();
 	}
 
 	/// Reads the sessions that have something to report from the database, unless that
@@ -129,7 +112,7 @@ impl SessionRecord {
 		for started in self.started() {
 			let mut state = started.lock();
 
-			if state.report_marks.is_open() {
+			if state.has_open_work() {
 				state.cache.load()?;
 			}
 		}
@@ -137,19 +120,19 @@ impl SessionRecord {
 		return Ok(());
 	}
 
-	/// This session does not want to hear about any turn of `started` that it asked
-	/// for until now, also not about one that still runs.
+	/// This session does not want to hear about any work of `started` that it asked
+	/// for until now, also not about what still runs.
 	pub(in crate::agent) fn forget_reports_of(&self, started: &Self) {
 		let mut state = self.lock();
-		let told = started.lock().close_reports();
+		let told = started.lock().close_work();
 
 		state.save_told(started, told);
 		drop(state);
 	}
 
 	/// The agent of this session stops `started`, so it does not want to hear about
-	/// what that does now. It still does when an earlier turn waits to be told, because
-	/// the mark would pass that one too. Returns whether something goes on there.
+	/// what that does now. It still does when earlier work waits to be told, and
+	/// then hears of both. Returns whether something goes on there.
 	pub(in crate::agent) fn forget_work_of(&self, started: &Self) -> bool {
 		let mut state = self.lock();
 		let mut started_state = started.lock();
@@ -164,8 +147,8 @@ impl SessionRecord {
 		started_state.note_stop(Stopper::Parent);
 
 		// What a session waits with is no result yet, so it is not told either.
-		let is_first = started_state.untold_turns().len() <= usize::from(waits);
-		let told = is_first.then(|| return started_state.close_reports()).flatten();
+		let is_first = started_state.ended_work().len() <= usize::from(waits);
+		let told = if is_first { started_state.close_work() } else { Vec::new() };
 
 		drop(started_state);
 		state.save_told(started, told);
@@ -189,13 +172,9 @@ impl SessionRecord {
 			.is_some_and(|(last, (turn, _))| return last.prompt == *turn);
 	}
 
-	/// Notes a turn that ended only to wait for other sessions.
+	/// Notes whether the turn that ended only waits for other sessions now.
 	pub(super) fn note_waiting(&self, state: &mut RecordState) {
-		if self.waits_for_started(state)
-			&& let Some(turn) = state.cache.facts().last_turn.clone()
-		{
-			state.report_notes.waited.push(turn.prompt);
-		}
+		state.report_notes.waited = self.waits_for_started(state);
 	}
 
 	/// `stopper` stops every session under this one, or under one above it. The reports
@@ -294,7 +273,7 @@ impl SessionRecord {
 			return None;
 		}
 
-		// Held until the marks moved, so that no turn of them starts or ends between the report and its mark.
+		// Held until the rows say it, so that no turn of them starts or ends between the report and its row.
 		let mut states: Vec<_> = reporting.iter().map(|session| return session.lock()).collect();
 
 		let mut reports: Vec<Report> = reporting
@@ -334,13 +313,14 @@ impl SessionRecord {
 
 		let texts: Vec<TextContent> = reports.iter().map(|report| return TextContent::new(&report.text)).collect();
 
-		// Of two turns of a session, the later one is the last in the list, and its mark stays.
-		let unfinished: Vec<bool> = reports.iter().map(|report| return report.is_unfinished).collect();
-		let reported: Vec<_> = reports.into_iter().map(|report| return (report.session, report.turn)).collect();
+		let told: Vec<_> = reports
+			.into_iter()
+			.map(|report| return (report.session, report.assignment))
+			.collect();
 
 		let start = TurnStart {
 			senders,
-			reported: &reported,
+			told: &told,
 			..TurnStart::new(
 				MessageIdentifier::new(random_identifier()),
 				texts.iter().cloned().map(ContentBlock::Text).collect(),
@@ -349,15 +329,11 @@ impl SessionRecord {
 
 		self.start_turn(state, start);
 
-		for ((session, turn), is_unfinished) in reported.into_iter().zip(unfinished) {
+		for (session, assignment) in told {
 			let place = reporting.iter().position(|record| return record.identifier == session);
 
 			if let Some(place) = place {
-				let state = &mut states[place];
-
-				state.report_marks.reported = Some(turn);
-				state.report_notes.told_unfinished = is_unfinished;
-				state.report_notes.waited.clear();
+				states[place].set_assignment(assignment);
 			}
 		}
 
@@ -369,15 +345,20 @@ impl SessionRecord {
 }
 
 impl RecordState {
-	/// Saves the mark of `started` with the session that started it, as a report
-	/// does. So all of them go through one cache, and one that a failed write kept
-	/// never comes after a newer one.
-	fn save_told(&mut self, started: &SessionRecord, turn: Option<MessageIdentifier>) {
-		if let Some(turn) = turn {
-			self.cache.save_reported(started.identifier.clone(), turn);
-			// The session above waits for one less, and no update says so.
-			started.tell_overviews(Sign::State);
+	/// Saves with this session what it heard of the work of `started`, as a report
+	/// does.
+	fn save_told(&mut self, started: &SessionRecord, told: Vec<Assignment>) {
+		if told.is_empty() {
+			return;
 		}
+
+		self.cache.save_told(
+			told.into_iter()
+				.map(|assignment| return (started.identifier.clone(), assignment)),
+		);
+
+		// The session above waits for one less, and no update says so.
+		started.tell_overviews(Sign::State);
 	}
 
 	fn note_stop(&mut self, stopper: Stopper) {
@@ -386,112 +367,132 @@ impl RecordState {
 		}
 	}
 
-	/// Marks every turn that the parent asked for as told. Returns the last one when
-	/// that changes the mark.
-	fn close_reports(&mut self) -> Option<MessageIdentifier> {
-		self.report_notes.told_unfinished = false;
-		self.report_notes.waited.clear();
-
-		if !self.report_marks.is_open() {
-			return None;
-		}
-
-		self.report_marks.reported.clone_from(&self.report_marks.asked);
-
-		return self.report_marks.reported.clone();
+	/// Whether the parent asked for work that it did not hear about. The session can
+	/// still be at it.
+	pub(super) fn has_open_work(&self) -> bool {
+		return self.assignments.iter().any(|work| return work.stage == Stage::Open);
 	}
 
-	/// What the parent asked for and did not hear about, oldest first, as far as it
-	/// ended.
+	/// The work of the parent that a turn with the prompt `turn` belongs to, as its row
+	/// has it once the turn starts. Nothing when the parent did not ask for the turn.
 	///
-	/// Each starts with a turn that the parent asked for, and goes on with those in
-	/// which other sessions woke this one. When it did not finish, the next turn of the
-	/// person goes on with it, and when it only waited, so does the next one that the
-	/// parent asks for.
-	fn untold_turns(&mut self) -> Vec<AskedTurn> {
-		let Some(parent) = self.cache.details().parent.clone() else {
-			return Vec::new();
-		};
+	/// Other sessions wake this one for the work that is open. The person goes on with
+	/// it when it did not finish, and the parent when it only waited. Whoever goes on
+	/// after the parent heard that the work did not finish begins another piece of it,
+	/// and the parent hears how that ends, because it asked for it.
+	pub(super) fn assign(&self, turn: &MessageIdentifier, senders: &[MessageSender]) -> Option<Assignment> {
+		let parent = self.cache.details().parent.as_ref()?;
+		let last = self.assignments.last();
+		let is_of_parent = senders.iter().any(|sender| return sender.session == *parent);
 
-		let reported = self.report_marks.reported.clone();
-		let newest_asked = self.report_marks.asked.clone();
-		let waited = self.report_notes.waited.clone();
-		let content = self.cache.content();
-		let turns = &content.extras().turn_times;
+		if let Some(last) = last.filter(|last| return last.stage == Stage::Open) {
+			let goes_on = match senders {
+				[] => self.cache.facts().last_turn.as_ref().is_some_and(|ended| {
+					return ended.prompt == last.last_turn && ended.stop_reason != Some(StopReason::TurnEnded);
+				}),
+				_ => !is_of_parent || self.report_notes.waited,
+			};
 
-		// The parent heard of a turn that is missing here when the write of that turn failed before a crash. What is left
-		// is older.
-		let told = reported.map_or(0, |reported| {
-			return turns
-				.iter()
-				.rposition(|turn| return turn.prompt == reported)
-				.map_or(turns.len(), |position| return position + 1);
-		});
-
-		let mut asked: Vec<AskedTurn> = Vec::new();
-
-		for turn in turns.get(told..).unwrap_or_default() {
-			let writer = writer_of(content, &turn.prompt, &parent);
-			let is_asked = writer == Some(Writer::Parent) || newest_asked.as_ref() == Some(&turn.prompt);
-
-			let before = asked.last_mut().filter(|before| {
-				return match writer {
-					Some(Writer::Started) => true,
-					Some(Writer::Parent) => waited.contains(&before.last.prompt),
-					None => before.last.stop_reason != Some(StopReason::TurnEnded),
-				};
-			});
-
-			match before {
-				Some(before) => {
-					before.last = turn.clone();
-
-					if is_asked {
-						before.asked = turn.prompt.clone();
-					}
-				}
-				None if is_asked => {
-					asked.push(AskedTurn { first: turn.clone(), last: turn.clone(), asked: turn.prompt.clone() });
-				}
-				None => {}
+			if goes_on {
+				return Some(Assignment { last_turn: turn.clone(), ..last.clone() });
 			}
 		}
 
-		let running = turns.last().filter(|_| return content.turn().state != TurnState::Idle);
+		let resumed = !is_of_parent && last.is_some_and(|last| return last.stage == Stage::ToldUnfinished);
 
-		if asked
-			.last()
-			.zip(running)
-			.is_some_and(|(asked, running)| return asked.last.prompt == running.prompt)
-		{
-			asked.pop();
+		return (is_of_parent || resumed).then(|| return Assignment::new(turn.clone(), resumed));
+	}
+
+	/// Keeps `assignment` in the place of what was known of the same work, and of the
+	/// work that the parent heard of only the last.
+	pub(super) fn set_assignment(&mut self, assignment: Assignment) {
+		let known = self
+			.assignments
+			.iter_mut()
+			.find(|known| return known.first_turn == assignment.first_turn);
+
+		match known {
+			Some(known) => *known = assignment,
+			None => self.assignments.push(assignment),
 		}
 
-		return asked;
+		let last_heard = self.assignments.iter().rposition(|known| return known.stage != Stage::Open);
+		let mut position = 0..;
+
+		self.assignments.retain(|known| {
+			let is_last_heard = position.next() == last_heard;
+
+			return known.stage == Stage::Open || is_last_heard;
+		});
+	}
+
+	/// Marks all the work that the parent asked for as told. Returns what that changes.
+	fn close_work(&mut self) -> Vec<Assignment> {
+		let closed: Vec<_> = self
+			.assignments
+			.iter()
+			.filter(|work| return work.stage != Stage::Told)
+			.map(|work| return Assignment { stage: Stage::Told, ..work.clone() })
+			.collect();
+
+		for work in &closed {
+			self.set_assignment(work.clone());
+		}
+
+		return closed;
+	}
+
+	/// What the parent asked for and did not hear about, oldest first, as far as no turn
+	/// of it runs.
+	fn ended_work(&mut self) -> Vec<EndedWork> {
+		let content = self.cache.content();
+		let turns = &content.extras().turn_times;
+		let running = turns.last().filter(|_| return content.turn().state != TurnState::Idle);
+		let find = |prompt: &MessageIdentifier| return turns.iter().rfind(|turn| return turn.prompt == *prompt);
+
+		return self
+			.assignments
+			.iter()
+			.filter(|work| {
+				return work.stage == Stage::Open
+					&& running.is_none_or(|running| return running.prompt != work.last_turn);
+			})
+			.filter_map(|work| {
+				let last = find(&work.last_turn)?;
+				let started_at = find(&work.first_turn).unwrap_or(last).started_at;
+
+				return Some(EndedWork { assignment: work.clone(), turn: TurnTimes { started_at, ..last.clone() } });
+			})
+			.collect();
 	}
 }
 
 impl SessionRecord {
-	/// What the parent gets about each turn that it asked for and did not hear about.
+	/// What the parent gets about each piece of work that ended and that it did not hear
+	/// about.
 	fn reports(&self, state: &mut RecordState) -> Vec<Report> {
-		let turns = state.untold_turns();
+		let ended = state.ended_work();
 		let waits = self.expects_reports(state);
 		let details = state.cache.details().clone();
-		let reported = state.report_marks.reported.clone();
 		let stop = state.report_notes.stop.clone();
-		let resumed = state.report_notes.resumed.clone();
+
+		let heard = state
+			.assignments
+			.iter()
+			.rfind(|work| return work.stage != Stage::Open)
+			.map(|work| return work.last_turn.clone());
+
 		let content = state.cache.content();
 		let pause = content.queue().paused.clone().filter(|_| return waits);
-		let person_wrote = has_message_of_person(content, reported.as_ref());
+		let person_wrote = has_message_of_person(content, heard.as_ref());
 		let cost = content.extras().usage.cost.clone();
-		let last = turns.len().saturating_sub(1);
+		let last = ended.len().saturating_sub(1);
 
-		return turns
+		return ended
 			.into_iter()
 			.enumerate()
-			.map(|(index, AskedTurn { first, last: end, asked })| {
+			.map(|(index, EndedWork { assignment, turn })| {
 				let is_last = index == last;
-				let turn = TurnTimes { started_at: first.started_at, ..end };
 				let pause = pause.as_ref().filter(|_| return is_last);
 				let is_unfinished = turn.stop_reason != Some(StopReason::TurnEnded) || pause.is_some();
 
@@ -511,7 +512,7 @@ impl SessionRecord {
 					cost: cost.as_ref(),
 					error: error.map(|error| return error.message.as_str()),
 					person_wrote,
-					resumed: resumed.as_ref() == Some(&first.prompt),
+					resumed: assignment.resumed,
 					stopped_by,
 					missing: written.as_ref().map(|(_, missing)| return *missing),
 					pause,
@@ -523,6 +524,9 @@ impl SessionRecord {
 					None => line,
 				};
 
+				// The parent knows how what it stopped ended, and waits for no other end.
+				let is_final = !is_unfinished || matches!(stopped_by, Some(Stopper::Parent | Stopper::Above));
+
 				return Report {
 					session: details.identifier.clone(),
 					at: turn.ended_at.unwrap_or(turn.started_at),
@@ -532,8 +536,10 @@ impl SessionRecord {
 						stop_reason: turn.stop_reason,
 						cost: cost.clone(),
 					},
-					turn: asked,
-					is_unfinished: is_unfinished && !matches!(stopped_by, Some(Stopper::Parent | Stopper::Above)),
+					assignment: Assignment {
+						stage: if is_final { Stage::Told } else { Stage::ToldUnfinished },
+						..assignment
+					},
 					text,
 				};
 			})
@@ -541,25 +547,13 @@ impl SessionRecord {
 	}
 }
 
-/// Which session wrote the message `message`: `parent`, or one that this one
-/// started. Nothing for one of the person.
-fn writer_of(content: &SessionContent, message: &MessageIdentifier, parent: &SessionIdentifier) -> Option<Writer> {
-	let Some(TranscriptEntry::Message(message)) = content.entries_from(message).first() else {
-		return None;
-	};
-
-	if message.senders.is_empty() {
-		return None;
-	}
-
-	let is_from_parent = message.senders.iter().any(|sender| return sender.session == *parent);
-
-	return Some(if is_from_parent { Writer::Parent } else { Writer::Started });
-}
-
 /// Whether the person wrote to the session after the turn of `after`, or ever.
 fn has_message_of_person(content: &SessionContent, after: Option<&MessageIdentifier>) -> bool {
-	let entries = after.map_or_else(|| return content.transcript(), |after| return content.entries_from(after));
+	let entries = after.map_or_else(
+		|| return content.transcript(),
+		// The message of the turn itself is no news.
+		|after| return content.entries_from(after).get(1..).unwrap_or_default(),
+	);
 
 	return messages(entries).any(|message| return message.role == MessageRole::User && message.senders.is_empty());
 }

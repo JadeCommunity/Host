@@ -10,8 +10,8 @@ use super::thought::time_piece;
 use super::title::is_blank;
 use super::title::title_for;
 use crate::session_store::Ask;
+use crate::session_store::Assignment;
 use crate::session_store::Besides;
-use crate::session_store::ReportMarks;
 use crate::session_store::Requests;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
@@ -132,8 +132,9 @@ struct RecordState {
 	/// Whether the person deleted the session.
 	standing: Standing,
 
-	/// What the parent of the session heard of it.
-	report_marks: ReportMarks,
+	/// The work that the parent of the session waits for, and the last that it heard
+	/// of, oldest first.
+	assignments: Vec<Assignment>,
 
 	report_notes: ReportNotes,
 
@@ -166,15 +167,15 @@ struct TurnStart<'a> {
 	/// Who wrote the blocks, when no person did.
 	senders: Vec<MessageSender>,
 
-	/// The sessions whose reports the message has, each with the last turn that it
-	/// tells about.
-	reported: &'a [(SessionIdentifier, MessageIdentifier)],
+	/// The sessions whose reports the message has, each with the work that it tells
+	/// about.
+	told: &'a [(SessionIdentifier, Assignment)],
 }
 
 impl TurnStart<'_> {
 	/// A turn that a text of the person starts.
 	const fn new(message: MessageIdentifier, content: Vec<ContentBlock>) -> Self {
-		return Self { message, content, images: &[], senders: Vec::new(), reported: &[] };
+		return Self { message, content, images: &[], senders: Vec::new(), told: &[] };
 	}
 }
 
@@ -226,7 +227,7 @@ impl SessionRecord {
 			)
 			.watched_by(watcher(record));
 
-			return Self::from_cache(cache, plugin, folder, topic, pick, ReportMarks::default(), storage);
+			return Self::from_cache(cache, plugin, folder, topic, pick, Vec::new(), storage);
 		});
 	}
 
@@ -245,9 +246,9 @@ impl SessionRecord {
 			)
 			.watched_by(watcher(record));
 
-			let StoredSession { plugin, folder, report_marks, .. } = stored;
+			let StoredSession { plugin, folder, assignments, .. } = stored;
 
-			return Self::from_cache(cache, plugin, folder, topic, SessionPick::default(), report_marks, storage);
+			return Self::from_cache(cache, plugin, folder, topic, SessionPick::default(), assignments, storage);
 		});
 	}
 
@@ -677,7 +678,7 @@ impl SessionRecord {
 		folder: PathBuf,
 		topic: Topic,
 		pick: SessionPick,
-		report_marks: ReportMarks,
+		assignments: Vec<Assignment>,
 		storage: &Storage,
 	) -> Self {
 		return Self {
@@ -697,7 +698,7 @@ impl SessionRecord {
 				releases_agent: false,
 				ended_turn: false,
 				standing: Standing::Kept,
-				report_marks,
+				assignments,
 				report_notes: ReportNotes::default(),
 				wakes: 0,
 			}),
@@ -765,23 +766,14 @@ impl SessionRecord {
 	/// the queue. All of it is one write, so a host that crashes leaves them
 	/// waiting, or in the transcript with a turn that was interrupted.
 	fn start_turn(&self, state: &mut RecordState, start: TurnStart<'_>) {
-		let TurnStart { message, content, images, senders, reported } = start;
+		let TurnStart { message, content, images, senders, told } = start;
 
 		let pause_ends = self.pause_ends_with(state, &message);
 		let details = state.cache.details();
 		let title = title_for(details, &content);
 		let times = TurnTimes { prompt: message.clone(), started_at: now(), ended_at: None, stop_reason: None };
 
-		// The parent heard last that the session did not finish. Whoever goes on with it now, the parent hears how that ends,
-		// because it asked for the work.
-		let is_of_parent = details
-			.parent
-			.as_ref()
-			.is_some_and(|parent| return senders.iter().any(|sender| return sender.session == *parent));
-
-		let resumes = state.report_notes.told_unfinished && !is_of_parent;
-		let asked = is_of_parent || resumes;
-
+		let assigned = state.assign(&message, &senders);
 		let is_of_person = senders.is_empty();
 		let is_wake = senders.iter().any(|sender| return sender.purpose != SenderPurpose::Brief);
 
@@ -808,21 +800,17 @@ impl SessionRecord {
 
 		if comes_back {
 			// A person who writes wants the session back, and a report only finishes what they settled.
-			let keeps_mark = !reported.is_empty();
+			let keeps_mark = !told.is_empty();
 
 			updates.push(self.state_update(details, SessionState::Working, keeps_mark));
 		}
 
-		let asked_turn = asked.then_some(&message);
-
 		state
 			.cache
-			.publish_together(&updates, Besides { images, asked_turn, reported_turns: reported });
+			.publish_together(&updates, Besides { images, assigned: assigned.as_ref(), told });
 
-		if asked {
-			state.report_notes.resumed = resumes.then(|| return message.clone());
-			state.report_notes.told_unfinished = false;
-			state.report_marks.asked = Some(message);
+		if let Some(assigned) = assigned {
+			state.set_assignment(assigned);
 		}
 
 		state.releases_agent = false;

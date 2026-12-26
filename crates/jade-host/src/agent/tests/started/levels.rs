@@ -327,9 +327,10 @@ async fn a_tree_that_grows_without_an_end_stops() {
 	database
 		.execute_batch(&format!(
 			"CREATE TEMP TABLE copies AS SELECT * FROM sessions WHERE identifier = '{started}';
-			UPDATE copies SET asked_turn = 'asked';
 			WITH RECURSIVE numbers (number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 100)
-			INSERT INTO sessions SELECT 'copy-' || number AS identifier, {} FROM copies, numbers;",
+			INSERT INTO sessions SELECT 'copy-' || number AS identifier, {} FROM copies, numbers;
+			INSERT INTO assignments (session, first_turn, last_turn, resumed, stage)
+			SELECT identifier, 'asked', 'asked', FALSE, 'open' FROM sessions WHERE identifier LIKE 'copy-%';",
 			columns_after_the_first(&database)
 		))
 		.expect("the sessions are written");

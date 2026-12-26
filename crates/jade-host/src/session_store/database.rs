@@ -1,3 +1,9 @@
+use super::assignments::ASSIGNMENTS_SCHEMA;
+use super::assignments::Assignment;
+use super::assignments::read_assignments;
+use super::assignments::read_reports;
+use super::assignments::write_assigned;
+use super::assignments::write_told;
 use super::backup;
 use super::cache::SessionFacts;
 use super::error::StoreError;
@@ -12,7 +18,6 @@ use super::queue::decode_prompt;
 use super::queue::read_queue;
 use super::reports::REPORTS_MIGRATION;
 use super::reports::ReportMarks;
-use super::reports::read_reports;
 use super::reports::write_marks;
 use super::requests::Ask;
 use crate::socket::DEFAULT_RETENTION;
@@ -36,6 +41,7 @@ use rusqlite::OptionalExtension;
 use rusqlite::Params;
 use rusqlite::Row;
 use rusqlite::params;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -55,7 +61,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
 /// all of them. They are one transaction, so a database has the version of the
 /// host before or that of this one, and none in between.
-const MIGRATIONS: [&str; 12] = [
+const MIGRATIONS: [&str; 13] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -68,6 +74,7 @@ const MIGRATIONS: [&str; 12] = [
 	SENDERS_MIGRATION,
 	REPORTS_MIGRATION,
 	MARKS_MIGRATION,
+	ASSIGNMENTS_SCHEMA,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -199,8 +206,11 @@ pub struct StoredSession {
 	/// The sequence number of the newest update of the session's topic, or 0.
 	pub sequence: u64,
 
-	/// What the parent of the session heard of it.
+	/// What the parent of the session heard of it, as the marks of T-0200 say it.
 	pub report_marks: ReportMarks,
+
+	/// The work that its parent waits for, and the last that it heard of, oldest first.
+	pub assignments: Vec<Assignment>,
 
 	/// What an overview shows of the session. Only read for one that another session
 	/// started, because no other is in an overview.
@@ -250,12 +260,11 @@ pub struct StoreChange<'a> {
 	/// The queue of the session, when it changed.
 	pub queue: Option<SavedQueue<'a>>,
 
-	/// The turn that starts because the parent asked for it, by its prompt.
-	pub asked_turn: Option<&'a MessageIdentifier>,
+	/// The work of the parent that turns of the session belong to.
+	pub assigned: &'a [Assignment],
 
-	/// The sessions whose parent heard about a turn, each with its prompt. They
-	/// are others than the session of the write, which is mostly their parent.
-	pub reported_turns: &'a [(SessionIdentifier, MessageIdentifier)],
+	/// What the session heard of the work of those that it started.
+	pub told: &'a [(SessionIdentifier, Assignment)],
 }
 
 /// The parts of a cache that changed since it was saved, and the sequence
@@ -319,6 +328,8 @@ impl SessionStore {
 	pub fn sessions(&self) -> Result<Vec<StoredSession>, StoreError> {
 		let connection = self.lock();
 
+		let mut assignments = read_assignments(&connection)?;
+
 		let sessions = connection
 			.prepare(
 				"SELECT
@@ -327,7 +338,8 @@ impl SessionStore {
 					EXISTS (SELECT 1 FROM queued_prompts WHERE queued_prompts.session = sessions.identifier)
 						OR EXISTS (
 							SELECT 1 FROM sessions AS started
-							WHERE started.parent = sessions.identifier AND started.asked_turn IS NOT started.reported_turn
+							JOIN assignments ON assignments.session = started.identifier
+							WHERE started.parent = sessions.identifier AND assignments.stage = 'open'
 						) AS has_queue,
 					CASE WHEN parent IS NOT NULL THEN (
 						SELECT json_extract(extras, '$.usage.cost') FROM caches WHERE caches.session = sessions.identifier
@@ -342,7 +354,7 @@ impl SessionStore {
 				FROM sessions
 				ORDER BY created_at, identifier",
 			)?
-			.query_and_then([], read_session)?
+			.query_and_then([], |row| return read_session(row, &mut assignments))?
 			.collect();
 
 		drop(connection);
@@ -596,7 +608,9 @@ impl SessionStore {
 			queue.write(&transaction, session)?;
 		}
 
-		write_marks(&transaction, session, change.asked_turn, change.reported_turns)?;
+		write_assigned(&transaction, session, change.assigned)?;
+		write_told(&transaction, change.told)?;
+		write_marks(&transaction, session, change.assigned, change.told)?;
 
 		if let Some((sequence, _)) = change.updates.last() {
 			let retention = u64::try_from(self.retention).unwrap_or(u64::MAX);
@@ -711,8 +725,12 @@ fn read_facts(row: &Row<'_>) -> Result<SessionFacts, StoreError> {
 	return Ok(SessionFacts { cost: cost.as_deref().map(serde_json::from_str).transpose()?, last_turn });
 }
 
-/// The session that a row of the query of `SessionStore::sessions` holds.
-fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
+/// The session that a row of the query of `SessionStore::sessions` holds, with its
+/// work of `assignments`.
+fn read_session(
+	row: &Row<'_>,
+	assignments: &mut HashMap<SessionIdentifier, Vec<Assignment>>,
+) -> Result<StoredSession, StoreError> {
 	let folder: Vec<u8> = row.get("folder")?;
 	let error: Option<String> = row.get("error")?;
 
@@ -739,6 +757,7 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 	};
 
 	return Ok(StoredSession {
+		assignments: assignments.remove(&details.identifier).unwrap_or_default(),
 		details,
 		plugin: row.get("plugin")?,
 		folder: PathBuf::from(OsStr::from_bytes(&folder)),

@@ -1,3 +1,4 @@
+use super::assignments::Assignment;
 use super::database::SavedCache;
 use super::database::SessionStore;
 use super::database::StoreChange;
@@ -108,12 +109,11 @@ struct Unsaved {
 	/// The images of prompts that the person removed.
 	dropped_images: BTreeSet<ImageIdentifier>,
 
-	/// The last turn that the parent asked for, by its prompt.
-	asked_turn: Option<MessageIdentifier>,
+	/// The work of the parent that turns belong to, oldest first.
+	assigned: Vec<Assignment>,
 
-	/// The turns of started sessions that this one heard about, oldest first, so
-	/// that the last one of a session stays.
-	reported_turns: Vec<(SessionIdentifier, MessageIdentifier)>,
+	/// What this session heard of the work of those that it started, oldest first.
+	told: Vec<(SessionIdentifier, Assignment)>,
 }
 
 impl Unsaved {
@@ -165,13 +165,12 @@ pub struct Besides<'a> {
 	/// The images that the updates name.
 	pub images: &'a [StoredImage],
 
-	/// The turn that starts because the parent of the session asked for it, by its
-	/// prompt.
-	pub asked_turn: Option<&'a MessageIdentifier>,
+	/// The work of the parent that the turn that starts belongs to.
+	pub assigned: Option<&'a Assignment>,
 
-	/// The started sessions whose reports the updates have, each with the last
-	/// turn that they tell about.
-	pub reported_turns: &'a [(SessionIdentifier, MessageIdentifier)],
+	/// The started sessions whose reports the updates have, each with the work that
+	/// they tell about.
+	pub told: &'a [(SessionIdentifier, Assignment)],
 }
 
 /// An update that the topic has, and what it changed.
@@ -199,6 +198,7 @@ impl SessionCache {
 			folder: folder.to_path_buf(),
 			sequence: 0,
 			report_marks: ReportMarks::default(),
+			assignments: Vec::new(),
 			facts: SessionFacts::default(),
 		};
 
@@ -434,15 +434,15 @@ impl SessionCache {
 		}));
 	}
 
-	/// Saves that this session does not want to hear about the turns of `started`,
-	/// one that it started, up to `turn`.
-	pub fn save_reported(&mut self, started: SessionIdentifier, turn: MessageIdentifier) {
-		self.unsaved.reported_turns.push((started, turn));
+	/// Saves what this session heard of the work of others, or that it does not want to
+	/// hear of it.
+	pub fn save_told(&mut self, told: impl IntoIterator<Item = (SessionIdentifier, Assignment)>) {
+		self.unsaved.told.extend(told);
 
-		let change = StoreChange { reported_turns: &self.unsaved.reported_turns, ..StoreChange::default() };
+		let change = StoreChange { told: &self.unsaved.told, ..StoreChange::default() };
 
 		match self.store.write(&self.details.identifier, &change) {
-			Ok(()) => self.unsaved.reported_turns.clear(),
+			Ok(()) => self.unsaved.told.clear(),
 			Err(error) => self.report(&error),
 		}
 	}
@@ -467,11 +467,8 @@ impl SessionCache {
 			self.unsaved.streaming = streaming.cloned();
 		}
 
-		if let Some(turn) = besides.asked_turn {
-			self.unsaved.asked_turn = Some(turn.clone());
-		}
-
-		self.unsaved.reported_turns.extend_from_slice(besides.reported_turns);
+		self.unsaved.assigned.extend(besides.assigned.cloned());
+		self.unsaved.told.extend_from_slice(besides.told);
 
 		let sequence = published.last().map_or_default(|published| return published.sequence);
 
@@ -500,8 +497,8 @@ impl SessionCache {
 				.as_ref()
 				.map_or_default(|content| return asks_at(content, &requests)),
 			images: besides.images,
-			asked_turn: self.unsaved.asked_turn.as_ref(),
-			reported_turns: &self.unsaved.reported_turns,
+			assigned: &self.unsaved.assigned,
+			told: &self.unsaved.told,
 			queue: self.content.as_ref().and_then(|content| return self.unsaved.queue(content)),
 		};
 
@@ -511,8 +508,8 @@ impl SessionCache {
 				self.unsaved.queue = false;
 				self.unsaved.queued_prompts.clear();
 				self.unsaved.dropped_images.clear();
-				self.unsaved.asked_turn = None;
-				self.unsaved.reported_turns.clear();
+				self.unsaved.assigned.clear();
+				self.unsaved.told.clear();
 
 				if saves_cache {
 					self.unsaved.entries.clear();

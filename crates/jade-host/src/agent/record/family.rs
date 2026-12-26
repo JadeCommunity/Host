@@ -197,7 +197,7 @@ impl SessionRecord {
 	fn is_awaited(&self) -> bool {
 		let state = self.lock();
 
-		if state.report_marks.is_open() {
+		if state.has_open_work() {
 			return true;
 		}
 
