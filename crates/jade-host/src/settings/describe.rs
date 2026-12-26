@@ -142,7 +142,7 @@ fn control(setting: &Setting, value: &SettingValue) -> Option<SettingControl> {
 	return Some(control);
 }
 
-/// Why the value that the file sets, or that the profile keeps, for `key` is
+/// Why the value that the file sets, or that the host keeps, for `key` is
 /// not valid.
 fn problem(settings: &PluginSettings, key: &str) -> Option<String> {
 	return settings.problems().iter().find_map(|problem| {

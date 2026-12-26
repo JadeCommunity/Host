@@ -1,7 +1,7 @@
 //! The scenarios of T-0081, over the socket, with the driver of the tests.
 
+use super::AllSettings;
 use super::HostSettings;
-use super::ProfileSettings;
 use super::add_setting_methods;
 use crate::agent::ListingOptions;
 use crate::agent::tests::support::Client;
@@ -16,7 +16,6 @@ use crate::session_store::SessionStore;
 use crate::socket::Router;
 use crate::socket::Server;
 use crate::socket::UnixSocketListener;
-use crate::state::DEFAULT_PROFILE;
 use crate::state::StateDirectory;
 use crate::test_support::build_test_component;
 use crate::test_support::environment;
@@ -133,11 +132,11 @@ impl Fixture {
 		return Client::connect(&self.served.socket, None).await;
 	}
 
-	/// The session database of the profile, which the host also has open.
+	/// The session database, which the host also has open.
 	fn store(&self) -> SessionStore {
 		let state = StateDirectory::open(self.directory.path().join("s")).expect("the state directory");
 
-		return SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store");
+		return SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store");
 	}
 }
 
@@ -148,12 +147,11 @@ impl Drop for Fixture {
 }
 
 /// Loads the plugins of `root` with their settings from `configuration` and
-/// from the profile's database, detects the agents, and serves the methods of
+/// from the database, detects the agents, and serves the methods of
 /// the settings and of the agents, as `jade serve` does.
 async fn serve(root: &Path, configuration: &Configuration) -> Served {
 	let state = StateDirectory::open(root.join("s")).expect("the state directory");
-	let store =
-		Arc::new(SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store"));
+	let store = Arc::new(SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store"));
 
 	let mut plugins =
 		PluginHost::load(&root.join("plugins"), PluginLimits::default(), environment()).expect("the plugins load");
@@ -171,7 +169,7 @@ async fn serve(root: &Path, configuration: &Configuration) -> Served {
 		&store.plugin_settings(HOST_SETTINGS).expect("the stored settings read"),
 	);
 
-	let settings = ProfileSettings::new(
+	let settings = AllSettings::new(
 		Arc::clone(&plugins),
 		configuration.plugins.clone(),
 		Arc::clone(&host),
@@ -449,7 +447,7 @@ async fn settings_with_a_program_that_is_not_there_show_the_agent_as_missing_unt
 }
 
 #[tokio::test]
-async fn settings_that_the_profile_keeps_and_no_longer_pass_their_check_show_the_default_and_the_problem() {
+async fn settings_that_the_host_keeps_and_no_longer_pass_their_check_show_the_default_and_the_problem() {
 	let mut fixture = Fixture::new("[plugins.driver.settings]\nmodel = 3\n").await;
 
 	let store = fixture.store();

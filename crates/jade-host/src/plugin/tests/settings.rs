@@ -88,13 +88,13 @@ fn launch(body: &str, file: &str) -> AgentLaunch {
 	return AgentLaunch::new(&manifest.agents[0], &settings.standard(), &[], &BTreeMap::new());
 }
 
-/// Resolves the settings of `body` with `file` and with `profile`, the TOML of
-/// the values that the profile keeps.
-fn resolve_with_profile(body: &str, file: &str, profile: &str) -> PluginSettings {
+/// Resolves the settings of `body` with `file` and with `stored`, the TOML of
+/// the values that the host keeps.
+fn resolve_with_stored(body: &str, file: &str, stored: &str) -> PluginSettings {
 	let configuration = Configuration::parse(file).expect("a valid configuration");
-	let profile: BTreeMap<String, toml::Value> = toml::from_str(profile).expect("valid values");
+	let stored: BTreeMap<String, toml::Value> = toml::from_str(stored).expect("valid values");
 
-	return PluginSettings::resolve(&manifest(body), configuration.plugins.get("my-plugin"), Some(&profile));
+	return PluginSettings::resolve(&manifest(body), configuration.plugins.get("my-plugin"), Some(&stored));
 }
 
 /// The value of the setting `key`.
@@ -433,8 +433,8 @@ fn value_from_the_file_that_is_not_valid_keeps_the_file_as_its_source_with_the_d
 }
 
 #[test]
-fn value_that_the_profile_keeps_has_the_profile_as_its_source() {
-	let settings = resolve_with_profile(&format!("{VERBOSE}{AGENT}"), "", "verbose = true\nprogram = \"/bin/sh\"\n");
+fn value_that_the_host_keeps_has_the_profile_as_its_source() {
+	let settings = resolve_with_stored(&format!("{VERBOSE}{AGENT}"), "", "verbose = true\nprogram = \"/bin/sh\"\n");
 
 	assert_eq!(
 		keys_and_sources(&settings),
@@ -452,16 +452,16 @@ fn value_that_the_profile_keeps_has_the_profile_as_its_source() {
 }
 
 #[test]
-fn value_from_the_file_wins_over_the_one_that_the_profile_keeps() {
-	let settings = resolve_with_profile(VERBOSE, "[plugins.my-plugin.settings]\nverbose = false\n", "verbose = true\n");
+fn value_from_the_file_wins_over_the_one_that_the_host_keeps() {
+	let settings = resolve_with_stored(VERBOSE, "[plugins.my-plugin.settings]\nverbose = false\n", "verbose = true\n");
 
 	assert_eq!(keys_and_sources(&settings), [("verbose", SettingSource::File)]);
 	assert_eq!(value(&settings, "verbose"), Some(&SettingValue::Boolean(false)));
 }
 
 #[test]
-fn value_that_the_profile_keeps_and_that_is_no_longer_valid_takes_the_default_and_is_a_problem() {
-	let settings = resolve_with_profile(LIMIT, "", "limit = 50\n");
+fn value_that_the_host_keeps_and_that_is_no_longer_valid_takes_the_default_and_is_a_problem() {
+	let settings = resolve_with_stored(LIMIT, "", "limit = 50\n");
 
 	let message = settings.problems()[0].to_string();
 
@@ -471,12 +471,12 @@ fn value_that_the_profile_keeps_and_that_is_no_longer_valid_takes_the_default_an
 		matches!(&settings.problems()[0], SettingsProblem::InvalidStoredValue { plugin, key, .. } if plugin == "my-plugin" && key == "limit")
 	);
 
-	assert!(message.contains("the profile keeps") && message.contains("above the maximum 10"), "{message}");
+	assert!(message.contains("the host keeps") && message.contains("above the maximum 10"), "{message}");
 }
 
 #[test]
-fn value_that_the_profile_keeps_for_a_key_the_plugin_does_not_have_is_left_alone() {
-	let settings = resolve_with_profile(VERBOSE, "", "removed = 3\n");
+fn value_that_the_host_keeps_for_a_key_the_plugin_does_not_have_is_left_alone() {
+	let settings = resolve_with_stored(VERBOSE, "", "removed = 3\n");
 
 	assert_eq!(keys_and_sources(&settings), [("verbose", SettingSource::Default)]);
 	assert_eq!(settings.problems(), []);
@@ -623,7 +623,7 @@ fn host_reports_settings_for_a_plugin_that_is_not_loaded_and_keeps_running() {
 }
 
 #[test]
-fn host_reports_a_value_that_the_profile_keeps_and_that_is_not_valid() {
+fn host_reports_a_value_that_the_host_keeps_and_that_is_not_valid() {
 	let plugins = Plugins::new();
 	plugins.add("my-plugin", &format!("{HEADER}{LIMIT}"));
 

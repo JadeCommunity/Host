@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Something in the configuration file, or in the values that the profile
-/// keeps, that the host cannot use.
+/// Something in the configuration file, or in the values that
+/// clients set, that the host cannot use.
 ///
 /// The host keeps running, the setting takes its default, and the problem
 /// goes to the host's status (D-0085).
@@ -43,11 +43,11 @@ pub enum SettingsProblem {
 	#[error("the setting {key} of the plugin {plugin} takes its default, because its value is not valid: {reason}")]
 	InvalidValue { plugin: String, key: String, reason: String },
 
-	/// The value that the profile keeps for a setting no longer passes its
+	/// The value that the host keeps for a setting no longer passes its
 	/// check, as when a new version of the plugin changed the setting, so the
 	/// setting takes its default.
 	#[error(
-		"the setting {key} of the plugin {plugin} takes its default, because the value that the profile keeps is not \
+		"the setting {key} of the plugin {plugin} takes its default, because the value that the host keeps is not \
 		 valid: {reason}"
 	)]
 	InvalidStoredValue { plugin: String, key: String, reason: String },
@@ -81,8 +81,8 @@ pub struct SettingEntry {
 /// The settings of one plugin, each with its value.
 ///
 /// The declared settings come first, then the standard settings of its agent.
-/// A value comes from the configuration file, or else from the profile, or
-/// else it is the default.
+/// A value comes from the configuration file, or else from what a client
+/// set, or else it is the default.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginSettings {
 	entries: Vec<SettingEntry>,
@@ -97,24 +97,24 @@ impl PluginSettings {
 	}
 
 	/// Gives each setting of `manifest` its value: the one of `configuration`,
-	/// the file, which wins (D-0085), or else the one of `profile`, the values
-	/// that the profile keeps (D-0102), or else its default. A value that is not
+	/// the file, which wins (D-0085), or else the one of `stored`, the values
+	/// that the host keeps (D-0102), or else its default. A value that is not
 	/// valid leaves the default in its place, and goes to
 	/// [`problems`](Self::problems).
 	///
 	/// A plugin with exactly one agent has the standard settings of D-0085
-	/// after the ones it declares. A value that the profile keeps for a key
+	/// after the ones it declares. A value that the host keeps for a key
 	/// that the plugin no longer has is left alone, so a later version of the
 	/// plugin that has the key again finds it.
 	#[must_use]
 	pub fn resolve(
 		manifest: &Manifest,
 		configuration: Option<&PluginConfiguration>,
-		profile: Option<&BTreeMap<String, toml::Value>>,
+		stored: Option<&BTreeMap<String, toml::Value>>,
 	) -> Self {
 		let empty = BTreeMap::new();
 		let file = configuration.map_or(&empty, |configuration| return &configuration.settings);
-		let profile = profile.unwrap_or(&empty);
+		let stored = stored.unwrap_or(&empty);
 
 		let standard = match manifest.agents.as_slice() {
 			[agent] => standard_settings(agent),
@@ -123,7 +123,7 @@ impl PluginSettings {
 
 		let settings: Vec<Setting> = manifest.settings.iter().cloned().chain(standard).collect();
 
-		return Self::resolve_all(&manifest.identifier, manifest.agents.len(), settings, file, profile);
+		return Self::resolve_all(&manifest.identifier, manifest.agents.len(), settings, file, stored);
 	}
 
 	/// Gives each one of `settings` its value, as [`resolve`](Self::resolve) does
@@ -133,13 +133,13 @@ impl PluginSettings {
 		agents: usize,
 		settings: Vec<Setting>,
 		file: &BTreeMap<String, toml::Value>,
-		profile: &BTreeMap<String, toml::Value>,
+		stored: &BTreeMap<String, toml::Value>,
 	) -> Self {
 		let mut problems = Vec::new();
 		let mut entries = Vec::with_capacity(settings.len());
 
 		for setting in settings {
-			let (supplied, source) = match (file.get(&setting.key), profile.get(&setting.key)) {
+			let (supplied, source) = match (file.get(&setting.key), stored.get(&setting.key)) {
 				(Some(value), _) => (value, SettingSource::File),
 				(None, Some(value)) => (value, SettingSource::Profile),
 				(None, None) => {

@@ -1,7 +1,7 @@
-//! The projects of a profile (D-0045): folders that a person added, which
+//! The projects (D-0045): folders that a person added, which
 //! every session belongs to.
 //!
-//! [`Projects`] keeps them in the profile's session database (T-0011) and
+//! [`Projects`] keeps them in the session database (T-0011) and
 //! serves the topic `projects`, and [`add_project_methods`] serves the
 //! methods on the socket.
 

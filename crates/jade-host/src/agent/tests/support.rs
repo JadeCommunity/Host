@@ -21,7 +21,6 @@ use crate::settings::HostSettings;
 use crate::socket::Router;
 use crate::socket::Server;
 use crate::socket::UnixSocketListener;
-use crate::state::DEFAULT_PROFILE;
 use crate::state::StateDirectory;
 use crate::test_support::build_test_component;
 use crate::test_support::build_test_program;
@@ -353,8 +352,7 @@ fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: 
 	assert!(plugins.failures().is_empty(), "{:?}", plugins.failures());
 
 	let state = StateDirectory::open(root.join("s")).expect("the state directory");
-	let store =
-		Arc::new(SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store"));
+	let store = Arc::new(SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store"));
 
 	// The projects are named after their folders, and the host that restarts
 	// finds them in the database.
@@ -393,7 +391,7 @@ fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: 
 
 	let sessions = Sessions::new(
 		AgentRuntime { plugins, environment, statuses: statuses.clone(), access: Some(access) },
-		state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
+		state.session_folders().expect("the folder of the data"),
 		options,
 		Arc::clone(&settings),
 		store,

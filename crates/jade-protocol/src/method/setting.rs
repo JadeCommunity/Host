@@ -40,8 +40,7 @@ pub struct SettingListResult {
 }
 
 /// `setting/set`: changes the value of a setting of a plugin, which the host
-/// keeps for the profile, or resets it to its default, and returns the
-/// settings of the plugin (T-0081).
+/// keeps, or resets it to its default, and returns the settings of the plugin (T-0081).
 ///
 /// The value reaches the next start of the agent and the next detection.
 /// Sessions that run keep the values they started with (D-0085). A value of the

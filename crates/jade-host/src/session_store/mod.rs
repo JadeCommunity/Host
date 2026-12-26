@@ -1,6 +1,6 @@
-//! The session store (D-0041): the index of the sessions of a profile, and a
+//! The session store (D-0041): the index of the sessions, and a
 //! cache of each transcript with the log of its recent updates, in one SQLite
-//! database in the folder of the profile (D-0036).
+//! database.
 //!
 //! The agent's own history is the source of a transcript (D-0041), and
 //! reading it waits for a later milestone (D-0086). Until then the cache is
@@ -17,7 +17,7 @@
 //! one by itself (T-0022). So are the prompts that wait in the queue of a session
 //! (T-0021), and which turns of a session its parent heard about (T-0200).
 //!
-//! The projects of the profile (D-0045) are in the same database, with
+//! The projects (D-0045) are in the same database, with
 //! methods of [`SessionStore`] in `projects`, and so are the values of plugin
 //! settings that a client set (D-0102), with methods in `settings`.
 //!

@@ -20,7 +20,7 @@ const STARTED_AT_ONCE: &str = "sessions.started_at_once";
 const WAKES_IN_A_ROW: &str = "sessions.wakes_in_a_row";
 
 /// The settings of the host itself (T-0200). A value of the configuration file
-/// wins over the one that a client set, which the database of the profile keeps,
+/// wins over the one that a client set, which the database keeps,
 /// as for the settings of a plugin.
 pub struct HostSettings {
 	/// The values of the configuration file, by key.
@@ -31,7 +31,7 @@ pub struct HostSettings {
 
 impl HostSettings {
 	/// The settings with the values of `configuration`, or else of `stored`, those
-	/// that the profile keeps for [`HOST_SETTINGS`].
+	/// that the host keeps for [`HOST_SETTINGS`].
 	#[must_use]
 	pub fn new(configuration: &SessionsConfiguration, stored: &BTreeMap<String, toml::Value>) -> Arc<Self> {
 		let file = [(STARTED_AT_ONCE, configuration.started_at_once), (WAKES_IN_A_ROW, configuration.wakes_in_a_row)]
@@ -72,7 +72,7 @@ impl HostSettings {
 		return Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner));
 	}
 
-	/// Takes the values that the profile keeps now.
+	/// Takes the values that the host keeps now.
 	pub(crate) fn update(&self, stored: &BTreeMap<String, toml::Value>) {
 		let settings = Arc::new(resolve(&self.file, stored));
 

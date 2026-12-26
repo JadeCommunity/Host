@@ -32,9 +32,9 @@ use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
-/// The settings of the plugins of a profile (D-0102): the values that the
+/// The settings of the plugins and of the host (D-0102): the values that the
 /// configuration file sets, which win, and the ones that clients set, which
-/// the profile's database keeps.
+/// the database keeps.
 ///
 /// Each plugin holds its settings as they are now (see `Plugin::settings`).
 /// A change writes the database, resolves the settings of the plugin again
@@ -42,7 +42,7 @@ use std::sync::Weak;
 /// A subscription that gives no sequence number starts with a snapshot of
 /// every plugin. The sequence numbers live in memory, so they start again with
 /// the host (D-0081).
-pub struct ProfileSettings {
+pub struct AllSettings {
 	plugins: Arc<PluginHost>,
 
 	/// What the configuration file says about each plugin, by identifier.
@@ -67,10 +67,10 @@ enum Owner<'a> {
 	Host(&'a HostSettings),
 }
 
-impl ProfileSettings {
+impl AllSettings {
 	/// The settings of the plugins of `plugins`, whose configuration file
-	/// says `file` about each one, by identifier, and whose profile keeps its
-	/// values in `store`. `host` has those of the host itself. A change of a plugin
+	/// says `file` about each one, by identifier, with the values that
+	/// clients set in `store`. `host` has those of the host itself. A change of a plugin
 	/// detects the agents of `statuses` again.
 	///
 	/// The plugins already have their settings (see `PluginHost::configure`).
@@ -114,7 +114,7 @@ impl ProfileSettings {
 	}
 
 	/// Keeps the value of `parameters` for its setting, or forgets the value
-	/// that the profile kept when it gives none, and returns the settings of
+	/// that the host kept when it gives none, and returns the settings of
 	/// the plugin. The next call of the plugin reads the new value, and the
 	/// host detects the agents again in the background. A value of the host holds
 	/// at once.

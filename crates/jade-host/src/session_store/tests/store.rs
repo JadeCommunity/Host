@@ -360,7 +360,7 @@ fn a_database_of_version_4_gains_the_settings() {
 }
 
 #[test]
-fn settings_that_the_profile_keeps_survive_a_new_store_on_the_same_file() {
+fn settings_that_the_host_keeps_survive_a_new_store_on_the_same_file() {
 	let directory = tempfile::tempdir().expect("a temporary folder");
 	let path = directory.path().join("sessions.sqlite");
 

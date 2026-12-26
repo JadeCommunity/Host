@@ -1,4 +1,4 @@
-use super::profile::ProfileSettings;
+use super::all::AllSettings;
 use crate::socket::Router;
 use crate::socket::add_method;
 use jade_protocol::SETTINGS_TOPIC;
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// Adds `setting/list`, `setting/set` and the topic `settings` to `router`.
 #[must_use]
-pub fn add_setting_methods(router: Router, settings: &Arc<ProfileSettings>) -> Router {
+pub fn add_setting_methods(router: Router, settings: &Arc<AllSettings>) -> Router {
 	let router = add_method::<SettingList, _, _, _, _>(router, settings, |settings, _| {
 		return async move { return Ok::<_, NoError>(settings.list()) };
 	});

@@ -45,7 +45,6 @@ use jade_host::settings::HostSettings;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
-use jade_host::state::DEFAULT_PROFILE;
 use jade_host::state::StateDirectory;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentModel;
@@ -794,7 +793,7 @@ impl Host {
 		.expect("the default plugins load");
 
 		let state = StateDirectory::open(directory.path().join("state")).expect("the state directory");
-		let store = SessionStore::open(&state.profile(DEFAULT_PROFILE).join(DATABASE_FILE_NAME)).expect("the store");
+		let store = SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store");
 
 		let identifier = ProjectIdentifier::new("real");
 
@@ -819,7 +818,7 @@ impl Host {
 
 		let sessions = Sessions::new(
 			AgentRuntime { plugins, environment, statuses: statuses.clone(), access: None },
-			state.session_folders(DEFAULT_PROFILE).expect("the folder of the profile"),
+			state.session_folders().expect("the folder of the data"),
 			SessionOptions::default(),
 			HostSettings::new(&SessionsConfiguration::default(), &BTreeMap::new()),
 			Arc::new(store),

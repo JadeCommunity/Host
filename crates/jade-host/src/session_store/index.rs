@@ -16,7 +16,7 @@ use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
-/// The sessions of a profile as the sidebar lists them (D-0069), and the
+/// The sessions as the sidebar lists them (D-0069), and the
 /// topic `index` that tells clients when one changes (D-0083).
 ///
 /// A subscription to the topic that gives no sequence number starts with a

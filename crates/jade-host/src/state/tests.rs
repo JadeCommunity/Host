@@ -1,5 +1,4 @@
 use super::CURRENT_VERSION;
-use super::DEFAULT_PROFILE;
 use super::DIRECTORY_MODE;
 use super::HostLock;
 use super::LOCK_FILE_NAME;
@@ -104,7 +103,7 @@ fn the_folders_of_sessions_have_a_resolved_path() -> TestResult {
 	fs::create_dir(root.path().join("state"))?;
 	symlink(root.path().join("state"), &link)?;
 
-	let folders = StateDirectory::open(&link)?.session_folders(DEFAULT_PROFILE)?;
+	let folders = StateDirectory::open(&link)?.session_folders()?;
 
 	assert_eq!(folders, root.path().canonicalize()?.join("state/profiles/Default/session-folders"));
 
