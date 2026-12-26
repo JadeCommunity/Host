@@ -1,4 +1,5 @@
 use self::family::Family;
+use self::report::ReportNotes;
 use super::identifier::now;
 use super::identifier::random_identifier;
 use super::prompt::CheckedPrompt;
@@ -15,6 +16,7 @@ use crate::session_store::SessionIndex;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
+use crate::settings::HostSettings;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
 use jade_protocol::AgentModel;
@@ -33,6 +35,7 @@ use jade_protocol::MessageUpdate;
 use jade_protocol::ModelChoice;
 use jade_protocol::Plan;
 use jade_protocol::SelectValue;
+use jade_protocol::SenderPurpose;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionError;
@@ -76,6 +79,7 @@ pub(super) struct SessionRecord {
 	topic: Topic,
 	pick: SessionPick,
 	family: Family,
+	settings: Arc<HostSettings>,
 	state: Mutex<RecordState>,
 
 	/// Held while an agent starts for the session, so that two clients that
@@ -125,8 +129,12 @@ struct RecordState {
 	/// What the parent of the session heard of it.
 	report_marks: ReportMarks,
 
-	/// The last turn that the parent stopped itself, by its prompt.
-	stopped_by_parent: Option<MessageIdentifier>,
+	report_notes: ReportNotes,
+
+	/// How many times in a row other sessions woke the agent, without a word of the
+	/// person. A host that starts counts from zero, because nothing goes on then
+	/// without the person.
+	wakes: u64,
 }
 
 /// Whether the person wants a session.
@@ -184,6 +192,9 @@ impl RecordState {
 pub(super) struct Storage {
 	pub store: Arc<SessionStore>,
 	pub index: Arc<SessionIndex>,
+
+	/// The settings of the host, which say when an agent was woken too often.
+	pub settings: Arc<HostSettings>,
 }
 
 impl SessionRecord {
@@ -208,7 +219,7 @@ impl SessionRecord {
 				Arc::clone(&storage.index),
 			);
 
-			return Self::from_cache(cache, plugin, folder, topic, pick, ReportMarks::default());
+			return Self::from_cache(cache, plugin, folder, topic, pick, ReportMarks::default(), storage);
 		});
 	}
 
@@ -220,6 +231,7 @@ impl SessionRecord {
 
 			let cache = SessionCache::restore(
 				stored.details,
+				stored.facts,
 				topic.clone(),
 				Arc::clone(&storage.store),
 				Arc::clone(&storage.index),
@@ -227,7 +239,7 @@ impl SessionRecord {
 
 			let StoredSession { plugin, folder, report_marks, .. } = stored;
 
-			return Self::from_cache(cache, plugin, folder, topic, SessionPick::default(), report_marks);
+			return Self::from_cache(cache, plugin, folder, topic, SessionPick::default(), report_marks, storage);
 		});
 	}
 
@@ -358,6 +370,7 @@ impl SessionRecord {
 		self.publish_turn(&mut state, TurnState::Idle, reason, times);
 		self.sync_waiting(&mut state);
 		self.follow_turn(&mut state);
+		self.note_waiting(&mut state);
 		state.ended_turn = true;
 
 		// The session works on when a prompt or a report follows, so no client takes it for done.
@@ -370,16 +383,13 @@ impl SessionRecord {
 
 	/// Marks the session as settled in the index (D-0069), at once when it does
 	/// not work, and otherwise when its turn ends and no prompt of the queue
-	/// follows. The agent leaves then. It waits until no session that its agent
-	/// started works and no report is about to wake it.
+	/// follows. The agent leaves then. It waits until nothing goes on under it, at
+	/// any level, and no report is about to wake it.
 	pub(super) fn settle(&self) {
 		let mut state = self.lock();
 
-		// One can have ended just now, whose report did not come here yet.
-		self.find_reports(&mut state);
-
 		// Under the lock, so that one that ends now finds the mark.
-		if self.expects_reports(&state) || state.can_take_reports() {
+		if self.has_moving_started() || self.is_about_to_wake(&mut state) {
 			self.set_settles_after_turn(&mut state, true);
 
 			return;
@@ -389,12 +399,15 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// Settles the session because the person deleted it, as [`settle`](Self::settle)
-	/// does but whatever those that it started do. No report wakes it any more.
+	/// Settles the session because the person deleted it, or one above it, as
+	/// [`settle`](Self::settle) does but whatever goes on under it. No report wakes it
+	/// any more, and what other sessions wrote to it goes, because they are deleted
+	/// too.
 	pub(super) fn settle_deleted(&self) {
 		let mut state = self.lock();
 
 		state.standing = Standing::Deleted;
+		self.drop_prompts_of_sessions(&mut state);
 		self.find_reports(&mut state);
 		self.settle_now(&mut state);
 		drop(state);
@@ -643,6 +656,7 @@ impl SessionRecord {
 		topic: Topic,
 		pick: SessionPick,
 		report_marks: ReportMarks,
+		storage: &Storage,
 	) -> Self {
 		return Self {
 			identifier: cache.details().identifier.clone(),
@@ -651,6 +665,7 @@ impl SessionRecord {
 			topic,
 			pick,
 			family: Family::default(),
+			settings: Arc::clone(&storage.settings),
 			state: Mutex::new(RecordState {
 				cache,
 				asked_model: None,
@@ -660,7 +675,8 @@ impl SessionRecord {
 				ended_turn: false,
 				standing: Standing::Kept,
 				report_marks,
-				stopped_by_parent: None,
+				report_notes: ReportNotes::default(),
+				wakes: 0,
 			}),
 			starting: tokio::sync::Mutex::new(()),
 		};
@@ -733,10 +749,18 @@ impl SessionRecord {
 		let title = title_for(details, &content);
 		let times = TurnTimes { prompt: message.clone(), started_at: now(), ended_at: None, stop_reason: None };
 
-		let asked = details
+		// The parent heard last that the session did not finish. Whoever goes on with it now, the parent hears how that ends,
+		// because it asked for the work.
+		let is_of_parent = details
 			.parent
 			.as_ref()
 			.is_some_and(|parent| return senders.iter().any(|sender| return sender.session == *parent));
+
+		let resumes = state.report_notes.told_unfinished && !is_of_parent;
+		let asked = is_of_parent || resumes;
+
+		let is_of_person = senders.is_empty();
+		let is_wake = senders.iter().any(|sender| return sender.purpose != SenderPurpose::Brief);
 
 		let mut updates = Vec::with_capacity(5);
 
@@ -773,6 +797,8 @@ impl SessionRecord {
 			.publish_together(&updates, Besides { images, asked_turn, reported_turns: reported });
 
 		if asked {
+			state.report_notes.resumed = resumes.then(|| return message.clone());
+			state.report_notes.told_unfinished = false;
 			state.report_marks.asked = Some(message);
 		}
 
@@ -780,6 +806,12 @@ impl SessionRecord {
 
 		if comes_back {
 			state.standing = Standing::Kept;
+		}
+
+		if is_of_person {
+			state.wakes = 0;
+		} else if is_wake {
+			state.wakes += 1;
 		}
 	}
 

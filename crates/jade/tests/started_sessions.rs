@@ -11,6 +11,7 @@ use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionListResult;
 use jade_protocol::SessionSnapshot;
+use jade_protocol::SessionState;
 use jade_protocol::TranscriptEntry;
 use jade_protocol::TranscriptMessage;
 use jade_protocol::Update;
@@ -47,13 +48,17 @@ program = "scripted-agent"
 session_tools = true
 "#;
 
-/// The agent. For a prompt with the word `begin` it starts sessions through
-/// `jade mcp`, as one that a session started it answers after a moment, and
-/// otherwise it only ends its turn. It keeps every prompt, and ends when its input
-/// ends, as Pi does when the host is gone.
+/// The agent. For a prompt of the person it starts sessions through `jade mcp`,
+/// which start one more each, and those answer after a moment. For anything else,
+/// such as a report, it says so and ends its turn. It keeps every prompt, and ends
+/// when its input ends, as Pi does when the host is gone.
 const AGENT: &str = r#"#!/bin/sh
 call() {
-	printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"start","arguments":{"title":"%s","brief":"answer"}}}\n' "$1" "$2"
+	printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"start","arguments":{"title":"%s","brief":"%s"}}}\n' "$1" "$2" "$3"
+}
+
+tools() {
+	"$JADE_PROGRAM" mcp >> 'KEPT.answers' 2>&1
 }
 
 echo '{"type":"session","identifier":"agent"}'
@@ -65,13 +70,15 @@ while read -r line; do
 	esac
 
 	case "$line" in
-	*begin*)
-		round=$(printf '%s' "$line" | sed 's/.*begin-\([0-9]*\).*/\1/')
-		for task in STARTED; do call "$task" "task-$round-$task"; done | "$JADE_PROGRAM" mcp >> 'KEPT.answers' 2>&1
-		;;
-	*'started you, with the brief below.'*)
+	*'the brief below.'*'> answer'*)
 		sleep "0.0$(($$ % 7 + 2))"
 		echo '{"type":"text","text":"the answer"}'
+		;;
+	*'the brief below.'*'> delegate'*) call 1 below answer | tools ;;
+	*'Report of the session'*) echo '{"type":"text","text":"the result"}' ;;
+	*begin*)
+		round=$(printf '%s' "$line" | sed 's/.*begin-\([0-9]*\).*/\1/')
+		for task in STARTED; do call "$task" "task-$round-$task" delegate; done | tools
 		;;
 	esac
 
@@ -171,31 +178,43 @@ fn prompts(snapshot: &SessionSnapshot) -> Vec<&TranscriptMessage> {
 		.collect();
 }
 
-/// Lets the queue of `parent` go on until nothing works and nothing waits.
-async fn until_quiet(sandbox: &Sandbox, parent: &SessionIdentifier) {
+/// Lets every session go on until none works and nothing waits in any, twice in a
+/// row. A session can end its turn just after its parent was looked at, which then
+/// gets a report.
+async fn until_quiet(sandbox: &Sandbox) {
 	let deadline = Instant::now() + LIMIT;
+	let mut was_quiet = false;
 
 	loop {
-		client(sandbox).await.call("queue/continue", json!({ "session": parent })).await;
+		let mut is_quiet = true;
 
-		tokio::time::sleep(Duration::from_millis(200)).await;
+		for session in sessions(sandbox).await {
+			client(sandbox)
+				.await
+				.call("queue/continue", json!({ "session": session.identifier }))
+				.await;
 
-		let works = sessions(sandbox)
-			.await
-			.iter()
-			.any(|session| return session.state == jade_protocol::SessionState::Working);
+			let snapshot = snapshot(sandbox, &session.identifier).await;
 
-		if !works && snapshot(sandbox, parent).await.queue.is_default() {
+			is_quiet &= snapshot.details.state != SessionState::Working && snapshot.queue.is_default();
+		}
+
+		if is_quiet && was_quiet {
 			return;
 		}
+
+		was_quiet = is_quiet;
+
+		tokio::time::sleep(Duration::from_millis(200)).await;
 
 		assert!(Instant::now() < deadline, "the sessions still work after {LIMIT:?}");
 	}
 }
 
-/// The host is killed at another moment in each round: while the agent starts
-/// others, while they work, after they ended and while their parent hears of it.
-/// In the end the parent was told of every session that got its brief, once.
+/// The host is killed at another moment in each round: while agents start others,
+/// while they work, after they ended and while their parents hear of it. In the end
+/// each parent was told of every session that it started and that got its brief,
+/// once.
 #[test]
 fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 	const ROUNDS: u64 = 14;
@@ -218,20 +237,29 @@ fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 	let (told, briefed) = runtime.block_on(async {
 		// The last round ends in peace, also on a machine where the others never got far.
 		begin(&sandbox, &parent, ROUNDS).await;
-		until_quiet(&sandbox, &parent).await;
+		until_quiet(&sandbox).await;
 
-		let told: Vec<SessionIdentifier> = prompts(&snapshot(&sandbox, &parent).await)
-			.into_iter()
-			.flat_map(|message| return message.senders.clone())
-			.filter(|sender| return sender.purpose == SenderPurpose::Report)
-			.map(|sender| return sender.session)
-			.collect();
-
+		let mut told = Vec::new();
 		let mut briefed = Vec::new();
 
 		for session in sessions(&sandbox).await {
-			if session.parent.is_some() && !prompts(&snapshot(&sandbox, &session.identifier).await).is_empty() {
-				briefed.push(session.identifier);
+			let snapshot = snapshot(&sandbox, &session.identifier).await;
+			let prompts = prompts(&snapshot);
+
+			// A message has one sender for each block.
+			for (sender, block) in prompts
+				.iter()
+				.flat_map(|message| return message.senders.iter().zip(&message.content))
+			{
+				if sender.purpose == SenderPurpose::Report {
+					let turn = sender.turn.clone().expect("a report says which time it is about");
+
+					told.push((session.identifier.clone(), sender.session.clone(), (turn, format!("{block:?}"))));
+				}
+			}
+
+			if let Some(parent) = session.parent.filter(|_| return !prompts.is_empty()) {
+				briefed.push((parent, session.identifier));
 			}
 		}
 
@@ -239,21 +267,43 @@ fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 	});
 
 	let answers = fs::read_to_string(sandbox.directory.path().join("kept.jsonl.answers")).unwrap_or_default();
+	let below = briefed.iter().filter(|(starter, _)| return *starter != parent).count();
 
-	assert!(briefed.len() >= STARTED, "the agent started sessions: {answers}");
+	assert!(briefed.len() - below >= STARTED && below >= STARTED, "sessions started at both levels: {answers}");
 
-	for session in &briefed {
-		let count = told.iter().filter(|told| return *told == session).count();
+	for (starter, started) in &briefed {
+		let reports: Vec<_> = told
+			.iter()
+			.filter(|(reader, session, _)| return (reader, session) == (starter, started))
+			.map(|(_, _, report)| return report)
+			.collect();
 
-		assert_eq!(count, 1, "the parent heard once of {session}: {told:?}");
+		assert!(!reports.is_empty(), "{starter} heard of {started}");
+
+		// The person goes on with a session after a report that a kill cut it short, and the parent hears the result of that
+		// too. No report repeats one before it.
+		for pair in reports.windows(2) {
+			let [(before, _), (after, text)] = pair else {
+				unreachable!("two reports");
+			};
+
+			let end = before.ended_at.unwrap_or(before.started_at);
+
+			assert!(end <= after.started_at, "two reports about one time: {pair:?}");
+			assert!(text.contains(" You heard before that it did not finish, "), "{pair:?}");
+		}
 	}
 
-	assert_eq!(told.len(), briefed.len(), "it heard of no other session");
+	assert!(
+		told.iter()
+			.all(|(reader, session, _)| return briefed.contains(&(reader.clone(), session.clone()))),
+		"nobody heard of another session"
+	);
 
 	// A report that reached the agent just before a kill is in the transcript, and never comes again.
 	let read = fs::read_to_string(sandbox.directory.path().join("kept.jsonl")).expect("the agent kept its prompts");
 
-	for session in &briefed {
+	for (_, session) in &briefed {
 		let count = read.matches(&format!("({session}), which you started. It ")).count();
 
 		assert!(count <= 1, "the agent got the report of {session} {count} times");

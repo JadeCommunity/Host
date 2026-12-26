@@ -2,6 +2,7 @@
 //! reports wake it, and stopping, settling and deleting it reaches them.
 //! `tools` has what the agent itself asks for.
 
+use super::letter::Stopper;
 use super::letter::Writer;
 use super::letter::join;
 use super::letter::message_line;
@@ -29,11 +30,12 @@ mod tools;
 const DELIVERIES: usize = 2;
 
 impl Sessions {
-	/// Cancels the running turn of every session that the agent of `session`
-	/// started, as [`cancel`](Self::cancel) does. The turn of `session` goes on.
+	/// Cancels the running turn of every session under `session`, at all levels, as
+	/// [`cancel`](Self::cancel) does. The turn of `session` goes on.
 	///
-	/// The reports of those turns wait until the person goes on with `session`, who
-	/// stops all of them to have quiet.
+	/// The reports of those turns wait until the person goes on, who stops all of
+	/// them to have quiet. So `session` pauses, and each one under it that waits for
+	/// others.
 	///
 	/// # Errors
 	///
@@ -41,40 +43,62 @@ impl Sessions {
 	pub async fn cancel_started(&self, session: &SessionIdentifier) -> Result<(), SessionCancelStartedError> {
 		let record = self.inner.record(session)?;
 
-		// Before the first turn ends, so that its report finds the pause.
-		record.pause_for_reports();
-
-		for started in record.started() {
-			// One that ended meanwhile, or whose agent did, has no turn to cancel.
-			let _ = self.cancel(started.identifier()).await;
-		}
+		self.stop_below(&record, Stopper::Person, Stopper::Person).await;
 
 		return Ok(());
 	}
 
-	/// A turn of the session of `record` ended. Its parent hears of it when it asked
-	/// for the turn. When the session settled with that, those that it started
-	/// settle too, and so does its parent when it waited for this one.
+	/// Stops every session under that of `record`, for `stopper`, and pauses each one
+	/// that waits for others. For the session itself, `own` is the one who does it.
+	async fn stop_below(&self, record: &SessionRecord, own: Stopper, stopper: Stopper) {
+		// Held so that no start is between the entry in the index and its turn, which this would miss. One that waits for it
+		// finds that its caller is stopped.
+		let starts = self.inner.started_turns.lock().await;
+		let below = record.below();
+
+		// Before the first turn ends, so that its report finds the pause.
+		record.pause_for_reports(own);
+
+		for started in &below {
+			started.pause_for_reports(stopper);
+		}
+
+		// From the top down, so that one that is stopped starts no other.
+		for started in &below {
+			// One that ended meanwhile, or whose agent did, has no turn to cancel.
+			let _ = self.cancel_for(stopper, started.identifier()).await;
+		}
+
+		drop(starts);
+		self.tell_above(record);
+	}
+
+	/// A turn of the session of `record` ended. When the session settled with that,
+	/// those that it started settle too.
 	pub(super) fn on_ended_turn(&self, record: &SessionRecord) {
 		self.inner.release(record);
+		self.tell_above(record);
+	}
 
-		// Both are gone when their project was removed.
-		let Some(parent) = record.parent().filter(|parent| return self.inner.knows(parent)) else {
-			return;
-		};
+	/// Something changed in the session of `record` that those above it can wait for.
+	/// Each of them gets the reports that are ready now, or settles when the person
+	/// settled it and nothing goes on under it any more.
+	///
+	/// It goes up to the top, because a session that waits for none any more has a
+	/// report itself.
+	pub(super) fn tell_above(&self, record: &SessionRecord) {
+		let mut above = record.parent();
 
-		// The turn can have come from a message that waited when the person deleted the parent.
-		if parent.is_deleted() {
-			parent.forget_reports_of(record);
+		// All of them are gone when their project was removed.
+		while let Some(session) = above.filter(|session| return self.inner.knows(session)) {
+			above = session.parent();
+
+			if session.look_for_reports() {
+				self.wake(session);
+			} else {
+				self.inner.settle_when_done(&session);
+			}
 		}
-
-		if parent.look_for_reports() {
-			self.wake(parent);
-
-			return;
-		}
-
-		self.inner.settle_when_done(&parent);
 	}
 
 	/// The session of `record`, which another one started, has waited for the person
@@ -116,6 +140,7 @@ impl Sessions {
 					"the reports of other sessions wait, because the agent did not start: {error}"
 				));
 				sessions.inner.settle_when_done(&parent);
+				sessions.tell_above(&parent);
 			}
 		});
 	}
@@ -154,7 +179,7 @@ impl Sessions {
 		line: &str,
 		text: &str,
 	) -> Result<bool, AgentToolMessageError> {
-		let sender = MessageSender { session: from.clone(), purpose: SenderPurpose::Message };
+		let sender = MessageSender::new(from.clone(), SenderPurpose::Message);
 		let prompt = CheckedPrompt::from_session(join(line, text), sender)?;
 
 		return self
@@ -170,24 +195,23 @@ impl Inner {
 		return self.record(record.identifier()).is_ok();
 	}
 
-	/// Settles the session of `record`, and those that its agent started with it.
-	/// While one of them works, it only marks the session, which then settles when
-	/// the last one ends.
+	/// Settles the session of `record`, and those under it with it. While something
+	/// goes on there, it only marks the session, which then settles when that ended.
 	pub(super) fn settle(&self, record: &SessionRecord) {
 		record.settle();
 		self.release(record);
 	}
 
-	/// Settles the session of `record`, which the person deleted, whatever those that
-	/// it started do. Each of them settles too, when its turn ends, and none reports,
-	/// because nobody would read it.
+	/// Settles the session of `record`, which the person deleted, and every one under
+	/// it, each when its turn ends. None reports, because nobody would read it, and
+	/// none starts anything more.
 	pub(super) fn settle_deleted(&self, record: &SessionRecord) {
 		// First, so that the agent starts nothing that the loop does not see.
 		record.settle_deleted();
 
 		for started in record.started() {
 			record.forget_reports_of(&started);
-			self.settle(&started);
+			self.settle_deleted(&started);
 		}
 
 		self.release(record);
@@ -198,7 +222,7 @@ impl Inner {
 	fn settle_after_delete(&self, caller: &SessionRecord, started: &SessionRecord) {
 		if caller.is_deleted() {
 			caller.forget_reports_of(started);
-			self.settle(started);
+			self.settle_deleted(started);
 		}
 	}
 
@@ -227,10 +251,16 @@ impl Inner {
 	}
 }
 
-/// The prompt of a message that the session `from` writes to one that it started,
-/// or to the one that started it.
-fn letter(from: &SessionRecord, writer: &Writer, text: &str) -> Result<CheckedPrompt, PromptTooLarge> {
-	let sender = MessageSender { session: from.identifier().clone(), purpose: SenderPurpose::Message };
+/// The prompt of a message that the session `from` writes to `to`, one that it
+/// started or the one that started it.
+fn letter(
+	from: &SessionRecord,
+	to: &SessionRecord,
+	writer: Writer,
+	text: &str,
+) -> Result<CheckedPrompt, PromptTooLarge> {
+	let sender = MessageSender::new(from.identifier().clone(), SenderPurpose::Message);
+	let line = message_line(&from.details(), writer, to.count_awaited() > 0);
 
-	return CheckedPrompt::from_session(join(&message_line(&from.details(), writer), text), sender);
+	return CheckedPrompt::from_session(join(&line, text), sender);
 }

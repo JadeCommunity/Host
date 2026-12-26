@@ -18,6 +18,9 @@ pub struct Cost {
 	pub currency: String,
 }
 
+// The amount is a number of JSON, which has no value that differs from itself.
+impl Eq for Cost {}
+
 /// Such as `$4.10`, `less than $0.01` or `4.10 EUR`, as an agent reads it.
 impl fmt::Display for Cost {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -89,7 +92,7 @@ pub struct ContextPart {
 
 /// What a session used, as far as the agent reports it (D-0040). Each field is
 /// left out when the agent does not report it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
 	/// The tokens that the context of the session holds.
@@ -113,7 +116,7 @@ pub struct Usage {
 
 /// The update of kind `session/usage`: replaces the usage of the session
 /// whole.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageUpdate {
 	pub session: SessionIdentifier,

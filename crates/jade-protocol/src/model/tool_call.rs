@@ -111,6 +111,11 @@ pub struct ToolCall {
 
 	/// The paths of the files that the tool call reads or changes.
 	pub locations: Vec<String>,
+
+	/// The session that the tool call started (T-0200). Left out for any other tool
+	/// call, and when the plugin does not say it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub started_session: Option<SessionIdentifier>,
 }
 
 /// The update of kind `session/toolCall`: adds a tool call, or changes one
@@ -151,4 +156,8 @@ pub struct ToolCallUpdate {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub locations: Option<Vec<String>>,
+
+	/// The session that the tool call started, as in `ToolCall`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub started_session: Option<SessionIdentifier>,
 }

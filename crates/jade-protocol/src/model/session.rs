@@ -26,6 +26,8 @@ open_enum! {
 /// transcript.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+// Each one is a fact of its own that a client shows, and they are members of the protocol.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Session {
 	pub identifier: SessionIdentifier,
 
@@ -42,8 +44,9 @@ pub struct Session {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub project: Option<ProjectIdentifier>,
 
-	/// The session whose agent started this one (T-0200). It never changes, and
-	/// the parent has none itself. Absent, a person started the session.
+	/// The session whose agent started this one (T-0200). It never changes. Another
+	/// session can have started the parent too, at any depth. Absent, a person
+	/// started the session.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub parent: Option<SessionIdentifier>,
 
@@ -70,6 +73,11 @@ pub struct Session {
 	/// the person (T-0021). The queue itself says why.
 	#[serde(default)]
 	pub queue_paused: bool,
+
+	/// Whether the queue is paused because other sessions woke the agent too often
+	/// in a row, the pause `wokenTooOften` (T-0200). Only the person lets it go on.
+	#[serde(default)]
+	pub woken_too_often: bool,
 
 	/// What stopped the agent of the session, until the agent starts again.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +146,9 @@ pub struct SessionDetailsUpdate {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub queue_paused: Option<bool>,
 
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub woken_too_often: Option<bool>,
+
 	/// The error of the session. `null` clears it, as when the agent starts
 	/// again.
 	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::nullable::deserialize")]
@@ -168,6 +179,7 @@ impl SessionDetailsUpdate {
 			waiting_for_person: None,
 			settles_after_turn: None,
 			queue_paused: None,
+			woken_too_often: None,
 			error: None,
 			updated_at: None,
 			lines_added: None,

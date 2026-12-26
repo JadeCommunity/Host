@@ -33,6 +33,7 @@ use crate::Diff;
 use crate::DiffIdentifier;
 use crate::DiffUpdate;
 use crate::DismissedAnswer;
+use crate::EndedTurn;
 use crate::Icon;
 use crate::ImageContent;
 use crate::ImageIdentifier;
@@ -193,6 +194,7 @@ pub fn queue_pauses() -> Vec<QueuePause> {
 		QueuePause::HostStopped,
 		QueuePause::ImagesNotTaken,
 		QueuePause::NotReadable,
+		QueuePause::WokenTooOften,
 		QueuePause::Unknown("addedLater".to_owned()),
 	];
 }
@@ -205,7 +207,8 @@ pub fn prompt_queue() -> PromptQueue {
 	return PromptQueue {
 		prompts: prompts.into(),
 		reports: vec![SessionIdentifier::new("01JADE0STARTED")],
-		paused: Some(QueuePause::TurnNotFinished),
+		paused: Some(QueuePause::WokenTooOften),
+		wakes: Some(50),
 	};
 }
 
@@ -219,8 +222,25 @@ pub fn message_senders() -> Vec<MessageSender> {
 
 	return purposes
 		.into_iter()
-		.map(|purpose| return MessageSender { session: SessionIdentifier::new("01JADE0STARTED"), purpose })
+		.map(|purpose| {
+			let turn = (purpose == SenderPurpose::Report).then(ended_turn);
+
+			return MessageSender { session: SessionIdentifier::new("01JADE0STARTED"), purpose, turn };
+		})
 		.collect();
+}
+
+pub fn ended_turn() -> EndedTurn {
+	return EndedTurn {
+		started_at: Timestamp(1_797_552_000_000),
+		ended_at: Some(Timestamp(1_797_552_072_000)),
+		stop_reason: Some(StopReason::Cancelled),
+		cost: Some(cost()),
+	};
+}
+
+fn cost() -> Cost {
+	return Cost { amount: 0.42, currency: "USD".to_owned() };
 }
 
 /// The new content of a prompt that waits.
@@ -244,6 +264,7 @@ pub fn session() -> Session {
 		waiting_for_person: true,
 		settles_after_turn: true,
 		queue_paused: true,
+		woken_too_often: true,
 		error: Some(session_error()),
 		created_at: Timestamp(1_797_552_000_000),
 		updated_at: Timestamp(1_797_552_060_000),
@@ -280,6 +301,7 @@ pub fn sessions() -> Vec<Session> {
 				waiting_for_person: false,
 				settles_after_turn: false,
 				queue_paused: false,
+				woken_too_often: false,
 				error: None,
 				..session()
 			};
@@ -348,6 +370,7 @@ pub fn tool_calls() -> Vec<ToolCall> {
 				status,
 				content: vec![ContentBlock::Text(TextContent::new("Cargo.toml\nsrc"))],
 				locations: vec!["/work/jade/Cargo.toml".to_owned()],
+				started_session: (index == 2).then(|| return SessionIdentifier::new("01JADE0STARTED")),
 			};
 		})
 		.collect();
@@ -890,6 +913,7 @@ fn session_details_updates() -> Vec<Update> {
 			waiting_for_person: Some(false),
 			settles_after_turn: Some(true),
 			queue_paused: Some(false),
+			woken_too_often: Some(false),
 			error: Some(None),
 			updated_at: Some(Timestamp(1_797_552_120_000)),
 			lines_added: Some(90),
@@ -903,6 +927,7 @@ fn session_details_updates() -> Vec<Update> {
 			waiting_for_person: None,
 			settles_after_turn: None,
 			queue_paused: None,
+			woken_too_often: None,
 			error: Some(Some(session_error())),
 			updated_at: None,
 			lines_added: None,
@@ -916,6 +941,7 @@ fn session_details_updates() -> Vec<Update> {
 			waiting_for_person: None,
 			settles_after_turn: None,
 			queue_paused: None,
+			woken_too_often: None,
 			error: None,
 			updated_at: None,
 			lines_added: None,
@@ -960,6 +986,7 @@ fn session_part_updates() -> Vec<Update> {
 			status: Some(ToolCallStatus::Running),
 			content: Some(content_blocks()),
 			locations: Some(vec!["/work/jade".to_owned()]),
+			started_session: Some(SessionIdentifier::new("01JADE0STARTED")),
 		}),
 		Update::SessionToolCall(ToolCallUpdate {
 			session: session(),
@@ -971,6 +998,7 @@ fn session_part_updates() -> Vec<Update> {
 			status: Some(ToolCallStatus::Completed),
 			content: None,
 			locations: None,
+			started_session: None,
 		}),
 		Update::SessionDiff(DiffUpdate {
 			session: session(),
@@ -1062,7 +1090,7 @@ pub fn updates() -> Vec<Update> {
 
 		let reports = vec![SessionIdentifier::new("01JADE0STARTED")];
 
-		return Update::SessionQueue(QueueUpdate { session: session(), prompts, reports, paused });
+		return Update::SessionQueue(QueueUpdate { session: session(), prompts, reports, paused, wakes: Some(50) });
 	}));
 
 	updates.extend([

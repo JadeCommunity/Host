@@ -1,5 +1,7 @@
 use crate::configuration::DEFAULT_STARTED_AT_ONCE;
+use crate::configuration::DEFAULT_WAKES_IN_A_ROW;
 use crate::configuration::MAXIMUM_STARTED_AT_ONCE;
+use crate::configuration::MAXIMUM_WAKES_IN_A_ROW;
 use crate::configuration::SessionsConfiguration;
 use crate::plugin::PluginSettings;
 use crate::plugin::Setting;
@@ -13,6 +15,9 @@ use std::sync::RwLock;
 
 /// The key of the limit of started sessions, as the configuration file writes it.
 const STARTED_AT_ONCE: &str = "sessions.started_at_once";
+
+/// The key of the limit of wakes, as the configuration file writes it.
+const WAKES_IN_A_ROW: &str = "sessions.wakes_in_a_row";
 
 /// The settings of the host itself (T-0200). A value of the configuration file
 /// wins over the one that a client set, which the database of the profile keeps,
@@ -29,10 +34,9 @@ impl HostSettings {
 	/// that the profile keeps for [`HOST_SETTINGS`].
 	#[must_use]
 	pub fn new(configuration: &SessionsConfiguration, stored: &BTreeMap<String, toml::Value>) -> Arc<Self> {
-		let file = configuration
-			.started_at_once
-			.map(|sessions| return (STARTED_AT_ONCE.to_owned(), integer(sessions)))
+		let file = [(STARTED_AT_ONCE, configuration.started_at_once), (WAKES_IN_A_ROW, configuration.wakes_in_a_row)]
 			.into_iter()
+			.filter_map(|(key, value)| return Some((key.to_owned(), integer(value?))))
 			.collect();
 
 		let current = RwLock::new(Arc::new(resolve(&file, stored)));
@@ -44,12 +48,22 @@ impl HostSettings {
 	/// With 0, no agent starts another.
 	#[must_use]
 	pub fn started_at_once(&self) -> u64 {
-		let settings = self.current();
+		return self.integer(STARTED_AT_ONCE).unwrap_or(DEFAULT_STARTED_AT_ONCE);
+	}
 
-		// The setting is there and has an integer within its limits, because `resolve` made it.
-		return match settings.entry(STARTED_AT_ONCE).map(|entry| return &entry.value) {
-			Some(SettingValue::Integer(sessions)) => u64::try_from(*sessions).unwrap_or_default(),
-			_ => DEFAULT_STARTED_AT_ONCE,
+	/// How many times in a row other sessions wake an agent without a word of the
+	/// person, before it pauses (T-0200). At least 1.
+	#[must_use]
+	pub fn wakes_in_a_row(&self) -> u64 {
+		return self.integer(WAKES_IN_A_ROW).unwrap_or(DEFAULT_WAKES_IN_A_ROW);
+	}
+
+	/// The value of a setting that is an integer. It is there and within its limits,
+	/// because `resolve` made it.
+	fn integer(&self, key: &str) -> Option<u64> {
+		return match self.current().entry(key)?.value {
+			SettingValue::Integer(value) => u64::try_from(value).ok(),
+			_ => None,
 		};
 	}
 
@@ -77,7 +91,17 @@ fn resolve(file: &BTreeMap<String, toml::Value>, stored: &BTreeMap<String, toml:
 		default: SettingValue::Integer(limit(DEFAULT_STARTED_AT_ONCE)),
 	};
 
-	return PluginSettings::resolve_all(HOST_SETTINGS, 0, vec![started_at_once], file, stored);
+	let wakes_in_a_row = Setting {
+		key: WAKES_IN_A_ROW.to_owned(),
+		title: "Wakes without you".to_owned(),
+		description:
+			"How many times in a row reports and messages of other sessions wake an agent without a word of you. It then pauses until you let it go on."
+				.to_owned(),
+		kind: SettingKind::Integer { minimum: Some(1), maximum: Some(limit(MAXIMUM_WAKES_IN_A_ROW)) },
+		default: SettingValue::Integer(limit(DEFAULT_WAKES_IN_A_ROW)),
+	};
+
+	return PluginSettings::resolve_all(HOST_SETTINGS, 0, vec![started_at_once, wakes_in_a_row], file, stored);
 }
 
 fn integer(sessions: u64) -> toml::Value {

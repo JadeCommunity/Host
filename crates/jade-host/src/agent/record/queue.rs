@@ -10,6 +10,11 @@
 //! A prompt of the person goes before those of other sessions, so that no agent
 //! makes the person wait. The reports of the sessions that this one started wait
 //! beside the prompts and go after them, as [`report`](super::report) says.
+//!
+//! Every turn that another session starts counts. After as many in a row as the
+//! host lets, the next one waits in a paused queue for the person, so that sessions
+//! that answer each other stop. Each session counts its own wakes, and only a word
+//! of the person to that session starts from zero.
 
 use super::RecordState;
 use super::SessionRecord;
@@ -122,17 +127,18 @@ impl SessionRecord {
 			let PromptQueue { reports, paused, .. } = state.cache.content().queue().clone();
 
 			prompts.insert(place, message.clone());
-			updates.push(Update::SessionQueue(QueueUpdate {
-				session: self.identifier.clone(),
-				prompts,
-				reports,
-				paused,
-			}));
+			updates.push(self.queue_update(&state, prompts, reports, paused));
 		}
 
 		let besides = Besides { images: &prompt.images, ..Besides::default() };
 
 		state.cache.publish_together(&updates, besides);
+
+		// Only a prompt that is held back joins the queue of a session that rests.
+		if !prompt.senders.is_empty() && state.cache.details().state != SessionState::Working {
+			self.brake(&mut state);
+		}
+
 		drop(state);
 
 		return Ok(message);
@@ -245,6 +251,21 @@ impl SessionRecord {
 		return Ok(());
 	}
 
+	/// Removes the prompts that other sessions wrote.
+	pub(super) fn drop_prompts_of_sessions(&self, state: &mut RecordState) {
+		let of_person = state
+			.cache
+			.content()
+			.queue()
+			.prompts
+			.iter()
+			.filter(|prompt| return prompt.senders.is_empty())
+			.map(|prompt| return prompt.message.clone())
+			.collect();
+
+		self.arrange(state, of_person);
+	}
+
 	/// Removes every prompt that waits, as when the person deletes the session.
 	pub(in crate::agent) fn empty_queue(&self) {
 		let mut state = self.lock();
@@ -273,6 +294,7 @@ impl SessionRecord {
 	pub(in crate::agent) fn continue_empty_queue(&self) -> bool {
 		let mut state = self.lock();
 
+		state.wakes = 0;
 		self.find_reports(&mut state);
 
 		if !state.cache.content().queue().is_empty() {
@@ -316,6 +338,8 @@ impl SessionRecord {
 		models: impl FnOnce() -> Vec<AgentModel>,
 	) -> Result<Option<Vec<PromptContent>>, RequestFailure<QueueContinueError>> {
 		let mut state = self.lock();
+
+		state.wakes = 0;
 
 		if state.cache.details().state == SessionState::Working {
 			self.pause(&mut state, None);
@@ -363,6 +387,8 @@ impl SessionRecord {
 		let position = self.find(&mut state, message).map_err(RequestFailure::rejected)?;
 		let prompt = state.cache.content().queue().prompts[position].clone();
 
+		state.wakes = 0;
+
 		if state.cache.details().state == SessionState::Working {
 			self.check_images(&mut state, &prompt.content, models)?;
 
@@ -382,6 +408,30 @@ impl SessionRecord {
 		drop(state);
 
 		return Ok(Some(blocks));
+	}
+
+	/// The person answered the agent, so other sessions start to count again.
+	pub(in crate::agent) fn hear_person(&self) {
+		self.lock().wakes = 0;
+	}
+
+	/// Whether other sessions woke the agent as many times in a row as the host lets.
+	pub(super) fn was_woken_too_often(&self, state: &RecordState) -> bool {
+		return state.wakes >= self.settings.wakes_in_a_row();
+	}
+
+	/// Pauses the queue when other sessions woke the agent too often in a row, also one
+	/// that is paused for another reason, because only the person goes on then. Returns
+	/// whether they did. The caller has something that would wake it again.
+	pub(super) fn brake(&self, state: &mut RecordState) -> bool {
+		if !self.was_woken_too_often(state) {
+			return false;
+		}
+
+		self.find_reports(state);
+		self.pause(state, Some(QueuePause::WokenTooOften));
+
+		return true;
 	}
 
 	/// The person cancels the turn, and with it a prompt that was to go after it.
@@ -412,6 +462,7 @@ impl SessionRecord {
 		let next = position.and_then(|position| return queue.prompts.get(position)).cloned();
 
 		let blocks = match next {
+			Some(next) if sent_now.is_none() && !next.senders.is_empty() && self.brake(&mut state) => None,
 			Some(next) => self.start_queued(&mut state, next, models),
 			None if is_paused => None,
 			None => self.take_reports(&mut state),
@@ -621,12 +672,22 @@ impl SessionRecord {
 			return None;
 		}
 
-		return Some(Update::SessionQueue(QueueUpdate {
-			session: self.identifier.clone(),
-			prompts: order(state),
-			reports: state.cache.content().queue().reports.clone(),
-			paused: None,
-		}));
+		let prompts = order(state);
+		let reports = state.cache.content().queue().reports.clone();
+
+		return Some(self.queue_update(state, prompts, reports, None));
+	}
+
+	fn queue_update(
+		&self,
+		state: &RecordState,
+		prompts: Vec<MessageIdentifier>,
+		reports: Vec<SessionIdentifier>,
+		paused: Option<QueuePause>,
+	) -> Update {
+		let wakes = (paused == Some(QueuePause::WokenTooOften)).then_some(state.wakes);
+
+		return Update::SessionQueue(QueueUpdate { session: self.identifier.clone(), prompts, reports, paused, wakes });
 	}
 
 	/// Publishes the order of the queue, its reports and its pause, when they
@@ -648,12 +709,9 @@ impl SessionRecord {
 			return;
 		}
 
-		state.cache.publish(&Update::SessionQueue(QueueUpdate {
-			session: self.identifier.clone(),
-			prompts,
-			reports,
-			paused,
-		}));
+		let update = self.queue_update(state, prompts, reports, paused);
+
+		state.cache.publish(&update);
 	}
 }
 

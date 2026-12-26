@@ -227,6 +227,7 @@ mod tests {
 			waiting_for_person: false,
 			settles_after_turn: false,
 			queue_paused: false,
+			woken_too_often: false,
 			error: None,
 			created_at: Timestamp(0),
 			updated_at: Timestamp(0),

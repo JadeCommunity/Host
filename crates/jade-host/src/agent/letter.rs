@@ -11,6 +11,7 @@
 //! code that the agent copies stays as it was.
 
 use jade_protocol::Cost;
+use jade_protocol::QueuePause;
 use jade_protocol::Session;
 use jade_protocol::StopReason;
 use jade_protocol::TurnTimes;
@@ -93,12 +94,13 @@ pub fn in_line(text: &str) -> String {
 /// What a started session reads over its brief.
 pub(super) fn brief_line(parent: &Session) -> String {
 	return format!(
-		"The session {} started you, with the brief below. Your last message goes back to it when your turn ends. Take questions to it with the tool `message`.",
+		"The session {} started you, with the brief below. Your last message goes back to it when your turn ends, or when those that you start have all reported to you. Take questions to it with the tool `message`.",
 		name_of(parent)
 	);
 }
 
 /// What the line over a message says about the session that wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Writer {
 	/// It started the one that reads.
 	Parent,
@@ -107,14 +109,22 @@ pub(super) enum Writer {
 	Started,
 }
 
-/// What a session reads over a message of `from`.
-pub(super) fn message_line(from: &Session, writer: &Writer) -> String {
+/// What a session reads over a message of `from`. When it `waits` for sessions that
+/// it started, its last message is no answer yet, because its report is held back.
+pub(super) fn message_line(from: &Session, writer: Writer, waits: bool) -> String {
 	let relation = match writer {
 		Writer::Parent => "which started you",
 		Writer::Started => "which you started",
 	};
 
-	return format!("A message from the session {}, {relation}.", name_of(from));
+	let hint = match writer {
+		Writer::Parent if waits => {
+			" Your report goes to it once those that you started have reported to you. Answer with the tool `message` when it needs to know something before."
+		}
+		_ => "",
+	};
+
+	return format!("A message from the session {}, {relation}.{hint}", name_of(from));
 }
 
 /// What a session reads when one that it started waits for the person.
@@ -124,6 +134,18 @@ pub(super) fn waiting_line(from: &Session, waits: Duration) -> String {
 		name_of(from),
 		describe(waits)
 	);
+}
+
+/// Who stopped a session, or those under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stopper {
+	Person,
+
+	/// The session that started it, which gets the report.
+	Parent,
+
+	/// A session above that one.
+	Above,
 }
 
 /// What a session reads over the report of one that it started.
@@ -140,12 +162,20 @@ pub(super) struct ReportLine<'a> {
 	/// Whether the person wrote to the session since its last report.
 	pub person_wrote: bool,
 
-	/// Whether the agent that reads stopped the turn itself.
-	pub stopped_by_parent: bool,
+	/// Whether the person went on with the session after a report that it did not
+	/// finish. Without it, the two reports read as if one of them was wrong.
+	pub resumed: bool,
+
+	/// Who stopped the session in this turn or after it, when the host knows it.
+	pub stopped_by: Option<Stopper>,
 
 	/// How many characters are missing at the end of the text under the line, or
 	/// nothing when the session wrote none.
 	pub missing: Option<usize>,
+
+	/// Why the session does not go on by itself, when it still waits for sessions
+	/// that it started.
+	pub pause: Option<&'a QueuePause>,
 }
 
 impl fmt::Display for ReportLine<'_> {
@@ -156,15 +186,25 @@ impl fmt::Display for ReportLine<'_> {
 			Some(StopReason::TurnEnded) => "finished",
 			Some(StopReason::LimitReached) => "reached a limit of its agent",
 			Some(StopReason::Refused) => "refused to go on",
-			Some(StopReason::Cancelled) if self.stopped_by_parent => "was stopped by you",
-			Some(StopReason::Cancelled) => "was stopped by the person",
+			Some(StopReason::Cancelled) => match self.stopped_by {
+				Some(Stopper::Parent) => "was stopped by you",
+				Some(Stopper::Above) => "was stopped by a session above you",
+				Some(Stopper::Person) | None => "was stopped by the person",
+			},
 			Some(StopReason::AgentExited) => "ended, because its agent did",
 			Some(StopReason::HostStopped) => "was interrupted, because the host stopped",
 			Some(StopReason::Unknown(reason)) => &format!("ended with the reason {}", in_line(reason)),
 			None => "failed",
 		};
 
-		write!(formatter, "Report of the session {}, which you started. It {ending}", name_of(self.session))?;
+		write!(formatter, "Report of the session {}, which you started.", name_of(self.session))?;
+
+		if self.resumed {
+			formatter
+				.write_str(" You heard before that it did not finish, and the person went on with it after that.")?;
+		}
+
+		write!(formatter, " It {ending}")?;
 
 		if let Some(ended_at) = self.turn.ended_at {
 			let worked = Duration::from_millis(ended_at.0.saturating_sub(self.turn.started_at.0));
@@ -174,8 +214,27 @@ impl fmt::Display for ReportLine<'_> {
 
 		formatter.write_str(".")?;
 
-		if is_stopped && !self.stopped_by_parent {
+		let is_of_person = matches!(self.stopped_by, Some(Stopper::Person) | None);
+
+		if is_stopped && is_of_person {
 			formatter.write_str(" Start that work again only when the person asks for it.")?;
+		}
+
+		match self.pause {
+			Some(QueuePause::WokenTooOften) => {
+				formatter.write_str(" Other sessions woke it too often in a row, so only the person lets it go on.")?;
+			}
+			Some(_) if !is_stopped && self.stopped_by == Some(Stopper::Person) => {
+				formatter.write_str(
+					" The person stopped the sessions that it started, so it waits. Let them go on only when the person asks for it.",
+				)?;
+			}
+			Some(_) if !is_stopped => {
+				formatter.write_str(
+					" Sessions that it started have not reported to it. It waits, and a message from you lets it go on.",
+				)?;
+			}
+			_ => {}
 		}
 
 		if let Some(error) = self.error {
@@ -186,7 +245,7 @@ impl fmt::Display for ReportLine<'_> {
 			write!(formatter, " It has cost {cost} so far.")?;
 		}
 
-		if self.person_wrote {
+		if self.person_wrote && !self.resumed {
 			formatter.write_str(" The person wrote to it too.")?;
 		}
 
@@ -242,6 +301,7 @@ fn describe(duration: Duration) -> String {
 mod tests {
 	use super::MAXIMUM_IN_LINE;
 	use super::ReportLine;
+	use super::Stopper;
 	use super::describe;
 	use super::in_line;
 	use super::join;
@@ -249,6 +309,7 @@ mod tests {
 	use jade_protocol::AgentIdentifier;
 	use jade_protocol::Cost;
 	use jade_protocol::MessageIdentifier;
+	use jade_protocol::QueuePause;
 	use jade_protocol::Session;
 	use jade_protocol::SessionIdentifier;
 	use jade_protocol::SessionState;
@@ -269,6 +330,7 @@ mod tests {
 			waiting_for_person: false,
 			settles_after_turn: false,
 			queue_paused: false,
+			woken_too_often: false,
 			error: None,
 			created_at: Timestamp(0),
 			updated_at: Timestamp(0),
@@ -298,8 +360,10 @@ mod tests {
 			cost: Some(&cost),
 			error: None,
 			person_wrote: true,
-			stopped_by_parent: false,
+			resumed: false,
+			stopped_by: None,
 			missing: Some(12),
+			pause: None,
 		};
 
 		assert_eq!(
@@ -320,8 +384,10 @@ mod tests {
 			cost: None,
 			error: None,
 			person_wrote: false,
-			stopped_by_parent: false,
+			resumed: false,
+			stopped_by: None,
 			missing: None,
+			pause: Some(&QueuePause::HostStopped),
 		};
 
 		let failed = ReportLine {
@@ -330,13 +396,15 @@ mod tests {
 			cost: None,
 			error: Some("the model is gone"),
 			person_wrote: false,
-			stopped_by_parent: false,
+			resumed: false,
+			stopped_by: None,
 			missing: Some(0),
+			pause: None,
 		};
 
 		let texts = [interrupted.to_string(), failed.to_string()];
 
-		assert!(texts[0].ends_with("It was interrupted, because the host stopped. It wrote nothing."), "{}", texts[0]);
+		assert!(texts[0].ends_with("It was interrupted, because the host stopped. Sessions that it started have not reported to it. It waits, and a message from you lets it go on. It wrote nothing."), "{}", texts[0]);
 		assert!(texts[1].ends_with("It failed after 5 seconds. The error: \"the model is gone\"."), "{}", texts[1]);
 	}
 
@@ -345,27 +413,73 @@ mod tests {
 		let session = session();
 		let stopped = turn(Some(6000), Some(StopReason::Cancelled));
 
-		let line = |stopped_by_parent| {
+		let line = |stopped_by| {
 			return ReportLine {
 				session: &session,
 				turn: &stopped,
 				cost: None,
 				error: None,
 				person_wrote: false,
-				stopped_by_parent,
+				resumed: false,
+				stopped_by: Some(stopped_by),
 				missing: Some(0),
+				pause: Some(&QueuePause::TurnNotFinished),
 			}
 			.to_string();
 		};
 
-		assert!(line(true).ends_with("It was stopped by you after 5 seconds."), "{}", line(true));
+		assert!(line(Stopper::Parent).ends_with("It was stopped by you after 5 seconds."), "{}", line(Stopper::Parent));
 		assert!(
-			line(false).ends_with(
+			line(Stopper::Person).ends_with(
 				"It was stopped by the person after 5 seconds. Start that work again only when the person asks for it."
 			),
 			"{}",
-			line(false)
+			line(Stopper::Person)
 		);
+	}
+
+	#[test]
+	fn a_second_report_says_that_the_person_went_on_after_the_first() {
+		let session = session();
+		let finished = turn(Some(6000), Some(StopReason::TurnEnded));
+
+		let line = ReportLine {
+			session: &session,
+			turn: &finished,
+			cost: None,
+			error: None,
+			person_wrote: true,
+			resumed: true,
+			stopped_by: None,
+			missing: Some(0),
+			pause: None,
+		};
+
+		assert_eq!(
+			line.to_string(),
+			"Report of the session \"Whole command\" (3f2a), which you started. You heard before that it did not finish, and the person went on with it after that. It finished after 5 seconds."
+		);
+	}
+
+	#[test]
+	fn a_report_says_that_the_person_stopped_the_sessions_under_the_one_that_reports() {
+		let session = session();
+		let finished = turn(Some(6000), Some(StopReason::TurnEnded));
+
+		let line = ReportLine {
+			session: &session,
+			turn: &finished,
+			cost: None,
+			error: None,
+			person_wrote: false,
+			resumed: false,
+			stopped_by: Some(Stopper::Person),
+			missing: Some(0),
+			pause: Some(&QueuePause::TurnNotFinished),
+		}
+		.to_string();
+
+		assert!(line.contains(" The person stopped the sessions that it started, so it waits."), "{line}");
 	}
 
 	/// Whatever a session writes, each line of it has the mark, and only the first

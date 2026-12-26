@@ -36,7 +36,7 @@ use std::collections::HashMap;
 
 /// The parts of a session that an update replaces whole, which the store
 /// keeps together.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Extras {
 	pub plan: Plan,
@@ -209,15 +209,7 @@ impl SessionContent {
 	/// transcript itself while the host writes it as JSON, and no copy of it
 	/// (T-0151).
 	pub fn snapshot(&mut self, details: Session) -> Payload {
-		let mut permission_requests = Vec::new();
-		let mut questions = Vec::new();
-
-		for ask in self.requests.pending() {
-			match ask {
-				Ask::Permission(request) => permission_requests.push(request.clone()),
-				Ask::Question(question) => questions.push(question.clone()),
-			}
-		}
+		let (permission_requests, questions) = self.requests.pending_for_client();
 
 		let mut update = Update::SessionSnapshot(Box::new(SessionSnapshot {
 			details,
@@ -387,6 +379,7 @@ impl SessionContent {
 			status: ToolCallStatus::Pending,
 			content: Vec::new(),
 			locations: Vec::new(),
+			started_session: None,
 		};
 
 		change_tool_call(&mut tool_call, update);
@@ -460,6 +453,10 @@ pub fn apply_details(details: &mut Session, update: &SessionDetailsUpdate) {
 		details.queue_paused = queue_paused;
 	}
 
+	if let Some(woken_too_often) = update.woken_too_often {
+		details.woken_too_often = woken_too_often;
+	}
+
 	if let Some(error) = &update.error {
 		details.error.clone_from(error);
 	}
@@ -513,5 +510,9 @@ fn change_tool_call(tool_call: &mut ToolCall, update: &ToolCallUpdate) {
 
 	if let Some(locations) = &update.locations {
 		tool_call.locations.clone_from(locations);
+	}
+
+	if let Some(started_session) = &update.started_session {
+		tool_call.started_session = Some(started_session.clone());
 	}
 }

@@ -9,6 +9,7 @@ use super::Method;
 use super::error::method_error;
 use crate::Cost;
 use crate::MessageRole;
+use crate::QueuePause;
 use crate::SessionIdentifier;
 use crate::SessionState;
 use crate::StopReason;
@@ -72,7 +73,7 @@ pub struct AgentToolIntroduceResult {
 	/// The session whose agent asks.
 	pub session: SessionIdentifier,
 
-	/// The session that started it. Only a session without one starts others.
+	/// The session that started it. Absent, a person did.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub parent: Option<SessionIdentifier>,
 }
@@ -85,11 +86,13 @@ method_error! {
 }
 
 /// `agent_tool/start`: starts a session of the same agent in the folder of the
-/// caller, and gives it its brief as the first prompt. Its report wakes the caller
-/// when the turn ends.
+/// caller, and gives it its brief as the first prompt.
 ///
-/// The session gets the permission mode of the caller, so it never does more
-/// without asking.
+/// Its report wakes the caller when it has finished: its turn ended, and it waits for
+/// no session that it started itself.
+///
+/// The session gets the permission mode that the caller has now, so it never does
+/// more without asking. It can start others, at any depth.
 #[derive(Debug, Clone, Copy)]
 pub struct AgentToolStart;
 
@@ -136,7 +139,8 @@ method_error! {
 	/// The errors of `agent_tool/start`.
 	pub enum AgentToolStartError {
 		CallerNotFound,
-		StartsNoSession,
+		UnfinishedLimitReached,
+		TurnStopped,
 		StartedLimitReached,
 		NameEmpty,
 		PromptTooLarge,
@@ -194,6 +198,7 @@ method_error! {
 		CallerNotFound,
 		SessionNotStartedByCaller,
 		ParentUnavailable,
+		TurnStopped,
 		StartedLimitReached,
 		PromptTooLarge,
 		QueueFull,
@@ -219,7 +224,7 @@ impl Method for AgentToolList {
 }
 
 /// The result of `agent_tool/list`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentToolListResult {
 	/// Those that the person has not settled, oldest first.
@@ -230,7 +235,7 @@ pub struct AgentToolListResult {
 }
 
 /// A started session, as its parent sees it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StartedSession {
 	pub session: SessionIdentifier,
@@ -256,6 +261,15 @@ pub struct StartedSession {
 
 	/// How many messages wait in its queue.
 	pub queued: u64,
+
+	/// How many sessions that it started it still waits for. With some, it has not
+	/// finished, although no turn runs.
+	#[serde(default)]
+	pub waits_for_sessions: u64,
+
+	/// Why its queue waits for the person.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub paused: Option<QueuePause>,
 
 	/// What the session cost so far, when its agent says it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -321,11 +335,12 @@ method_error! {
 	}
 }
 
-/// `agent_tool/stop`: cancels the running turn of a session that the caller
-/// started.
+/// `agent_tool/stop`: stops a session that the caller started, and every one under
+/// it.
 ///
-/// No report of that turn follows, because the caller knows how it ended, unless
-/// the report of an earlier turn still waits. Then both come.
+/// It cancels their turns, and none of them wakes another one after that. A message
+/// goes on with the session. No report of it follows, because the caller knows how
+/// it ended, unless the report of an earlier turn still waits. Then both come.
 #[derive(Debug, Clone, Copy)]
 pub struct AgentToolStop;
 
@@ -350,7 +365,8 @@ pub struct AgentToolStopParameters {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentToolStopResult {
-	/// Whether a turn ran. Without one, a report that waits still comes.
+	/// Whether something went on there: a turn of the session, or one that it waited
+	/// for. Without it, a report that waits still comes.
 	pub stopped: bool,
 }
 

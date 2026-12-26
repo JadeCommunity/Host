@@ -1,3 +1,4 @@
+use super::cache::SessionFacts;
 use super::error::StoreError;
 use super::images::IMAGES_SCHEMA;
 use super::images::StoredImage;
@@ -23,8 +24,10 @@ use jade_protocol::QueuedPrompt;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
+use jade_protocol::StopReason;
 use jade_protocol::Timestamp;
 use jade_protocol::TranscriptEntry;
+use jade_protocol::TurnTimes;
 use jade_protocol::Update;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
@@ -192,6 +195,10 @@ pub struct StoredSession {
 
 	/// What the parent of the session heard of it.
 	pub report_marks: ReportMarks,
+
+	/// What an overview shows of the session. Only read for one that another session
+	/// started, because no other is in an overview.
+	pub facts: SessionFacts,
 }
 
 /// The cache of a session as the store keeps it.
@@ -316,6 +323,12 @@ impl SessionStore {
 							SELECT 1 FROM sessions AS started
 							WHERE started.parent = sessions.identifier AND started.asked_turn IS NOT started.reported_turn
 						) AS has_queue,
+					CASE WHEN parent IS NOT NULL THEN (
+						SELECT json_extract(extras, '$.usage.cost') FROM caches WHERE caches.session = sessions.identifier
+					) END AS cost,
+					CASE WHEN parent IS NOT NULL THEN (
+						SELECT json_extract(extras, '$.turnTimes[#-1]') FROM caches WHERE caches.session = sessions.identifier
+					) END AS last_turn,
 					max(
 						coalesce((SELECT max(sequence) FROM updates WHERE updates.session = sessions.identifier), 0),
 						coalesce((SELECT sequence FROM caches WHERE caches.session = sessions.identifier), 0)
@@ -648,6 +661,27 @@ fn decode_ask(kind: &str, json: &str) -> Result<Ask, StoreError> {
 	return Ok(Ask::Permission(serde_json::from_str(json)?));
 }
 
+/// What an overview shows of a session. A turn without an end was running when the host
+/// stopped.
+fn read_facts(row: &Row<'_>) -> Result<SessionFacts, StoreError> {
+	let cost: Option<String> = row.get("cost")?;
+	let last_turn: Option<String> = row.get("last_turn")?;
+
+	let last_turn = last_turn
+		.map(|turn| return serde_json::from_str::<TurnTimes>(&turn))
+		.transpose()?
+		.map(|turn| {
+			let is_open = turn.ended_at.is_none() && turn.stop_reason.is_none();
+
+			return TurnTimes {
+				stop_reason: turn.stop_reason.or_else(|| return is_open.then_some(StopReason::HostStopped)),
+				..turn
+			};
+		});
+
+	return Ok(SessionFacts { cost: cost.as_deref().map(serde_json::from_str).transpose()?, last_turn });
+}
+
 /// The session that a row of the query of `SessionStore::sessions` holds.
 fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 	let folder: Vec<u8> = row.get("folder")?;
@@ -667,6 +701,7 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 		settles_after_turn: false,
 		// Every queue is paused when the host starts, also one that has only reports.
 		queue_paused: row.get("has_queue")?,
+		woken_too_often: false,
 		error: error.as_deref().map(serde_json::from_str).transpose()?,
 		created_at: Timestamp(row.get("created_at")?),
 		updated_at: Timestamp(row.get("updated_at")?),
@@ -683,5 +718,6 @@ fn read_session(row: &Row<'_>) -> Result<StoredSession, StoreError> {
 			asked: row.get::<_, Option<String>>("asked_turn")?.map(MessageIdentifier),
 			reported: row.get::<_, Option<String>>("reported_turn")?.map(MessageIdentifier),
 		},
+		facts: read_facts(row)?,
 	});
 }

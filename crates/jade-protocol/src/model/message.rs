@@ -1,4 +1,5 @@
 use crate::ContentBlock;
+use crate::EndedTurn;
 use crate::MessageIdentifier;
 use crate::SessionIdentifier;
 use crate::open::open_enum;
@@ -39,6 +40,22 @@ open_enum! {
 pub struct MessageSender {
 	pub session: SessionIdentifier,
 	pub purpose: SenderPurpose,
+
+	/// How the turn ended that a `report` is about: from the start of what the other
+	/// session asked for to the end of the last turn of it, also when that waited for
+	/// sessions of its own. Its cost is that of the session so far. The line of the
+	/// host in the block says the same for the agent. Absent for another purpose, and
+	/// from a host that is older than the member.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub turn: Option<EndedTurn>,
+}
+
+impl MessageSender {
+	/// The sender of a brief or a message, which is about no turn.
+	#[must_use]
+	pub const fn new(session: SessionIdentifier, purpose: SenderPurpose) -> Self {
+		return Self { session, purpose, turn: None };
+	}
 }
 
 /// A message of a session's transcript.
@@ -52,9 +69,15 @@ pub struct TranscriptMessage {
 	pub content: Vec<ContentBlock>,
 
 	/// Who wrote a message of the role `user` when it was not the person: one
-	/// sender for each block, in the same order (T-0200). Each of these blocks is a
-	/// text that starts with a line of the host about its sender, and an empty line
-	/// after it. Empty for a message of the person or of the agent.
+	/// sender for each block, in the same order (T-0200). Empty for a message of the
+	/// person or of the agent.
+	///
+	/// Each of these blocks is a text for the agent. It starts with a line of the host
+	/// about the sender. After an empty line comes what the session wrote, with `>`
+	/// before each of its lines and a space after the `>` unless the line is empty, so
+	/// that the agent takes none of them for a line of the host. A client that shows
+	/// the text to the person takes these marks away. A block without a text of the
+	/// session has the line alone.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub senders: Vec<MessageSender>,
 }

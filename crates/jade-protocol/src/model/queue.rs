@@ -34,6 +34,12 @@ open_enum! {
 		/// The host could not read the next prompt from its database. The error of
 		/// the session says why.
 		NotReadable = "notReadable",
+
+		/// Other sessions woke the agent as many times in a row as the setting
+		/// `sessions.wakes_in_a_row` lets, without a word of the person (T-0200). So
+		/// two sessions that answer each other stop. What they wrote waits, and
+		/// `PromptQueue.wakes` says how many times it was.
+		WokenTooOften = "wokenTooOften",
 	}
 }
 
@@ -77,11 +83,17 @@ pub struct PromptQueue {
 	pub reports: Vec<SessionIdentifier>,
 
 	/// Why the queue waits for the person. Absent, it goes on by itself. An empty
-	/// queue is paused only while a session that this one started works, whose
-	/// report then waits too. The next prompt of the person ends such a pause, and
-	/// one that holds back reports alone.
+	/// queue is paused only while a report of a session that this one started is to
+	/// come, which then waits too. The next prompt of the person ends such a pause,
+	/// and one that holds back what other sessions wrote alone.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub paused: Option<QueuePause>,
+
+	/// How many times in a row other sessions woke the agent, with the pause
+	/// `wokenTooOften` only. A prompt of the person and `queue/continue` count from
+	/// zero again.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub wakes: Option<u64>,
 }
 
 impl PromptQueue {
@@ -138,6 +150,7 @@ impl PromptQueue {
 
 		if changed && self.is_empty() {
 			self.paused = None;
+			self.wakes = None;
 		}
 
 		return changed;
@@ -182,6 +195,7 @@ impl PromptQueue {
 
 		self.reports.clone_from(&update.reports);
 		self.paused.clone_from(&update.paused);
+		self.wakes = update.wakes;
 
 		return changed;
 	}
@@ -228,4 +242,8 @@ pub struct QueueUpdate {
 	/// Why the queue waits for the person. Absent, it goes on by itself.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub paused: Option<QueuePause>,
+
+	/// How many times in a row other sessions woke the agent, as in `PromptQueue`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub wakes: Option<u64>,
 }

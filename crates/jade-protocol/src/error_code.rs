@@ -148,8 +148,8 @@ pub const QUEUE_FULL: i64 = -32042;
 /// No agent that runs has the secret.
 pub const CALLER_NOT_FOUND: i64 = -32043;
 
-/// A started session starts none itself.
-pub const STARTS_NO_SESSION: i64 = -32044;
+/// Too many sessions under the one of a person have not finished.
+pub const UNFINISHED_LIMIT_REACHED: i64 = -32044;
 
 /// As many started sessions work as the host lets.
 pub const STARTED_LIMIT_REACHED: i64 = -32045;
@@ -162,3 +162,6 @@ pub const SESSION_NOT_STARTED_BY_CALLER: i64 = -32047;
 
 /// No session started the one of the caller, or it is settled.
 pub const PARENT_UNAVAILABLE: i64 = -32048;
+
+/// The turn of the caller was stopped.
+pub const TURN_STOPPED: i64 = -32049;

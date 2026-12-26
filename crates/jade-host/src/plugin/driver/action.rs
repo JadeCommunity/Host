@@ -205,6 +205,7 @@ fn updated_session(update: &Update) -> Result<&SessionIdentifier, String> {
 			if details.state.is_some()
 				|| details.settles_after_turn.is_some()
 				|| details.queue_paused.is_some()
+				|| details.woken_too_often.is_some()
 				|| details.waiting_for_person.is_some()
 				|| details.error.is_some()
 			{

@@ -1,3 +1,4 @@
+use super::letter::Stopper;
 use super::options::SessionOptions;
 use super::output::Line;
 use super::process::AgentProcess;
@@ -69,8 +70,8 @@ pub(super) enum Request {
 	/// sender drops when the agent ends and does not get them.
 	TakeReports { reply: oneshot::Sender<()> },
 
-	/// Cancels the running turn.
-	Cancel { reply: oneshot::Sender<()> },
+	/// Cancels the running turn, for `stopper`.
+	Cancel { stopper: Stopper, reply: oneshot::Sender<()> },
 
 	/// Changes a configuration option.
 	Configure {
@@ -429,7 +430,8 @@ impl Run {
 					self.command(&DriverCommand::Prompt(prompt)).await;
 				}
 			}
-			Request::Cancel { reply } => {
+			Request::Cancel { stopper, reply } => {
+				self.record.note_stop(stopper);
 				self.record.forget_sent_now();
 				self.cancel().await;
 
@@ -568,6 +570,13 @@ impl Run {
 		}
 	}
 
+	/// Tells those above that this session has a turn.
+	fn tell_above(&self) {
+		if let Some(inner) = self.sessions.upgrade() {
+			Sessions { inner }.tell_above(&self.record);
+		}
+	}
+
 	/// Tells the parent that this session waits for the person.
 	fn tell_waiting(&self) {
 		if let Some(inner) = self.sessions.upgrade() {
@@ -641,6 +650,11 @@ impl Run {
 			}
 			Answer::Question { parameters, reply } => {
 				let result = self.record.answer(|requests| return requests.answer_question(&parameters, by));
+
+				if result.is_ok() {
+					self.record.hear_person();
+				}
+
 				let command =
 					DriverCommand::AnswerQuestion { question: parameters.question, answer: parameters.answer };
 
@@ -668,6 +682,11 @@ impl Run {
 
 		if let DriverCommand::ChangeConfiguration { option, value } = command {
 			self.record.ask_configuration(option, value);
+		}
+
+		// A session that goes on with what it did not finish has no report any more.
+		if matches!(command, DriverCommand::Prompt(_)) {
+			self.tell_above();
 		}
 
 		let result = plugin.on_command(self.record.identifier(), command).await;

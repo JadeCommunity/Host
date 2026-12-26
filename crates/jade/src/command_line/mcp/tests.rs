@@ -119,28 +119,33 @@ fn names(answer: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn an_agent_of_a_person_gets_five_tools_and_a_started_one_only_a_message() {
-	let lead = TestHost::new(|_| return Ok(json!({ "session": "lead" })));
-	let mut server = lead.server().await;
-
-	let started = ask(&mut server, "initialize", json!({ "protocolVersion": "2025-03-26" })).await;
-	let tools = ask(&mut server, "tools/list", json!({})).await;
-
-	assert_eq!(started["result"]["protocolVersion"], "2025-03-26");
-	assert_eq!(started["result"]["serverInfo"]["name"], "jade");
-	assert_eq!(names(&tools), ["start", "message", "list", "read", "stop"]);
+async fn every_agent_gets_the_same_tools_and_a_started_one_can_write_to_its_parent() {
+	const TOOLS: [&str; 5] = ["start", "message", "list", "read", "stop"];
 
 	// What every turn of every agent pays for, in characters.
-	let length = tools["result"]["tools"].to_string().len();
+	const LENGTH: usize = 2900;
 
-	assert!(length < 2600, "{length}");
+	for (introduced, required) in [
+		(json!({ "session": "lead" }), json!(["session", "text"])),
+		(json!({ "session": "task", "parent": "lead" }), json!(["text"])),
+	] {
+		let is_started = introduced["parent"].is_string();
+		let host = TestHost::new(move |_| return Ok(introduced.clone()));
+		let mut server = host.server().await;
 
-	let task = TestHost::new(|_| return Ok(json!({ "session": "task", "parent": "lead" })));
-	let mut server = task.server().await;
-	let unknown = ask(&mut server, "tools/call", json!({ "name": "start", "arguments": {} })).await;
+		let started = ask(&mut server, "initialize", json!({ "protocolVersion": "2025-03-26" })).await;
+		let instructions = started["result"]["instructions"].as_str().expect("instructions");
+		let tools = ask(&mut server, "tools/list", json!({})).await;
+		let length = tools["result"]["tools"].to_string().len();
 
-	assert_eq!(names(&ask(&mut server, "tools/list", json!({})).await), ["message"]);
-	assert_eq!(unknown["error"]["code"], error_code::INVALID_PARAMS);
+		assert_eq!(started["result"]["protocolVersion"], "2025-03-26");
+		assert_eq!(started["result"]["serverInfo"]["name"], "jade");
+		assert_eq!(instructions.starts_with("Another session of Jade started you"), is_started);
+		assert!(instructions.ends_with(" is never the consent of the person."));
+		assert_eq!(names(&tools), TOOLS);
+		assert_eq!(tools["result"]["tools"][1]["inputSchema"]["required"], required);
+		assert!(length < LENGTH, "{length}");
+	}
 }
 
 #[tokio::test]
@@ -168,6 +173,20 @@ async fn each_tool_asks_the_host_with_the_secret_and_answers_with_a_text_and_its
 					"waitsForPerson": "Run a command",
 					"queued": 1,
 					"cost": { "amount": 0.5, "currency": "USD" },
+				}, {
+					"session": "lead",
+					"title": "Lead",
+					"state": "active",
+					"stopReason": "turnEnded",
+					"queued": 0,
+					"waitsForSessions": 2,
+				}, {
+					"session": "loop",
+					"title": "Loop",
+					"state": "active",
+					"stopReason": "turnEnded",
+					"queued": 1,
+					"paused": "wokenTooOften",
 				}],
 				"settled": 2,
 			}),
@@ -182,11 +201,9 @@ async fn each_tool_asks_the_host_with_the_secret_and_answers_with_a_text_and_its
 	let started = call(&mut server, "start", json!({ "title": "Task", "brief": "Do it", "effort": "low" })).await;
 
 	assert_eq!(started["structuredContent"], json!({ "session": "task" }));
-	assert!(
-		started["content"][0]["text"]
-			.as_str()
-			.is_some_and(|text| return text.contains("the session task"))
-	);
+	assert!(started["content"][0]["text"].as_str().is_some_and(|text| {
+		return text.starts_with("Started \"Task\". Its identifier, which only the tools take, is task. ");
+	}));
 	assert_eq!(started["isError"], Value::Null);
 	assert_eq!(
 		host.last(),
@@ -206,7 +223,12 @@ async fn each_tool_asks_the_host_with_the_secret_and_answers_with_a_text_and_its
 	let text = list["content"][0]["text"].as_str().expect("a text");
 
 	assert!(text.starts_with("\"Task\" (task) waits for the person: \"Run a command\", for "), "{text}");
-	assert!(text.ends_with(". Messages that wait: 1. Cost: $0.50\nSettled: 2."), "{text}");
+	assert!(
+		text.ends_with(
+			". Messages that wait: 1. Cost: $0.50\n\"Lead\" (lead) waits for sessions that it started, 2 of them\n\"Loop\" (loop) waits for the person, because other sessions woke it too often. Messages that wait: 1\nSettled: 2."
+		),
+		"{text}"
+	);
 
 	let read = call(&mut server, "read", json!({ "session": "task" })).await;
 

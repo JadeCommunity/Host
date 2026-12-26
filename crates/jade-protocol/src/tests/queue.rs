@@ -40,6 +40,7 @@ fn arranged(prompts: &[&str], paused: Option<QueuePause>) -> Update {
 		prompts,
 		reports: Vec::new(),
 		paused,
+		wakes: None,
 	});
 }
 
@@ -50,6 +51,7 @@ fn reporting(reports: &[&str], paused: Option<QueuePause>) -> Update {
 		prompts: Vec::new(),
 		reports: reports.iter().copied().map(SessionIdentifier::new).collect(),
 		paused,
+		wakes: None,
 	});
 }
 
@@ -62,7 +64,7 @@ fn message_from(message: &str, senders: &[(&str, SenderPurpose)]) -> Update {
 	let senders = senders
 		.iter()
 		.map(|(session, purpose)| {
-			return MessageSender { session: SessionIdentifier::new(*session), purpose: purpose.clone() };
+			return MessageSender::new(SessionIdentifier::new(*session), purpose.clone());
 		})
 		.collect();
 

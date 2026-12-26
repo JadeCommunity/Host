@@ -2,10 +2,15 @@
 //!
 //! Nothing stores a report. The database has, for each started session, the last
 //! turn that its parent asked for and the last one that it was told about. A turn
-//! after that one which ended is a report, and its text comes from the transcript
-//! when the parent gets it. The parent looks at all that it started when one of
-//! them ends a turn, when its own turn ends and when the host starts, so an event
-//! that got lost is found the next time.
+//! after that one is a report once the session finished it, and its text comes from
+//! the transcript when the parent gets it. The parent looks at all that it started
+//! when something changes under it, when its own turn ends and when the host starts,
+//! so an event that got lost is found the next time.
+//!
+//! A session that started others itself often ends its turn only to wait for them.
+//! What it says then is no result. Their reports wake it, and it has finished when
+//! it waits for none any more. Its own report then has the last text that it wrote,
+//! and how long all of it took.
 //!
 //! One write adds the reports to the transcript of the parent, starts its turn and
 //! moves the mark of each session. So a host that crashes finds a report still to
@@ -20,9 +25,12 @@ use super::reading::last_text_of_turn;
 use super::reading::messages;
 use crate::agent::identifier::random_identifier;
 use crate::agent::letter::ReportLine;
+use crate::agent::letter::Stopper;
+use crate::agent::letter::Writer;
 use crate::agent::letter::join;
 use crate::session_store::SessionContent;
 use jade_protocol::ContentBlock;
+use jade_protocol::EndedTurn;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::MessageRole;
 use jade_protocol::MessageSender;
@@ -48,12 +56,50 @@ const MAXIMUM_REPORT_LENGTH: usize = 32 * 1024;
 /// at once leave room in the context of the parent. The others follow.
 const MAXIMUM_REPORTS_LENGTH: usize = 256 * 1024;
 
-/// What a started session tells its parent about one turn.
+/// What the host knows of the reports of a session beside their marks, while it
+/// runs. Without it a report says less, and none is lost.
+#[derive(Debug, Default)]
+pub(super) struct ReportNotes {
+	/// The turn that somebody stopped, by its prompt, or after which they stopped the
+	/// sessions under this one.
+	stop: Option<(MessageIdentifier, Stopper)>,
+
+	/// The turns that ended only to wait for other sessions.
+	waited: Vec<MessageIdentifier>,
+
+	/// Whether the parent heard last that the session did not finish what it asked for,
+	/// and did not stop it itself.
+	pub told_unfinished: bool,
+
+	/// The turn with which the person went on after that, by its prompt.
+	pub resumed: Option<MessageIdentifier>,
+}
+
+/// What the parent asked for in one turn, or in several of which the first ones only
+/// waited, and how it ended.
+struct AskedTurn {
+	first: TurnTimes,
+
+	/// The last turn of it. Other sessions woke this one after the first, or the person
+	/// went on with it after it was stopped.
+	last: TurnTimes,
+
+	/// The last turn that the parent asked for, by its prompt, which is the mark.
+	asked: MessageIdentifier,
+}
+
+/// What a started session tells its parent about one turn that it asked for.
 struct Report {
 	session: SessionIdentifier,
 
 	/// The turn, by its prompt.
 	turn: MessageIdentifier,
+
+	/// How it ended, for a client. The text says the same.
+	ended: EndedTurn,
+
+	/// Whether the session did not finish, and the parent did not stop it.
+	is_unfinished: bool,
 
 	/// When the turn ended, or started when the host did not see its end.
 	at: Timestamp,
@@ -62,12 +108,13 @@ struct Report {
 }
 
 impl SessionRecord {
-	/// Whether a turn ended that the parent asked for and did not hear about.
+	/// Whether the session finished a turn that the parent asked for and did not hear
+	/// about.
 	pub(in crate::agent) fn has_report(&self) -> bool {
 		let mut state = self.lock();
 
 		// The marks say it without the transcript, which would have to load.
-		return state.report_marks.is_open() && !state.untold_turns().is_empty();
+		return state.report_marks.is_open() && !self.waits_for_started(&mut state) && !state.untold_turns().is_empty();
 	}
 
 	/// This session does not want to hear about any turn of `started` that it asked
@@ -80,21 +127,24 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// The agent of this session stops the turn that runs in `started`, so it does
-	/// not want to hear about it. It still does when an earlier turn waits to be told,
-	/// because the mark would pass that one too. Returns whether a turn runs.
-	pub(in crate::agent) fn forget_running_turn_of(&self, started: &Self) -> bool {
+	/// The agent of this session stops `started`, so it does not want to hear about
+	/// what that does now. It still does when an earlier turn waits to be told, because
+	/// the mark would pass that one too. Returns whether something goes on there.
+	pub(in crate::agent) fn forget_work_of(&self, started: &Self) -> bool {
 		let mut state = self.lock();
 		let mut started_state = started.lock();
 
-		if started_state.cache.details().state != SessionState::Working {
+		let works = started_state.cache.details().state == SessionState::Working;
+		let waits = !works && started.waits_for_started(&mut started_state);
+
+		if !works && !waits && !started.has_moving_started() {
 			return false;
 		}
 
-		let turns = &started_state.cache.content().extras().turn_times;
-		started_state.stopped_by_parent = turns.last().map(|turn| return turn.prompt.clone());
+		started_state.note_stop(Stopper::Parent);
 
-		let is_first = started_state.untold_turns().is_empty();
+		// What a session waits with is no result yet, so it is not told either.
+		let is_first = started_state.untold_turns().len() <= usize::from(waits);
 		let told = is_first.then(|| return started_state.close_reports()).flatten();
 
 		drop(started_state);
@@ -104,11 +154,40 @@ impl SessionRecord {
 		return true;
 	}
 
-	/// The person stops every session that this one started, to have quiet. Their
-	/// reports wait until the person goes on with this one, unless a prompt of the
-	/// person waits here, which goes before the reports.
-	pub(in crate::agent) fn pause_for_reports(&self) {
+	/// The turn that runs is stopped, or the last one when none does.
+	pub(in crate::agent) fn note_stop(&self, stopper: Stopper) {
+		self.lock().note_stop(stopper);
+	}
+
+	/// Whether somebody stopped the last turn. Its agent can still run for a moment.
+	pub(in crate::agent) fn is_stopped(&self) -> bool {
+		let state = self.lock();
+		let last = state.cache.facts().last_turn.as_ref();
+
+		return last
+			.zip(state.report_notes.stop.as_ref())
+			.is_some_and(|(last, (turn, _))| return last.prompt == *turn);
+	}
+
+	/// Notes a turn that ended only to wait for other sessions.
+	pub(super) fn note_waiting(&self, state: &mut RecordState) {
+		if self.waits_for_started(state)
+			&& let Some(turn) = state.cache.facts().last_turn.clone()
+		{
+			state.report_notes.waited.push(turn.prompt);
+		}
+	}
+
+	/// `stopper` stops every session under this one, or under one above it. The reports
+	/// that this one waits for wait until somebody goes on with it, unless a prompt of
+	/// the person waits here, which goes before the reports.
+	pub(in crate::agent) fn pause_for_reports(&self, stopper: Stopper) {
 		let mut state = self.lock();
+
+		if state.cache.details().state != SessionState::Working && self.expects_reports(&state) {
+			state.note_stop(stopper);
+		}
+
 		let queue = state.cache.content().queue();
 
 		if queue.paused.is_some() || queue.prompts.iter().any(|prompt| return prompt.senders.is_empty()) {
@@ -126,7 +205,7 @@ impl SessionRecord {
 
 		self.find_reports(&mut state);
 
-		return state.can_take_reports();
+		return self.is_about_to_wake(&mut state);
 	}
 
 	/// Starts a turn with the reports that wait, and returns it for the agent.
@@ -136,7 +215,7 @@ impl SessionRecord {
 
 		self.find_reports(&mut state);
 
-		if !state.can_take_reports() {
+		if !self.is_about_to_wake(&mut state) {
 			return None;
 		}
 
@@ -159,6 +238,17 @@ impl SessionRecord {
 		return started;
 	}
 
+	/// Whether a report wakes the agent now: it rests, the person did not settle the
+	/// session, and the queue is not paused. When other sessions woke the agent too
+	/// often, the queue pauses instead.
+	pub(super) fn is_about_to_wake(&self, state: &mut RecordState) -> bool {
+		if state.cache.details().state != SessionState::Active || self.reporting(state).is_empty() {
+			return false;
+		}
+
+		return state.cache.content().queue().paused.is_none() && !self.brake(state);
+	}
+
 	/// Makes the queue say which of the started sessions have a report.
 	pub(super) fn find_reports(&self, state: &mut RecordState) {
 		let reports: Vec<_> = self
@@ -178,13 +268,17 @@ impl SessionRecord {
 	pub(super) fn take_reports(&self, state: &mut RecordState) -> Option<Vec<PromptContent>> {
 		let reporting = self.reporting(state);
 
+		if reporting.is_empty() || self.brake(state) {
+			return None;
+		}
+
 		// Held until the marks moved, so that no turn of them starts or ends between the report and its mark.
 		let mut states: Vec<_> = reporting.iter().map(|session| return session.lock()).collect();
 
 		let mut reports: Vec<Report> = reporting
 			.iter()
 			.zip(&mut states)
-			.flat_map(|(_, state)| return state.reports())
+			.flat_map(|(session, state)| return session.reports(state))
 			.collect();
 
 		reports.sort_by_key(|report| return report.at);
@@ -210,13 +304,16 @@ impl SessionRecord {
 		let senders = reports
 			.iter()
 			.map(|report| {
-				return MessageSender { session: report.session.clone(), purpose: SenderPurpose::Report };
+				let turn = Some(report.ended.clone());
+
+				return MessageSender { session: report.session.clone(), purpose: SenderPurpose::Report, turn };
 			})
 			.collect();
 
 		let texts: Vec<TextContent> = reports.iter().map(|report| return TextContent::new(&report.text)).collect();
 
 		// Of two turns of a session, the later one is the last in the list, and its mark stays.
+		let unfinished: Vec<bool> = reports.iter().map(|report| return report.is_unfinished).collect();
 		let reported: Vec<_> = reports.into_iter().map(|report| return (report.session, report.turn)).collect();
 
 		let start = TurnStart {
@@ -230,11 +327,15 @@ impl SessionRecord {
 
 		self.start_turn(state, start);
 
-		for (session, turn) in reported {
+		for ((session, turn), is_unfinished) in reported.into_iter().zip(unfinished) {
 			let place = reporting.iter().position(|record| return record.identifier == session);
 
 			if let Some(place) = place {
-				states[place].report_marks.reported = Some(turn);
+				let state = &mut states[place];
+
+				state.report_marks.reported = Some(turn);
+				state.report_notes.told_unfinished = is_unfinished;
+				state.report_notes.waited.clear();
 			}
 		}
 
@@ -255,9 +356,18 @@ impl RecordState {
 		}
 	}
 
+	fn note_stop(&mut self, stopper: Stopper) {
+		if let Some(turn) = &self.cache.facts().last_turn {
+			self.report_notes.stop = Some((turn.prompt.clone(), stopper));
+		}
+	}
+
 	/// Marks every turn that the parent asked for as told. Returns the last one when
 	/// that changes the mark.
 	fn close_reports(&mut self) -> Option<MessageIdentifier> {
+		self.report_notes.told_unfinished = false;
+		self.report_notes.waited.clear();
+
 		if !self.report_marks.is_open() {
 			return None;
 		}
@@ -267,23 +377,21 @@ impl RecordState {
 		return self.report_marks.reported.clone();
 	}
 
-	/// Whether the reports that wait can wake the agent: it rests, the person did
-	/// not settle the session, and the queue is not paused.
-	pub(super) fn can_take_reports(&mut self) -> bool {
-		let rests = self.cache.details().state == SessionState::Active;
-		let queue = self.cache.content().queue();
-
-		return rests && queue.paused.is_none() && !queue.reports.is_empty();
-	}
-
-	/// The turns that the parent asked for, that ended and that it did not hear
-	/// about, oldest first.
-	fn untold_turns(&mut self) -> Vec<TurnTimes> {
+	/// What the parent asked for and did not hear about, oldest first, as far as it
+	/// ended.
+	///
+	/// Each starts with a turn that the parent asked for, and goes on with those in
+	/// which other sessions woke this one. When it did not finish, the next turn of the
+	/// person goes on with it, and when it only waited, so does the next one that the
+	/// parent asks for.
+	fn untold_turns(&mut self) -> Vec<AskedTurn> {
 		let Some(parent) = self.cache.details().parent.clone() else {
 			return Vec::new();
 		};
 
 		let reported = self.report_marks.reported.clone();
+		let newest_asked = self.report_marks.asked.clone();
+		let waited = self.report_notes.waited.clone();
 		let content = self.cache.content();
 		let turns = &content.extras().turn_times;
 
@@ -296,25 +404,60 @@ impl RecordState {
 				.map_or(turns.len(), |position| return position + 1);
 		});
 
-		let runs = usize::from(content.turn().state != TurnState::Idle);
-		let ended = turns.len().saturating_sub(runs);
+		let mut asked: Vec<AskedTurn> = Vec::new();
 
-		return turns
-			.get(told..ended)
-			.unwrap_or_default()
-			.iter()
-			.filter(|turn| return is_from(content, &turn.prompt, &parent))
-			.cloned()
-			.collect();
+		for turn in turns.get(told..).unwrap_or_default() {
+			let writer = writer_of(content, &turn.prompt, &parent);
+			let is_asked = writer == Some(Writer::Parent) || newest_asked.as_ref() == Some(&turn.prompt);
+
+			let before = asked.last_mut().filter(|before| {
+				return match writer {
+					Some(Writer::Started) => true,
+					Some(Writer::Parent) => waited.contains(&before.last.prompt),
+					None => before.last.stop_reason != Some(StopReason::TurnEnded),
+				};
+			});
+
+			match before {
+				Some(before) => {
+					before.last = turn.clone();
+
+					if is_asked {
+						before.asked = turn.prompt.clone();
+					}
+				}
+				None if is_asked => {
+					asked.push(AskedTurn { first: turn.clone(), last: turn.clone(), asked: turn.prompt.clone() });
+				}
+				None => {}
+			}
+		}
+
+		let running = turns.last().filter(|_| return content.turn().state != TurnState::Idle);
+
+		if asked
+			.last()
+			.zip(running)
+			.is_some_and(|(asked, running)| return asked.last.prompt == running.prompt)
+		{
+			asked.pop();
+		}
+
+		return asked;
 	}
+}
 
-	/// What the parent gets about each of its [`untold_turns`](Self::untold_turns).
-	fn reports(&mut self) -> Vec<Report> {
-		let turns = self.untold_turns();
-		let details = self.cache.details().clone();
-		let reported = self.report_marks.reported.clone();
-		let stopped_by_parent = self.stopped_by_parent.clone();
-		let content = self.cache.content();
+impl SessionRecord {
+	/// What the parent gets about each turn that it asked for and did not hear about.
+	fn reports(&self, state: &mut RecordState) -> Vec<Report> {
+		let turns = state.untold_turns();
+		let waits = self.expects_reports(state);
+		let details = state.cache.details().clone();
+		let reported = state.report_marks.reported.clone();
+		let stop = state.report_notes.stop.clone();
+		let resumed = state.report_notes.resumed.clone();
+		let content = state.cache.content();
+		let pause = content.queue().paused.clone().filter(|_| return waits);
 		let person_wrote = has_message_of_person(content, reported.as_ref());
 		let cost = content.extras().usage.cost.clone();
 		let last = turns.len().saturating_sub(1);
@@ -322,12 +465,19 @@ impl RecordState {
 		return turns
 			.into_iter()
 			.enumerate()
-			.map(|(index, turn)| {
-				// The error of the session belongs to its last turn.
-				let error = details
-					.error
+			.map(|(index, AskedTurn { first, last: end, asked })| {
+				let is_last = index == last;
+				let turn = TurnTimes { started_at: first.started_at, ..end };
+				let pause = pause.as_ref().filter(|_| return is_last);
+				let is_unfinished = turn.stop_reason != Some(StopReason::TurnEnded) || pause.is_some();
+
+				let stopped_by = stop
 					.as_ref()
-					.filter(|_| return index == last && turn.stop_reason != Some(StopReason::TurnEnded));
+					.filter(|(stopped, _)| return *stopped == turn.prompt)
+					.map(|(_, stopper)| return *stopper);
+
+				// The error of the session belongs to its last turn, or to an agent that did not start for a report after it.
+				let error = details.error.as_ref().filter(|_| return is_last && is_unfinished);
 
 				let written = last_text_of_turn(content, &turn.prompt, MAXIMUM_REPORT_LENGTH);
 
@@ -337,8 +487,10 @@ impl RecordState {
 					cost: cost.as_ref(),
 					error: error.map(|error| return error.message.as_str()),
 					person_wrote,
-					stopped_by_parent: stopped_by_parent.as_ref() == Some(&turn.prompt),
+					resumed: resumed.as_ref() == Some(&first.prompt),
+					stopped_by,
 					missing: written.as_ref().map(|(_, missing)| return *missing),
+					pause,
 				}
 				.to_string();
 
@@ -350,7 +502,14 @@ impl RecordState {
 				return Report {
 					session: details.identifier.clone(),
 					at: turn.ended_at.unwrap_or(turn.started_at),
-					turn: turn.prompt,
+					ended: EndedTurn {
+						started_at: turn.started_at,
+						ended_at: turn.ended_at,
+						stop_reason: turn.stop_reason,
+						cost: cost.clone(),
+					},
+					turn: asked,
+					is_unfinished: is_unfinished && !matches!(stopped_by, Some(Stopper::Parent | Stopper::Above)),
 					text,
 				};
 			})
@@ -358,12 +517,20 @@ impl RecordState {
 	}
 }
 
-/// Whether `sender` wrote the message `message`.
-fn is_from(content: &SessionContent, message: &MessageIdentifier, sender: &SessionIdentifier) -> bool {
-	return matches!(
-		content.entries_from(message).first(),
-		Some(TranscriptEntry::Message(message)) if message.senders.iter().any(|known| return known.session == *sender)
-	);
+/// Which session wrote the message `message`: `parent`, or one that this one
+/// started. Nothing for one of the person.
+fn writer_of(content: &SessionContent, message: &MessageIdentifier, parent: &SessionIdentifier) -> Option<Writer> {
+	let Some(TranscriptEntry::Message(message)) = content.entries_from(message).first() else {
+		return None;
+	};
+
+	if message.senders.is_empty() {
+		return None;
+	}
+
+	let is_from_parent = message.senders.iter().any(|sender| return sender.session == *parent);
+
+	return Some(if is_from_parent { Writer::Parent } else { Writer::Started });
 }
 
 /// Whether the person wrote to the session after the turn of `after`, or ever.

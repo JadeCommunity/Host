@@ -396,6 +396,7 @@ fn details(session: &str, agent_session: Option<AgentSessionIdentifier>, title: 
 		waiting_for_person: None,
 		settles_after_turn: None,
 		queue_paused: None,
+		woken_too_often: None,
 		error: None,
 		updated_at: None,
 		lines_added: None,
