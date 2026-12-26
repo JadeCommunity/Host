@@ -1,6 +1,5 @@
 //! The state directory (D-0046): a version number, the logs, and the
-//! profiles. A newer host migrates an older directory forward and refuses a
-//! newer one.
+//! profiles. A host refuses the directory of a newer one.
 //!
 //! ```text
 //! <state directory>/
@@ -9,8 +8,9 @@
 //!     plugins.log
 //!   profiles/
 //!     Default/
+//!       backups/
 //!       session-folders/
-//!   backups/
+//!       sessions.sqlite
 //!   listing/
 //! ```
 //!
@@ -24,6 +24,9 @@
 //! project, named after the session (D-0143). Agents write in them, so the host
 //! reads nothing there. It creates each one when the agent of the session
 //! starts, and never deletes one.
+//!
+//! `sessions.sqlite` of a profile has a version of its own. `backups/` holds the
+//! copies that the host makes before it migrates it (T-0234).
 
 use std::fs;
 use std::fs::DirBuilder;
@@ -37,14 +40,10 @@ pub use self::error::StateError;
 pub use self::lock::HostLock;
 pub use self::lock::LOCK_FILE_NAME;
 pub use self::logs::RotatingLog;
-pub use self::migration::CURRENT_VERSION;
-pub use self::migration::Migration;
 
-mod backup;
 mod error;
 mod lock;
 mod logs;
-mod migration;
 #[cfg(test)]
 mod tests;
 mod version;
@@ -60,8 +59,10 @@ const SESSION_FOLDERS: &str = "session-folders";
 /// profiles are inside it, and no other user has a reason to open it.
 pub const DIRECTORY_MODE: u32 = 0o700;
 
-/// How many copies made before a migration the host keeps (D-0046).
-pub const BACKUP_COUNT: usize = 3;
+/// The version of the state directory that this host writes. It is about where
+/// things are, and the first one is the only one so far. The next one needs a
+/// migration, which this host does not have.
+pub const CURRENT_VERSION: u32 = 1;
 
 /// An open state directory at the version of this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,57 +71,29 @@ pub struct StateDirectory {
 }
 
 impl StateDirectory {
-	/// Opens the state directory at `path`, creating it when it is missing.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the directory is newer than this host, when a
-	/// migration fails, or when a file cannot be read or written.
-	pub fn open(path: impl Into<PathBuf>) -> Result<Self, StateError> {
-		return Self::open_with(path, CURRENT_VERSION, migration::MIGRATIONS);
-	}
-
-	/// Opens the directory for a host at `current_version` with its
-	/// `migrations`. Each migration takes the directory one version forward,
-	/// so `migrations` needs one for every version below `current_version`.
-	///
-	/// A directory of an older version is copied first, migrated step by step,
-	/// and then its version file is written. A newer directory is left alone.
+	/// Opens the state directory at `path`, creating it when it is missing. A
+	/// newer directory is left alone.
 	///
 	/// The directory is private to the user (mode 0700), whether it is new or
 	/// already existed with a wider mode.
 	///
 	/// # Errors
 	///
-	/// Same as [`StateDirectory::open`].
-	pub fn open_with(
-		path: impl Into<PathBuf>,
-		current_version: u32,
-		migrations: &[Migration],
-	) -> Result<Self, StateError> {
+	/// Returns an error when the directory is newer than this host, or when a file
+	/// cannot be read or written.
+	pub fn open(path: impl Into<PathBuf>) -> Result<Self, StateError> {
 		let path = path.into();
+		let found = version::read(&path)?;
 
-		match version::read(&path)? {
-			None => {
-				secure(&path)?;
-				create_layout(&path)?;
-				version::write(&path, current_version)?;
-			}
-			Some(found) if found > current_version => {
-				return Err(StateError::NewerDirectory { path, found, supported: current_version });
-			}
-			Some(found) if found < current_version => {
-				secure(&path)?;
-				backup::create(&path, found)?;
-				migration::run(&path, found, current_version, migrations)?;
-				create_layout(&path)?;
-				version::write(&path, current_version)?;
-				backup::prune(&path, BACKUP_COUNT)?;
-			}
-			Some(_) => {
-				secure(&path)?;
-				create_layout(&path)?;
-			}
+		if let Some(found) = found.filter(|found| return *found > CURRENT_VERSION) {
+			return Err(StateError::NewerDirectory { path, found, supported: CURRENT_VERSION });
+		}
+
+		secure(&path)?;
+		create_layout(&path)?;
+
+		if found.is_none() {
+			version::write(&path, CURRENT_VERSION)?;
 		}
 
 		return Ok(Self { path });
