@@ -7,6 +7,7 @@ use super::script::text;
 use super::support::AGENT;
 use super::support::Client;
 use super::support::Fixture;
+use crate::session_store::RequestFailure;
 use crate::test_support::within;
 use jade_protocol::HostSessions;
 use jade_protocol::SessionPromptError;
@@ -137,9 +138,13 @@ async fn no_turn_starts_between_the_look_at_the_sessions_and_the_stop() {
 		let prompts = within(prompts.join_all()).await;
 
 		if stopped.is_ok() {
-			let refused = Err(SessionPromptError::from(HostStopping {}));
+			let refused = SessionPromptError::from(HostStopping {});
 
-			assert!(prompts.iter().all(|prompt| return *prompt == refused), "{prompts:?}");
+			let all_refused = prompts
+				.iter()
+				.all(|prompt| return matches!(prompt, Err(RequestFailure::Rejected(reason)) if *reason == refused));
+
+			assert!(all_refused, "{prompts:?}");
 			assert_eq!(fixture.sessions.work(), IDLE);
 
 			continue;

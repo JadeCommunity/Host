@@ -60,10 +60,8 @@ impl Projects {
 		return Arc::new_cyclic(|projects: &Weak<Self>| {
 			let projects = projects.clone();
 
-			// A snapshot that cannot be read from the database is no snapshot,
-			// and the subscription that asked for it fails.
-			let topic = Topic::with_snapshots(DEFAULT_RETENTION, 0, move || {
-				return projects.upgrade().and_then(|projects| return projects.snapshot().ok());
+			let topic = Topic::with_stored_snapshots(DEFAULT_RETENTION, 0, move || {
+				return projects.upgrade().map(|projects| return projects.snapshot());
 			});
 
 			return Self { store, changes: Mutex::new(()), topic };

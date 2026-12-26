@@ -14,6 +14,7 @@ use crate::agent::sessions::Inner;
 use crate::agent::sessions::NewSession;
 use crate::agent::sessions::Sessions;
 use crate::agent::sessions::check_offered;
+use crate::session_store::RequestFailure;
 use jade_protocol::AgentToolIntroduceError;
 use jade_protocol::AgentToolIntroduceResult;
 use jade_protocol::AgentToolListError;
@@ -163,41 +164,42 @@ impl Sessions {
 	/// stopped, when the caller did not start the session, when nobody started the caller or the person settled or deleted
 	/// that session, when the text would start a turn and as many started sessions work
 	/// as the host lets, when the text is too long, when the queue is full, when the
-	/// agent of the session cannot start, and when the host stops.
+	/// agent of the session cannot start, when the database cannot be read, and when the
+	/// host stops.
 	pub async fn write_message(
 		&self,
 		parameters: AgentToolMessageParameters,
-	) -> Result<AgentToolMessageResult, AgentToolMessageError> {
+	) -> Result<AgentToolMessageResult, RequestFailure<AgentToolMessageError>> {
 		let AgentToolMessageParameters { secret, session, text } = parameters;
-		let caller = self.inner.caller(&secret)?;
+		let caller = self.inner.caller(&secret).map_err(RequestFailure::rejected)?;
 
-		check_goes_on(&caller)?;
+		check_goes_on(&caller).map_err(RequestFailure::rejected)?;
 
 		let Some(session) = session else {
 			let parent = caller
 				.parent()
 				.filter(|parent| return parent.hears_others())
-				.ok_or(ParentUnavailable {})?;
+				.ok_or_else(|| return RequestFailure::rejected(ParentUnavailable {}))?;
 
-			let prompt = letter(&caller, &parent, Writer::Started, &text)?;
-			let result = self.send_prompt::<AgentToolMessageError>(parent.identifier(), prompt).await?;
+			let prompt = letter(&caller, &parent, Writer::Started, &text).map_err(RequestFailure::rejected)?;
+			let result = self.send_prompt(parent.identifier(), prompt).await?;
 
 			return Ok(AgentToolMessageResult { queued: result.queued });
 		};
 
-		let started = started_by(&caller, &session)?;
-		let prompt = letter(&caller, &started, Writer::Parent, &text)?;
+		let started = started_by(&caller, &session).map_err(RequestFailure::rejected)?;
+		let prompt = letter(&caller, &started, Writer::Parent, &text).map_err(RequestFailure::rejected)?;
 
 		// Only a text that starts a turn needs room. One that waits goes after a turn that counts already.
 		let room = self.inner.started_turns.lock().await;
 
 		if !started.works() {
-			self.inner.check_room(&caller)?;
+			self.inner.check_room(&caller).map_err(RequestFailure::rejected)?;
 		}
 
-		check_goes_on(&caller)?;
+		check_goes_on(&caller).map_err(RequestFailure::rejected)?;
 
-		let result = self.send_prompt::<AgentToolMessageError>(&session, prompt).await?;
+		let result = self.send_prompt(&session, prompt).await?;
 		drop(room);
 
 		self.inner.settle_after_delete(&caller, &started);
@@ -225,14 +227,17 @@ impl Sessions {
 	///
 	/// # Errors
 	///
-	/// Fails when no agent that runs has the secret, and when the caller did not
-	/// start the session.
+	/// Fails when no agent that runs has the secret, when the caller did not start the
+	/// session, and when the database cannot be read.
 	pub fn read_started(
 		&self,
 		parameters: &AgentToolReadParameters,
-	) -> Result<AgentToolReadResult, AgentToolReadError> {
-		let caller = self.inner.caller(&parameters.secret)?;
-		let started = started_by(&caller, &parameters.session)?;
+	) -> Result<AgentToolReadResult, RequestFailure<AgentToolReadError>> {
+		let caller = self.inner.caller(&parameters.secret).map_err(RequestFailure::rejected)?;
+		let started = started_by(&caller, &parameters.session).map_err(RequestFailure::rejected)?;
+
+		started.load()?;
+
 		let count = usize::try_from(parameters.messages).unwrap_or(usize::MAX);
 
 		return Ok(AgentToolReadResult { messages: started.last_messages(count) });

@@ -30,6 +30,7 @@ use crate::agent::letter::Stopper;
 use crate::agent::letter::Writer;
 use crate::agent::letter::join;
 use crate::session_store::SessionContent;
+use crate::session_store::StoreError;
 use jade_protocol::ContentBlock;
 use jade_protocol::EndedTurn;
 use jade_protocol::MessageIdentifier;
@@ -116,6 +117,24 @@ impl SessionRecord {
 
 		// The marks say it without the transcript, which would have to load.
 		return state.report_marks.is_open() && !self.waits_for_started(&mut state) && !state.untold_turns().is_empty();
+	}
+
+	/// Reads the sessions that have something to report from the database, unless that
+	/// worked before.
+	///
+	/// # Errors
+	///
+	/// Fails when one of them cannot be read. Its report would be left out.
+	pub(in crate::agent) fn load_reports(&self) -> Result<(), StoreError> {
+		for started in self.started() {
+			let mut state = started.lock();
+
+			if state.report_marks.is_open() {
+				state.cache.load()?;
+			}
+		}
+
+		return Ok(());
 	}
 
 	/// This session does not want to hear about any turn of `started` that it asked
@@ -240,10 +259,12 @@ impl SessionRecord {
 	}
 
 	/// Whether a report wakes the agent now: it rests, the person did not settle the
-	/// session, and the queue is not paused. When other sessions woke the agent too
-	/// often, the queue pauses instead.
+	/// session, the session can be read, and the queue is not paused. When other
+	/// sessions woke the agent too often, the queue pauses instead.
 	pub(super) fn is_about_to_wake(&self, state: &mut RecordState) -> bool {
-		if state.cache.details().state != SessionState::Active || self.reporting(state).is_empty() {
+		let rests = state.cache.details().state == SessionState::Active;
+
+		if !rests || self.reporting(state).is_empty() || state.cache.load().is_err() {
 			return false;
 		}
 

@@ -80,6 +80,92 @@ async fn a_cache_that_missed_the_end_of_a_message_takes_it_from_the_log() {
 	assert_eq!(restored.turn.stop_reason, Some(StopReason::HostStopped), "the host stopped during the turn");
 }
 
+/// One read fails, as after an error of the disk, and every later one works.
+#[tokio::test]
+async fn a_read_that_fails_changes_nothing_in_the_database() {
+	let host = TestHost::new(DEFAULT_RETENTION);
+	let identifier = SessionIdentifier::new("read");
+	let session = host.create("read");
+
+	session.publish(&turn("read", TurnState::Running));
+
+	for number in 0..3 {
+		session.publish(&chunk("read", &format!("message-{number}"), "text"));
+	}
+
+	session.publish(&turn("read", TurnState::Idle));
+
+	let store = Arc::new(SessionStore::open(&host.database()).expect("the store opens again"));
+	let stored = store.sessions().expect("the sessions read").remove(0);
+	let sequence = stored.sequence;
+	let restored = TestSession::restore(&store, stored);
+	let before = store.cache(&identifier).expect("the cache reads");
+	let database = rusqlite::Connection::open(host.database()).expect("the database opens");
+
+	// The writes work, so an empty conversation would take the place of the one that is there.
+	database
+		.execute_batch("ALTER TABLE queued_prompts RENAME COLUMN senders TO hidden")
+		.expect("the reads fail from now on");
+
+	let error = restored.read().expect_err("the session cannot be read");
+
+	assert!(error.to_string().starts_with("the host could not read the session \"read\""), "{error}");
+
+	restored.publish(&chunk("read", "new", "a new message"));
+	restored.publish(&turn("read", TurnState::Running));
+
+	database
+		.execute_batch("ALTER TABLE queued_prompts RENAME COLUMN hidden TO senders")
+		.expect("the reads work again");
+
+	let after = store.cache(&identifier).expect("the cache reads");
+
+	assert_eq!(after.transcript, before.transcript);
+	assert_eq!(after.extras, before.extras);
+	assert!(after.updates.is_empty(), "{:?}", after.updates);
+
+	// The same session reads now, and goes on after what it had.
+	assert_eq!(restored.snapshot().sequence, sequence);
+
+	restored.publish(&chunk("read", "new", "a new message"));
+
+	let transcript = store.cache(&identifier).expect("the cache reads").transcript;
+	let identifiers: Vec<_> = messages(&transcript).into_iter().map(|(message, _)| return message).collect();
+
+	assert_eq!(identifiers, ["message-0", "message-1", "message-2", "new"]);
+}
+
+/// The host takes the end of a message from the log, and cannot save what it made of
+/// it. The next write lets the log go, so it has to have the message.
+#[tokio::test]
+async fn what_a_read_could_not_save_goes_with_the_next_write() {
+	let host = TestHost::new(DEFAULT_RETENTION);
+	let identifier = SessionIdentifier::new("crash");
+	let session = host.create("crash");
+
+	session.publish(&turn("crash", TurnState::Running));
+	session.publish(&chunk("crash", "reply", "Hel"));
+	session.publish(&chunk("crash", "reply", "lo"));
+
+	let store = Arc::new(SessionStore::open(&host.database()).expect("the store opens again"));
+	let stored = store.sessions().expect("the sessions read").remove(0);
+	let restored = TestSession::restore(&store, stored);
+	let database = rusqlite::Connection::open(host.database()).expect("the database opens");
+
+	database
+		.execute_batch("CREATE TRIGGER failing BEFORE UPDATE ON caches BEGIN SELECT RAISE(ABORT, 'a test'); END")
+		.expect("the writes fail from now on");
+
+	restored.snapshot();
+	database.execute_batch("DROP TRIGGER failing").expect("the writes work again");
+	restored.publish(&turn("crash", TurnState::Running));
+
+	let cache = store.cache(&identifier).expect("the cache reads");
+
+	assert_eq!(messages(&cache.transcript), reply("Hello"));
+	assert!(cache.updates.is_empty(), "{:?}", cache.updates);
+}
+
 #[tokio::test]
 async fn a_session_stored_before_turn_times_loads_without_them() {
 	let host = TestHost::new(DEFAULT_RETENTION);

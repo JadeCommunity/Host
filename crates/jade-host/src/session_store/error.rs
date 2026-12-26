@@ -22,6 +22,16 @@ pub enum StoreError {
 	#[error("the session database has no image {0}")]
 	MissingImage(ImageIdentifier),
 
+	/// The conversation of a session could not be read. The host leaves what the
+	/// database has as it is, and reads it again the next time.
+	#[error("the host could not read the session {title:?}, and left it as it is: {source}")]
+	UnreadSession {
+		/// Its title, or its identifier when it has none.
+		title: String,
+
+		source: Box<Self>,
+	},
+
 	#[error("the session database: {0}")]
 	Database(#[from] rusqlite::Error),
 

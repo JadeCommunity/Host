@@ -395,5 +395,6 @@ fn start_failure(reason: StartFailure) -> ErrorObject {
 			SubscribeError::AheadOfTopic { latest_sequence: latest }.into_error_object()
 		}
 		StartFailure::Dropped => ErrorObject::new(error_code::UNKNOWN_TOPIC, "the topic no longer exists"),
+		StartFailure::Unreadable(reason) => ErrorObject::new(error_code::INTERNAL_ERROR, reason),
 	};
 }

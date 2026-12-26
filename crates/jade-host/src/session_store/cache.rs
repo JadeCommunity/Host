@@ -40,10 +40,16 @@ use std::sync::Arc;
 /// newest sequence number of the topic.
 ///
 /// The content of a session that the store kept loads when something first
-/// needs it.
+/// needs it. While the store cannot be read there is none, and nothing but the
+/// details of the session can change, because any other write would take the place
+/// of what the store has.
 pub struct SessionCache {
 	details: Session,
 	content: Option<SessionContent>,
+
+	/// What stands in for a content that could not be read. It stays empty.
+	nothing: SessionContent,
+
 	topic: Topic,
 	store: Arc<SessionStore>,
 	index: Arc<SessionIndex>,
@@ -202,6 +208,7 @@ impl SessionCache {
 		let mut cache = Self {
 			details: stored.details,
 			content: Some(SessionContent::default()),
+			nothing: SessionContent::default(),
 			topic,
 			store,
 			index,
@@ -230,6 +237,7 @@ impl SessionCache {
 		return Self {
 			details,
 			content: None,
+			nothing: SessionContent::default(),
 			topic,
 			store,
 			index,
@@ -253,9 +261,22 @@ impl SessionCache {
 		return &self.details;
 	}
 
-	/// The content of the session, which loads from the store the first time.
+	/// Reads the content of the session from the store, unless that worked before.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read. The next call tries again.
+	pub fn load(&mut self) -> Result<(), StoreError> {
+		return self.loaded().map(drop);
+	}
+
+	/// The content of the session, which loads from the store the first time. It is
+	/// empty while the store cannot be read, so whoever shows it or decides something
+	/// for the person calls [`load`](Self::load) before.
 	pub fn content(&mut self) -> &SessionContent {
-		return self.load();
+		let _ = self.load();
+
+		return self.content.as_ref().unwrap_or(&self.nothing);
 	}
 
 	/// What an overview shows of the session. It is there without the content.
@@ -283,21 +304,22 @@ impl SessionCache {
 	/// Publishes updates as [`publish`](Self::publish) does, one after the other,
 	/// and saves them in one write with what comes besides them. A host that crashes
 	/// leaves all of it or nothing.
+	///
+	/// Does nothing when they change a content that cannot be read. No agent runs such
+	/// a session, so what comes is about its queue, which stays as the store has it.
 	pub fn publish_together(&mut self, updates: &[Update], besides: Besides<'_>) {
+		let changes_content = updates.iter().any(|update| return !matches!(update, Update::SessionDetails(_)));
+
+		if changes_content && self.load().is_err() {
+			return;
+		}
+
 		let mut published = Vec::with_capacity(updates.len());
 
 		for update in updates {
 			self.facts.apply(update);
 
-			let change = match update {
-				Update::SessionDetails(details) => {
-					apply_details(&mut self.details, details);
-
-					Change::Details
-				}
-				Update::SessionQueuedPrompt(_) | Update::SessionQueue(_) => self.change_queue(update),
-				_ => self.load().apply(update),
-			};
+			let change = self.apply(update);
 
 			let payload = Payload::from(update);
 			let sequence = self.topic.publish(payload.clone());
@@ -329,11 +351,15 @@ impl SessionCache {
 
 	/// The whole state of the session, and the sequence number of the newest
 	/// update that it reflects.
-	pub fn snapshot(&mut self) -> Snapshot {
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read.
+	pub fn snapshot(&mut self) -> Result<Snapshot, StoreError> {
 		let details = self.details.clone();
-		let payload = self.load().snapshot(details);
+		let payload = self.loaded()?.snapshot(details);
 
-		return Snapshot { sequence: self.topic.latest_sequence(), payload };
+		return Ok(Snapshot { sequence: self.topic.latest_sequence(), payload });
 	}
 
 	/// The bytes of an image of the transcript or of the queue.
@@ -345,10 +371,22 @@ impl SessionCache {
 		return self.store.image(&self.details.identifier, image);
 	}
 
-	/// Applies an update that adds, changes or removes a prompt of the queue. The
-	/// images that the queue no longer names go with the next write.
-	fn change_queue(&mut self, update: &Update) -> Change {
-		let content = self.load();
+	fn apply(&mut self, update: &Update) -> Change {
+		if let Update::SessionDetails(details) = update {
+			apply_details(&mut self.details, details);
+
+			return Change::Details;
+		}
+
+		let Some(content) = &mut self.content else {
+			return Change::Nothing;
+		};
+
+		if !matches!(update, Update::SessionQueuedPrompt(_) | Update::SessionQueue(_)) {
+			return content.apply(update);
+		}
+
+		// The images that the queue no longer names go with the next write.
 		let before = images_of(content.queue());
 		let change = content.apply(update);
 		let after = images_of(content.queue());
@@ -365,7 +403,7 @@ impl SessionCache {
 	/// Publishes the lines that the diffs added and removed, when they differ
 	/// from what the details say.
 	fn publish_line_counts(&mut self) {
-		let lines = self.load().lines();
+		let lines = self.content().lines();
 
 		if lines.added == self.details.lines_added && lines.removed == self.details.lines_removed {
 			return;
@@ -381,7 +419,7 @@ impl SessionCache {
 	/// Publishes whether the queue is paused, and by the brake, when that differs
 	/// from what the details say.
 	fn publish_queue_pause(&mut self) {
-		let paused = &self.load().queue().paused;
+		let paused = &self.content().queue().paused;
 		let is_paused = paused.is_some();
 		let woken_too_often = *paused == Some(QueuePause::WokenTooOften);
 
@@ -485,27 +523,27 @@ impl SessionCache {
 		}
 	}
 
-	fn load(&mut self) -> &mut SessionContent {
-		if self.content.is_none() {
-			let content = self.read();
-			self.content = Some(content);
-		}
+	fn loaded(&mut self) -> Result<&mut SessionContent, StoreError> {
+		let content = match self.content.take() {
+			Some(content) => content,
+			None => self.read().map_err(|source| {
+				let Session { identifier, title, .. } = &self.details;
 
-		return self.content.get_or_insert_with(SessionContent::default);
+				return StoreError::UnreadSession {
+					title: title.clone().unwrap_or_else(|| return identifier.to_string()),
+					source: Box::new(source),
+				};
+			})?,
+		};
+
+		return Ok(self.content.insert(content));
 	}
 
 	/// Reads the content from the store, applies the updates of the log that
 	/// it does not reflect yet, and saves it with them. What ran when the host
 	/// stopped no longer runs, and what waited for an answer is cancelled.
-	fn read(&mut self) -> SessionContent {
-		let stored = match self.store.cache(&self.details.identifier) {
-			Ok(stored) => stored,
-			Err(error) => {
-				self.report(&error);
-
-				return SessionContent::default();
-			}
-		};
+	fn read(&mut self) -> Result<SessionContent, StoreError> {
+		let stored = self.store.cache(&self.details.identifier)?;
 
 		let queue = PromptQueue { prompts: stored.queue, reports: stored.reports, ..PromptQueue::default() };
 		let mut content = SessionContent::new(stored.transcript, stored.extras, stored.requests, queue);
@@ -516,28 +554,32 @@ impl SessionCache {
 		changes.extend(content.interrupt());
 
 		if !changes.is_empty() {
-			let mut unsaved = Unsaved::default();
 			let mut requests = BTreeSet::new();
 
 			for change in changes {
-				unsaved.add(change);
+				self.unsaved.add(change);
 
 				if let Change::Request(position) = change {
 					requests.insert(position);
 				}
 			}
 
-			let cache = unsaved.cache(&content, self.topic.latest_sequence());
+			let cache = self.unsaved.cache(&content, self.topic.latest_sequence());
 
 			let requests = asks_at(&content, &requests);
 			let change = StoreChange { cache: Some(cache), requests, ..StoreChange::default() };
 
-			if let Err(error) = self.store.write(&self.details.identifier, &change) {
-				self.report(&error);
+			match self.store.write(&self.details.identifier, &change) {
+				Ok(()) => {
+					self.unsaved.entries.clear();
+					self.unsaved.extras = false;
+				}
+				// The next write has them, and lets the log go that they came from.
+				Err(error) => self.report(&error),
 			}
 		}
 
-		return content;
+		return Ok(content);
 	}
 
 	/// Shows a failure of the store as the error of the session, once for a

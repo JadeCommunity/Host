@@ -16,6 +16,7 @@ use crate::session_store::Requests;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
 use crate::session_store::SessionStore;
+use crate::session_store::StoreError;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
 use crate::session_store::Watcher;
@@ -283,9 +284,23 @@ impl SessionRecord {
 		return self.lock().cache.content().extras().plan.clone();
 	}
 
+	/// Reads the conversation from the database, unless that worked before. Every
+	/// request that needs it does this first, so that the person hears why it fails.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read. The next call tries again.
+	pub(super) fn load(&self) -> Result<(), StoreError> {
+		return self.lock().cache.load();
+	}
+
 	/// The whole state of the session, with the sequence number of the newest
 	/// update that it reflects.
-	pub(super) fn snapshot(&self) -> Snapshot {
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read.
+	pub(super) fn snapshot(&self) -> Result<Snapshot, StoreError> {
 		return self.lock().cache.snapshot();
 	}
 
@@ -935,7 +950,7 @@ fn watcher(record: &Weak<SessionRecord>) -> Watcher {
 fn session_topic(record: &Weak<SessionRecord>, latest: u64, storage: &Storage) -> Topic {
 	let record = record.clone();
 
-	return Topic::with_snapshots(storage.store.retention(), latest, move || {
+	return Topic::with_stored_snapshots(storage.store.retention(), latest, move || {
 		return record.upgrade().map(|record| return record.snapshot());
 	});
 }
