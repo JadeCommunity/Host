@@ -105,12 +105,11 @@ impl SessionRecord {
 	/// wrote it, and the person stopped this one, or other sessions woke this one too
 	/// often. Only a person goes past a paused queue, and the parent of the session
 	/// past one that is paused for another reason.
-	pub(in crate::agent) fn keeps_waiting(&self, prompt: &CheckedPrompt) -> bool {
+	pub(super) fn keeps_waiting(&self, state: &mut RecordState, prompt: &CheckedPrompt) -> bool {
 		if prompt.senders.is_empty() {
 			return false;
 		}
 
-		let mut state = self.lock();
 		let parent = state.cache.details().parent.clone();
 
 		let is_from_started = prompt
@@ -119,9 +118,9 @@ impl SessionRecord {
 			.any(|sender| return Some(&sender.session) != parent.as_ref());
 
 		return match state.cache.content().queue().paused {
-			None => self.was_woken_too_often(&state),
+			None => self.was_woken_too_often(state),
 			Some(QueuePause::WokenTooOften) => true,
-			Some(_) => is_from_started || self.was_woken_too_often(&state),
+			Some(_) => is_from_started || self.was_woken_too_often(state),
 		};
 	}
 

@@ -31,6 +31,7 @@ pub use self::options::SessionOptions;
 pub use self::sessions::AgentRuntime;
 pub use self::sessions::Sessions;
 
+mod desk;
 pub(crate) mod identifier;
 mod identity;
 mod letter;

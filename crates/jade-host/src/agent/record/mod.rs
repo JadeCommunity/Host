@@ -44,6 +44,7 @@ use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionError;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::SessionPromptResult;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::SessionState;
 use jade_protocol::StopReason;
@@ -56,6 +57,7 @@ use jade_protocol::images_taken;
 use jade_protocol::method::reason::ConfigurationOptionNotFound;
 use jade_protocol::method::reason::ConfigurationOptionValueInvalid;
 use jade_protocol::method::reason::ImagesNotTaken;
+use jade_protocol::method::reason::QueueFull;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -69,6 +71,8 @@ mod overview;
 mod queue;
 mod reading;
 mod report;
+
+pub(super) use self::queue::SentNow;
 
 /// What the host knows about one session, and the topic that tells its
 /// subscribers. The task of the session's agent changes it, and the methods
@@ -87,10 +91,6 @@ pub(super) struct SessionRecord {
 	overview: Overview,
 	settings: Arc<HostSettings>,
 	state: Mutex<RecordState>,
-
-	/// Held while an agent starts for the session, so that two clients that
-	/// open it at once start one agent.
-	pub starting: tokio::sync::Mutex<()>,
 }
 
 /// What the person picked for a new session, from what its agent offers. The
@@ -350,11 +350,23 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// Starts a turn with a prompt that did not wait in the queue, and returns
-	/// the identifier of its message.
-	pub(super) fn start_prompt(&self, prompt: &CheckedPrompt) -> MessageIdentifier {
-		let message = MessageIdentifier::new(random_identifier());
+	/// Starts a turn with `prompt`, or keeps it in the queue while the session works
+	/// and when it has to wait for the person. The message says which one.
+	///
+	/// # Errors
+	///
+	/// Fails when the queue takes no more prompts.
+	pub(super) fn take_prompt(&self, prompt: &CheckedPrompt) -> Result<SessionPromptResult, QueueFull> {
 		let mut state = self.lock();
+
+		// A session also works between two turns, when its queue goes on.
+		if state.cache.details().state == SessionState::Working || self.keeps_waiting(&mut state, prompt) {
+			let message = self.queue_prompt(&mut state, prompt)?;
+
+			return Ok(SessionPromptResult { message, queued: true });
+		}
+
+		let message = MessageIdentifier::new(random_identifier());
 
 		let start = TurnStart {
 			images: &prompt.images,
@@ -365,7 +377,12 @@ impl SessionRecord {
 		self.start_turn(&mut state, start);
 		drop(state);
 
-		return message;
+		return Ok(SessionPromptResult { message, queued: false });
+	}
+
+	/// The prompt of the turn that runs.
+	pub(super) fn running_prompt(&self) -> Option<MessageIdentifier> {
+		return running_prompt(&mut self.lock());
 	}
 
 	/// The turn ends, with the reason the agent or the host gave, and gets its
@@ -377,30 +394,18 @@ impl SessionRecord {
 	/// ends the turn again when its agent exits after the host ended the turn,
 	/// as when the host stops (D-0042).
 	pub(super) fn end_turn(&self, reason: Option<StopReason>) {
+		self.end_running_turn(&mut self.lock(), reason);
+	}
+
+	/// Ends the turn of `prompt`, as [`end_turn`](Self::end_turn) does, when it still
+	/// runs. The next turn can have started already, and the driver that says the end
+	/// does not know of it yet.
+	pub(super) fn end_turn_of(&self, prompt: Option<&MessageIdentifier>, reason: Option<StopReason>) {
 		let mut state = self.lock();
-		let content = state.cache.content();
 
-		if content.turn().state == TurnState::Idle {
-			return;
+		if prompt.is_some() && running_prompt(&mut state).as_ref() == prompt {
+			self.end_running_turn(&mut state, reason);
 		}
-
-		let times = content.extras().turn_times.last().cloned().map(|times| {
-			return TurnTimes { ended_at: Some(now()), stop_reason: reason.clone(), ..times };
-		});
-
-		self.cancel_pending(&mut state);
-		self.publish_turn(&mut state, TurnState::Idle, reason, times);
-		self.sync_waiting(&mut state);
-		self.follow_turn(&mut state);
-		self.note_waiting(&mut state);
-		state.ended_turn = true;
-
-		// The session works on when a prompt or a report follows, so no client takes it for done.
-		if !state.goes_on {
-			self.rest(&mut state);
-		}
-
-		drop(state);
 	}
 
 	/// Marks the session as settled in the index (D-0069), at once when it does
@@ -701,8 +706,31 @@ impl SessionRecord {
 				report_notes: ReportNotes::default(),
 				wakes: 0,
 			}),
-			starting: tokio::sync::Mutex::new(()),
 		};
+	}
+
+	fn end_running_turn(&self, state: &mut RecordState, reason: Option<StopReason>) {
+		let content = state.cache.content();
+
+		if content.turn().state == TurnState::Idle {
+			return;
+		}
+
+		let times = content.extras().turn_times.last().cloned().map(|times| {
+			return TurnTimes { ended_at: Some(now()), stop_reason: reason.clone(), ..times };
+		});
+
+		self.cancel_pending(state);
+		self.publish_turn(state, TurnState::Idle, reason, times);
+		self.sync_waiting(state);
+		self.follow_turn(state);
+		self.note_waiting(state);
+		state.ended_turn = true;
+
+		// The session works on when a prompt or a report follows, so no client takes it for done.
+		if !state.goes_on {
+			self.rest(state);
+		}
 	}
 
 	fn images_taken_in(&self, state: &mut RecordState, models: &[AgentModel]) -> Result<ImageSupport, ImagesNotTaken> {
@@ -931,6 +959,15 @@ impl SessionRecord {
 		// so a panic leaves the state usable.
 		return self.state.lock().unwrap_or_else(PoisonError::into_inner);
 	}
+}
+
+/// The prompt of the turn that runs.
+fn running_prompt(state: &mut RecordState) -> Option<MessageIdentifier> {
+	if state.cache.content().turn().state == TurnState::Idle {
+		return None;
+	}
+
+	return state.cache.facts().last_turn.as_ref().map(|turn| return turn.prompt.clone());
 }
 
 /// Tells the sessions above `record` what an update of it means for them.

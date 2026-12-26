@@ -275,9 +275,9 @@ impl Inner {
 	/// deleted gets nothing more, also in the rest of its turn.
 	fn caller(&self, secret: &SessionSecret) -> Result<Arc<SessionRecord>, CallerNotFound> {
 		return self
+			.desk
 			.session_of(secret)
-			.and_then(|session| return self.record(&session).ok())
-			.filter(|record| return !record.is_deleted())
+			.filter(|record| return self.knows(record) && !record.is_deleted())
 			.ok_or(CallerNotFound {});
 	}
 

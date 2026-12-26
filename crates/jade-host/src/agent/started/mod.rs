@@ -9,7 +9,7 @@ use super::letter::message_line;
 use super::letter::waiting_line;
 use super::prompt::CheckedPrompt;
 use super::record::SessionRecord;
-use super::run::Request;
+use super::run::Order;
 use super::sessions::Inner;
 use super::sessions::Sessions;
 use crate::session_store::RequestFailure;
@@ -22,13 +22,8 @@ use jade_protocol::SessionIdentifier;
 use jade_protocol::method::reason::PromptTooLarge;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::oneshot;
 
 mod tools;
-
-/// How often the host tries to give an agent the reports that wait. The second
-/// time is for an agent that ended just when it was to get them.
-const DELIVERIES: usize = 2;
 
 impl Sessions {
 	/// Cancels the running turn of every session under `session`, at all levels, as
@@ -146,28 +141,15 @@ impl Sessions {
 		});
 	}
 
-	async fn deliver_reports(&self, parent: &SessionRecord) -> Result<(), RequestFailure<QueueContinueError>> {
-		for _ in 0..DELIVERIES {
-			// Another turn started meanwhile, after which the reports go by themselves, or the person stopped it.
-			if !parent.look_for_reports() {
-				return Ok(());
-			}
-
-			let (reply, taken) = oneshot::channel();
-
-			self.ask_agent(parent.identifier(), Request::TakeReports { reply }).await?;
-
-			if taken.await.is_ok() {
-				return Ok(());
-			}
-
-			// The agent ends, and the next one starts once this one is gone.
-			if let Some(mut run) = self.inner.run(parent.identifier()) {
-				run.wait().await;
-			}
+	async fn deliver_reports(&self, parent: &Arc<SessionRecord>) -> Result<(), RequestFailure<QueueContinueError>> {
+		// Another turn started meanwhile, after which the reports go by themselves, or the person stopped it.
+		if !parent.look_for_reports() {
+			return Ok(());
 		}
 
-		return Err(RequestFailure::rejected(super::sessions::not_open(parent.identifier())));
+		let taking = Arc::clone(parent);
+
+		return self.with_agent(parent, move |line| return line.take_reports(&taking)).await;
 	}
 
 	/// Sends `text` to the session of `to`, as a message of the session `from` with
@@ -241,9 +223,7 @@ impl Inner {
 			return;
 		}
 
-		if let Some(run) = self.run(record.identifier()) {
-			let _ = run.send(Request::Settled);
-		}
+		let _ = self.desk.order(record.identifier(), Order::Settled);
 
 		for started in record.started() {
 			self.settle(&started);

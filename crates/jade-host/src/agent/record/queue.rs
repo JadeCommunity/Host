@@ -19,6 +19,7 @@
 use super::RecordState;
 use super::SessionRecord;
 use super::TurnStart;
+use super::running_prompt;
 use crate::agent::identifier::random_identifier;
 use crate::agent::prompt::CheckedPrompt;
 use crate::agent::prompt::length_of;
@@ -66,6 +67,16 @@ enum NotSent {
 	Store(StoreError),
 }
 
+/// What became of a prompt that the person sent now.
+pub(in crate::agent) enum SentNow {
+	/// Its turn started, with these blocks for the agent.
+	Started(Vec<PromptContent>),
+
+	/// It goes after the turn of this prompt, which the caller cancels. Without one, a
+	/// turn just ended.
+	After(Option<MessageIdentifier>),
+}
+
 impl NotSent {
 	/// What the queue says about it.
 	const fn pause(&self) -> QueuePause {
@@ -98,8 +109,11 @@ impl SessionRecord {
 	///
 	/// Fails when the queue takes no more prompts. The person has as many places as
 	/// the other sessions together, so that no agent takes theirs.
-	pub(in crate::agent) fn queue_prompt(&self, prompt: &CheckedPrompt) -> Result<MessageIdentifier, QueueFull> {
-		let mut state = self.lock();
+	pub(super) fn queue_prompt(
+		&self,
+		state: &mut RecordState,
+		prompt: &CheckedPrompt,
+	) -> Result<MessageIdentifier, QueueFull> {
 		let prompts = &state.cache.content().queue().prompts;
 
 		let taken = prompts
@@ -123,11 +137,11 @@ impl SessionRecord {
 		}));
 
 		if let Some(place) = place {
-			let mut prompts = order(&mut state);
+			let mut prompts = order(state);
 			let PromptQueue { reports, paused, .. } = state.cache.content().queue().clone();
 
 			prompts.insert(place, message.clone());
-			updates.push(self.queue_update(&state, prompts, reports, paused));
+			updates.push(self.queue_update(state, prompts, reports, paused));
 		}
 
 		let besides = Besides { images: &prompt.images, ..Besides::default() };
@@ -136,10 +150,8 @@ impl SessionRecord {
 
 		// Only a prompt that is held back joins the queue of a session that rests.
 		if !prompt.senders.is_empty() && state.cache.details().state != SessionState::Working {
-			self.brake(&mut state);
+			self.brake(state);
 		}
-
-		drop(state);
 
 		return Ok(message);
 	}
@@ -284,6 +296,17 @@ impl SessionRecord {
 		return self.find(&mut self.lock(), message).map(drop);
 	}
 
+	/// Whether a turn ended and the queue is about to go on.
+	#[cfg(test)]
+	pub(in crate::agent) fn goes_on(&self) -> bool {
+		return self.lock().goes_on;
+	}
+
+	#[cfg(test)]
+	pub(in crate::agent) fn queued_prompts(&self) -> Vec<MessageIdentifier> {
+		return order(&mut self.lock());
+	}
+
 	/// Whether the queue waits for the person.
 	pub(in crate::agent) fn is_queue_paused(&self) -> bool {
 		return self.lock().cache.content().queue().paused.is_some();
@@ -369,10 +392,8 @@ impl SessionRecord {
 		return Ok(Some(blocks));
 	}
 
-	/// Sends a prompt that waits before the others. Starts its turn and returns
-	/// its blocks for the agent, or nothing when a turn runs. The caller cancels
-	/// that one, and [`next_prompt`](Self::next_prompt) gives the prompt when it
-	/// ended.
+	/// Sends a prompt that waits before the others. Starts its turn, or lets it go
+	/// after the one that runs, as [`next_prompt`](Self::next_prompt) then does.
 	///
 	/// # Errors
 	///
@@ -382,7 +403,7 @@ impl SessionRecord {
 		&self,
 		message: &MessageIdentifier,
 		models: impl FnOnce() -> Vec<AgentModel>,
-	) -> Result<Option<Vec<PromptContent>>, RequestFailure<QueueSendNowError>> {
+	) -> Result<SentNow, RequestFailure<QueueSendNowError>> {
 		let mut state = self.lock();
 		let position = self.find(&mut state, message).map_err(RequestFailure::rejected)?;
 		let prompt = state.cache.content().queue().prompts[position].clone();
@@ -399,7 +420,7 @@ impl SessionRecord {
 			self.arrange(&mut state, order);
 			state.sent_now = Some(message.clone());
 
-			return Ok(None);
+			return Ok(SentNow::After(running_prompt(&mut state)));
 		}
 
 		let blocks = self.read_blocks(&mut state, &prompt, models)?;
@@ -407,7 +428,7 @@ impl SessionRecord {
 		self.start_turn(&mut state, prompt.into());
 		drop(state);
 
-		return Ok(Some(blocks));
+		return Ok(SentNow::Started(blocks));
 	}
 
 	/// The person answered the agent, so other sessions start to count again.
