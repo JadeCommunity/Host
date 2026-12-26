@@ -234,13 +234,16 @@ fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 		host = sandbox.start_host();
 	}
 
-	let (told, briefed) = runtime.block_on(async {
+	let (told, briefed, errors) = runtime.block_on(async {
 		// The last round ends in peace, also on a machine where the others never got far.
 		begin(&sandbox, &parent, ROUNDS).await;
 		until_quiet(&sandbox).await;
 
 		let mut told = Vec::new();
 		let mut briefed = Vec::new();
+
+		// A session that the host could not save says so here alone.
+		let mut errors = Vec::new();
 
 		for session in sessions(&sandbox).await {
 			let snapshot = snapshot(&sandbox, &session.identifier).await;
@@ -258,12 +261,16 @@ fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 				}
 			}
 
+			if let Some(error) = session.error {
+				errors.push(format!("{}: {error:?}", session.identifier));
+			}
+
 			if let Some(parent) = session.parent.filter(|_| return !prompts.is_empty()) {
 				briefed.push((parent, session.identifier));
 			}
 		}
 
-		return (told, briefed);
+		return (told, briefed, errors);
 	});
 
 	let answers = fs::read_to_string(sandbox.directory.path().join("kept.jsonl.answers")).unwrap_or_default();
@@ -278,7 +285,7 @@ fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 			.map(|(_, _, report)| return report)
 			.collect();
 
-		assert!(!reports.is_empty(), "{starter} heard of {started}");
+		assert!(!reports.is_empty(), "{starter} heard of {started}, and the sessions have the errors {errors:?}");
 
 		// The person goes on with a session after a report that a kill cut it short, and the parent hears the result of that
 		// too. No report repeats one before it.
