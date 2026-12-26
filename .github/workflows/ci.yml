@@ -1,7 +1,5 @@
-# Times of a Linux run on a pull request:
-#   Before, with the cache of target (run 50224135593): Setup Devenv 163 s, Cache Cargo 79 s, lint 66 s, tests 138 s, 7 m 44 s in all.
-#   After, with sccache and a warm cache (rerun of run 50232284313): Setup Devenv 142 s, plugins 36 s, lint 63 s, tests 148 s, 6 m 36 s in all.
-#   A cold sccache run took about 15 minutes. The cache of target is gone because sccache was faster.
+# On Linux the lint and the tests run in two jobs side by side, because a runner costs nothing there (T-0214). An
+# organization on the free plan has five macOS runners at once, for all its repositories, so macOS keeps one job.
 name: CI
 run-name: CI (${{ github.event.pull_request.title || github.event.head_commit.message || format('Manual run by {0}', github.actor) }})
 
@@ -34,7 +32,12 @@ jobs:
       fail-fast: false
       # Pull requests run on Linux only. Pushes to main and manual runs add macOS (D-0079).
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"Linux","runner":"ubuntu-24.04"}]' || '[{"name":"Linux","runner":"ubuntu-24.04"},{"name":"macOS","runner":"macos-15"}]') }}
+        include: >-
+          ${{ fromJSON(format('[
+            {{ "name": "Linux, lint", "runner": "ubuntu-24.04", "checks": "lint" }},
+            {{ "name": "Linux, tests", "runner": "ubuntu-24.04", "checks": "tests" }}
+            {0}
+          ]', github.event_name != 'pull_request' && ', { "name": "macOS", "runner": "macos-15", "checks": "lint and tests" }' || '')) }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -63,6 +66,7 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       - name: Check Format
+        if: contains(matrix.checks, 'lint')
         run: devenv tasks run host:format
 
       # The build of jade embeds the default plugins and their runner, so they come before lint and tests (D-0084). This
@@ -71,11 +75,23 @@ jobs:
         run: devenv tasks run host:plugins
 
       - name: Run Lint
+        if: contains(matrix.checks, 'lint')
         run: devenv tasks run host:lint
 
       - name: Run Tests
+        if: contains(matrix.checks, 'tests')
         run: devenv tasks run host:test
 
       - name: Show Sccache Statistics
         if: always()
         run: devenv shell -- bash -c '"$(sed -n "s/^rustc-wrapper = \"\(.*\)\"/\1/p" .cargo/config.toml)" --show-stats'
+
+  # The check that main requires of a pull request, whatever the jobs above are called.
+  result:
+    name: Check on Linux
+    if: always() && github.event_name == 'pull_request'
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check Result
+        run: test "${{ needs.check.result }}" = success
