@@ -94,6 +94,48 @@ method_error! {
 	}
 }
 
+/// `project/set_mark`: chooses the icon and the color by which a person knows a
+/// project, and returns it (T-0208).
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectSetMark;
+
+impl Method for ProjectSetMark {
+	const NAME: &'static str = "project/set_mark";
+	const CHANGES_STATE: bool = true;
+
+	type Parameters = ProjectSetMarkParameters;
+	type Result = Project;
+	type Error = ProjectSetMarkError;
+}
+
+/// The parameters of `project/set_mark`. What is left out stays as it is, and
+/// `null` takes a choice back.
+// Left out, `null` and a value are three cases, so both need the two layers of
+// options.
+#[allow(clippy::option_option)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSetMarkParameters {
+	pub project: ProjectIdentifier,
+
+	/// The name of an icon, of lowercase letters, digits and hyphens, with at
+	/// most [`MARK_NAME_LIMIT`](crate::MARK_NAME_LIMIT) of them.
+	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::nullable::deserialize")]
+	pub icon: Option<Option<String>>,
+
+	/// The name of a color, written as that of an icon.
+	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::nullable::deserialize")]
+	pub color: Option<Option<String>>,
+}
+
+method_error! {
+	/// The errors of `project/set_mark`.
+	pub enum ProjectSetMarkError {
+		ProjectNotFound,
+		MarkNameInvalid,
+	}
+}
+
 /// `project/remove`: removes a project. Its folder and the agents' histories
 /// stay as they are (D-0045).
 #[derive(Debug, Clone, Copy)]

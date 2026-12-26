@@ -131,6 +131,20 @@ impl NameEmpty {
 	pub const CODE: i64 = error_code::NAME_EMPTY;
 }
 
+/// The name of an icon or of a color has other characters than lowercase
+/// letters, digits and hyphens, or too many, or none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error(
+	"the name of an icon or a color has from 1 to {} lowercase letters, digits and hyphens",
+	crate::MARK_NAME_LIMIT
+)]
+pub struct MarkNameInvalid {}
+
+impl MarkNameInvalid {
+	pub const CODE: i64 = error_code::MARK_NAME_INVALID;
+}
+
 /// No plugin declares an agent with the identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]

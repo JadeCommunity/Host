@@ -46,6 +46,7 @@ pub fn generate() -> String {
 	describe::<method::ProjectList>(&mut generator, &mut methods);
 	describe::<method::ProjectAdd>(&mut generator, &mut methods);
 	describe::<method::ProjectRename>(&mut generator, &mut methods);
+	describe::<method::ProjectSetMark>(&mut generator, &mut methods);
 	describe::<method::ProjectRemove>(&mut generator, &mut methods);
 	describe::<method::SessionList>(&mut generator, &mut methods);
 	describe::<method::SessionCreate>(&mut generator, &mut methods);

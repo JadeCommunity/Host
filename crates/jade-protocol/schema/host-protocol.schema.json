@@ -2236,6 +2236,10 @@
 			],
 			"type": "object"
 		},
+		"MarkNameInvalid": {
+			"description": "The name of an icon or of a color has other characters than lowercase\nletters, digits and hyphens, or too many, or none.",
+			"type": "object"
+		},
 		"Message": {
 			"anyOf": [
 				{
@@ -3172,6 +3176,13 @@
 		"Project": {
 			"description": "A folder that a person added, to which sessions belong (D-0045).",
 			"properties": {
+				"color": {
+					"description": "The name of the color of the mark. The clients decide which colors there\nare, and how each one looks. Left out, nobody chose one.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"folder": {
 					"description": "The absolute path of the folder on the host.",
 					"type": "string"
@@ -3179,6 +3190,13 @@
 				"folderExists": {
 					"description": "Whether the folder still exists. No session starts in a project whose\nfolder is gone (T-0024).",
 					"type": "boolean"
+				},
+				"icon": {
+					"description": "The name of the icon in the mark of the project. The clients decide which\nicons there are, so the host does not know whether one has the name. Left\nout, nobody chose one.",
+					"type": [
+						"string",
+						"null"
+					]
 				},
 				"identifier": {
 					"$ref": "#/$defs/ProjectIdentifier"
@@ -3387,6 +3405,63 @@
 			"required": [
 				"project",
 				"name"
+			],
+			"type": "object"
+		},
+		"ProjectSetMarkError": {
+			"description": "The errors of `project/set_mark`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/ProjectNotFound",
+					"properties": {
+						"reason": {
+							"const": "projectNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/MarkNameInvalid",
+					"properties": {
+						"reason": {
+							"const": "markNameInvalid",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ProjectSetMarkParameters": {
+			"description": "The parameters of `project/set_mark`. What is left out stays as it is, and\n`null` takes a choice back.",
+			"properties": {
+				"color": {
+					"description": "The name of a color, written as that of an icon.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"icon": {
+					"description": "The name of an icon, of lowercase letters, digits and hyphens, with at\nmost [`MARK_NAME_LIMIT`](crate::MARK_NAME_LIMIT) of them.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"project": {
+					"$ref": "#/$defs/ProjectIdentifier"
+				}
+			},
+			"required": [
+				"project"
 			],
 			"type": "object"
 		},
@@ -8780,6 +8855,18 @@
 			},
 			"params": {
 				"$ref": "#/$defs/ProjectRenameParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/Project"
+			}
+		},
+		"project/set_mark": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/ProjectSetMarkError"
+			},
+			"params": {
+				"$ref": "#/$defs/ProjectSetMarkParameters"
 			},
 			"result": {
 				"$ref": "#/$defs/Project"

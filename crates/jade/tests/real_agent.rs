@@ -800,8 +800,14 @@ impl Host {
 
 		// The host that restarts finds the project in the database.
 		if store.project(&identifier).expect("the store reads").is_none() {
-			let project =
-				StoredProject { identifier, name: "real".to_owned(), folder: project, created_at: Timestamp(1) };
+			let project = StoredProject {
+				identifier,
+				name: "real".to_owned(),
+				folder: project,
+				created_at: Timestamp(1),
+				icon: None,
+				color: None,
+			};
 
 			store.insert_project(&project).expect("the project is added");
 		}

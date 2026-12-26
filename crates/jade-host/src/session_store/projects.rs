@@ -20,9 +20,20 @@ pub struct StoredProject {
 	pub folder: PathBuf,
 
 	pub created_at: Timestamp,
+
+	/// The names of the icon and of the color that a person chose, if any.
+	pub icon: Option<String>,
+	pub color: Option<String>,
 }
 
-const COLUMNS: &str = "identifier, name, folder, created_at";
+const COLUMNS: &str = "identifier, name, folder, created_at, icon, color";
+
+/// The icon and the color that a person chose for a project (T-0208). A project
+/// of before has neither.
+pub(super) const MARKS_MIGRATION: &str = "
+ALTER TABLE projects ADD COLUMN icon TEXT;
+ALTER TABLE projects ADD COLUMN color TEXT;
+";
 
 impl SessionStore {
 	/// Every project, oldest first.
@@ -87,12 +98,14 @@ impl SessionStore {
 	/// identifier or the folder already.
 	pub fn insert_project(&self, project: &StoredProject) -> Result<(), StoreError> {
 		self.execute(
-			"INSERT INTO projects (identifier, name, folder, created_at) VALUES (?1, ?2, ?3, ?4)",
+			"INSERT INTO projects (identifier, name, folder, created_at, icon, color) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
 			params![
 				project.identifier.as_str(),
 				project.name,
 				project.folder.as_os_str().as_bytes(),
 				project.created_at.0,
+				project.icon,
+				project.color,
 			],
 		)?;
 
@@ -108,6 +121,26 @@ impl SessionStore {
 	pub fn rename_project(&self, identifier: &ProjectIdentifier, name: &str) -> Result<bool, StoreError> {
 		let changed =
 			self.execute("UPDATE projects SET name = ?2 WHERE identifier = ?1", params![identifier.as_str(), name])?;
+
+		return Ok(changed > 0);
+	}
+
+	/// Replaces the icon and the color of a project. Returns whether a project
+	/// has the identifier.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be written.
+	pub fn set_project_mark(
+		&self,
+		identifier: &ProjectIdentifier,
+		icon: Option<&str>,
+		color: Option<&str>,
+	) -> Result<bool, StoreError> {
+		let changed = self.execute(
+			"UPDATE projects SET icon = ?2, color = ?3 WHERE identifier = ?1",
+			params![identifier.as_str(), icon, color],
+		)?;
 
 		return Ok(changed > 0);
 	}
@@ -147,5 +180,7 @@ fn read_project(row: &Row<'_>) -> rusqlite::Result<StoredProject> {
 		name: row.get(1)?,
 		folder: PathBuf::from(OsStr::from_bytes(&folder)),
 		created_at: Timestamp(row.get(3)?),
+		icon: row.get(4)?,
+		color: row.get(5)?,
 	});
 }

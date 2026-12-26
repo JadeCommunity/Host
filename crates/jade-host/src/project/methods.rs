@@ -12,6 +12,7 @@ use jade_protocol::method::ProjectAdd;
 use jade_protocol::method::ProjectList;
 use jade_protocol::method::ProjectRemove;
 use jade_protocol::method::ProjectRename;
+use jade_protocol::method::ProjectSetMark;
 use std::sync::Arc;
 
 /// What the methods of the projects share.
@@ -23,8 +24,8 @@ struct Context {
 
 /// Adds the methods of the projects to `router`, and the topic `projects`.
 ///
-/// The methods are `project/list`, `project/add`, `project/rename` and
-/// `project/remove`. Removing a project also removes its sessions from the
+/// The methods are `project/list`, `project/add`, `project/rename`,
+/// `project/set_mark` and `project/remove`. Removing a project also removes its sessions from the
 /// index and from the host's cache, which is why the methods need `sessions`.
 #[must_use]
 pub fn add_project_methods(router: Router, projects: &Arc<Projects>, sessions: &Sessions) -> Router {
@@ -40,6 +41,10 @@ pub fn add_project_methods(router: Router, projects: &Arc<Projects>, sessions: &
 
 	let router = add_method::<ProjectRename, _, _, _, _>(router, &context, |context, parameters| {
 		return async move { return context.projects.rename(&parameters.project, &parameters.name) };
+	});
+
+	let router = add_method::<ProjectSetMark, _, _, _, _>(router, &context, |context, parameters| {
+		return async move { return context.projects.set_mark(&parameters) };
 	});
 
 	let router = add_method::<ProjectRemove, _, _, _, _>(router, &context, |context, parameters| {
