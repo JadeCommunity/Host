@@ -10,6 +10,7 @@ use jade_protocol::QueuePause;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
 use jade_protocol::TranscriptEntry;
+use rusqlite::Connection;
 
 impl ToolHost {
 	/// Another host takes the place of this one, which ended without a word. Returns
@@ -189,21 +190,25 @@ async fn a_crash_after_any_write_leaves_each_report_to_come_or_told() {
 			})
 			.sum::<usize>();
 
-		// Every turn has ended when a host finds it, and only the last mark of a session is stored.
-		let asked: Vec<_> = sessions
-			.iter()
-			.filter(|session| return session.report_marks.asked.is_some())
-			.map(|session| return session.details.identifier.clone())
-			.collect();
+		// Every turn has ended when a host finds it, so what is open is a report to come.
+		let (asked, open): (usize, usize) = Connection::open(folder.join(DATABASE_FILE_NAME))
+			.and_then(|database| {
+				return database.query_row(
+					"SELECT count(*), count(*) FILTER (WHERE stage = 'open') FROM assignments",
+					[],
+					|row| return Ok((row.get(0)?, row.get(1)?)),
+				);
+			})
+			.expect("the rows read");
 
-		let open = cache.reports.len();
-
-		assert!(cache.reports.iter().all(|session| return asked.contains(session)));
-		states.push((asked.len(), open, told));
+		assert_eq!(asked, open + told, "each turn is to come or told, and never both");
+		assert_eq!(open == 0, cache.reports.is_empty());
+		states.push((asked, open, told));
 	});
 
 	states.dedup();
 
-	// Both start. The report of the first turn of one and that of the other go together, and then that of the last turn.
-	assert_eq!(states, [(0, 0, 0), (1, 1, 0), (2, 2, 0), (2, 1, 2), (2, 0, 3)]);
+	// Both start, and one goes on with the message. The reports of the first turn of one and that of the other go
+	// together, and then that of the last turn.
+	assert_eq!(states, [(0, 0, 0), (1, 1, 0), (2, 2, 0), (3, 3, 0), (3, 1, 2), (3, 0, 3)]);
 }
