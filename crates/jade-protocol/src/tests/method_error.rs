@@ -226,6 +226,8 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 	let queue_full = reason::QueueFull { session: session(), maximum: 20 };
 	let option_not_found = reason::ConfigurationOptionNotFound { session: session(), option: configuration_option() };
 	let value_invalid = reason::ConfigurationOptionValueInvalid { session: session(), option: configuration_option() };
+	let effort_not_set =
+		reason::EffortNotSet { session: session(), model: "large".to_owned(), effort: "high".to_owned() };
 
 	assert_errors_round_trip(vec![
 		(SessionPromptError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
@@ -263,6 +265,7 @@ fn every_error_of_the_methods_that_drive_a_turn_comes_back_the_same() -> TestRes
 			error_code::CONFIGURATION_OPTION_VALUE_INVALID,
 			"configurationOptionValueInvalid",
 		),
+		(SessionSetConfigurationOptionError::from(effort_not_set), error_code::EFFORT_NOT_SET, "effortNotSet"),
 		(
 			SessionSetConfigurationOptionError::from(folder_missing()),
 			error_code::PROJECT_FOLDER_MISSING,

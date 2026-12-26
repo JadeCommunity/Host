@@ -567,6 +567,21 @@ impl SessionRecord {
 		return self.images_taken_in(&mut self.lock(), models);
 	}
 
+	/// The category of an option that the driver gave last.
+	pub(super) fn category_of(&self, option: &ConfigurationOptionIdentifier) -> Option<ConfigurationOptionCategory> {
+		return self
+			.lock()
+			.options()
+			.iter()
+			.find(|known| return known.identifier == *option)
+			.map(|known| return known.category.clone());
+	}
+
+	/// Hands `read` the options that the driver gave last.
+	pub(super) fn read_options<T>(&self, read: impl FnOnce(&[ConfigurationOption]) -> T) -> T {
+		return read(self.lock().options());
+	}
+
 	/// The driver is asked to set `option` to `value`.
 	pub(super) fn ask_configuration(&self, option: &ConfigurationOptionIdentifier, value: &ConfigurationOptionValue) {
 		let ConfigurationOptionValue::Select(value) = value else {

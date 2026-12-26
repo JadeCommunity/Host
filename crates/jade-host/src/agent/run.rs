@@ -1,3 +1,7 @@
+use super::effort;
+use super::effort::EffortPick;
+use super::effort::Reading;
+use super::effort::Step;
 use super::letter::Stopper;
 use super::options::SessionOptions;
 use super::output::Line;
@@ -18,6 +22,7 @@ use crate::session_store::RequestFailure;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentModel;
 use jade_protocol::Answerer;
+use jade_protocol::ConfigurationOptionCategory;
 use jade_protocol::ConfigurationOptionIdentifier;
 use jade_protocol::ConfigurationOptionValue;
 use jade_protocol::MessageIdentifier;
@@ -29,14 +34,19 @@ use jade_protocol::QuestionAnswerParameters;
 use jade_protocol::QueueContinueError;
 use jade_protocol::QueuePause;
 use jade_protocol::QueueSendNowError;
+use jade_protocol::SelectValue;
 use jade_protocol::SessionError;
 use jade_protocol::SessionPromptResult;
 use jade_protocol::SessionSecret;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
+use jade_protocol::Update;
+use jade_protocol::method::reason::ConfigurationOptionValueInvalid;
+use jade_protocol::method::reason::EffortNotSet;
 use jade_protocol::method::reason::QueueFull;
 use jade_protocol::method::reason::SessionNotOpen;
+use std::collections::VecDeque;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -74,10 +84,11 @@ pub(super) enum Request {
 	/// Cancels the running turn, for `stopper`.
 	Cancel { stopper: Stopper, reply: oneshot::Sender<()> },
 
-	/// Changes a configuration option.
+	/// Changes a configuration option, and with a model its effort.
 	Configure {
 		option: ConfigurationOptionIdentifier,
 		value: ConfigurationOptionValue,
+		effort: Option<String>,
 		reply: oneshot::Sender<Result<(), SessionSetConfigurationOptionError>>,
 	},
 
@@ -96,6 +107,16 @@ pub(super) enum Request {
 
 	/// Ends the agent because its plugin lost the state of the session.
 	PluginFailed { error: SessionError },
+}
+
+impl Request {
+	/// Whether a session that rests can start a turn for it.
+	const fn can_start_turn(&self) -> bool {
+		return matches!(
+			self,
+			Self::Prompt { .. } | Self::ContinueQueue { .. } | Self::SendNow { .. } | Self::TakeReports { .. }
+		);
+	}
 }
 
 /// Why the task of an agent did not take a prompt.
@@ -227,6 +248,13 @@ pub(super) struct Run {
 
 	/// What the parent hears of a session that waits for the person.
 	notice: WaitingNotice,
+
+	/// The model and the effort that a person picked at once, until the agent runs
+	/// with both. No turn starts meanwhile.
+	effort: Option<EffortPick>,
+
+	/// What came meanwhile and can start a turn, in its order.
+	held: VecDeque<Request>,
 }
 
 /// When the parent of a started session hears that it waits for the person.
@@ -284,6 +312,8 @@ impl Run {
 			drain_until: None,
 			leaves_at: None,
 			notice: WaitingNotice::NotNeeded,
+			effort: None,
+			held: VecDeque::new(),
 		};
 
 		return (run, handle);
@@ -313,6 +343,10 @@ impl Run {
 		let start_deadline = Instant::now() + self.options.start_limit;
 
 		while self.exit.is_none() || self.output_open {
+			if self.ask_for_effort().await {
+				continue;
+			}
+
 			// The next prompt of the queue comes before any request, so nothing starts a turn between the two.
 			let prompt = self.next_prompt();
 
@@ -320,6 +354,14 @@ impl Run {
 
 			if let Some(prompt) = prompt {
 				self.command(&DriverCommand::Prompt(prompt)).await;
+
+				continue;
+			}
+
+			if self.effort.is_none()
+				&& let Some(request) = self.held.pop_front()
+			{
+				self.on_request(Some(request)).await;
 
 				continue;
 			}
@@ -337,6 +379,7 @@ impl Run {
 				_ => None,
 			};
 
+			let effort_until = self.effort.as_ref().and_then(EffortPick::ends_at);
 			let kill_at = self.kill_at;
 			let drain_until = self.drain_until;
 			let accepting = !self.requests.is_closed();
@@ -353,6 +396,9 @@ impl Run {
 					self.kill_at = None;
 				}
 				() = sleep_until(leaves_at.unwrap_or(start_deadline)), if leaves_at.is_some() => self.leave(),
+				() = sleep_until(effort_until.unwrap_or(start_deadline)), if effort_until.is_some() => {
+					self.end_effort(false);
+				}
 				() = sleep_until(notice_at.unwrap_or(start_deadline)), if notice_at.is_some() => {
 					self.notice = WaitingNotice::Told;
 					self.tell_waiting();
@@ -429,6 +475,18 @@ impl Run {
 		// Whoever asks needs the agent, which rests from now on again.
 		self.leaves_at = None;
 
+		// A turn that started now would run with another effort than the person sees. In a turn that runs already, the
+		// request only changes the queue.
+		if self.effort.is_some()
+			&& self.ending.is_none()
+			&& self.record.turn() == TurnState::Idle
+			&& request.can_start_turn()
+		{
+			self.held.push_back(request);
+
+			return;
+		}
+
 		match request {
 			Request::Prompt { prompt, reply } => self.prompt(prompt, reply).await,
 			Request::TakeReports { reply } => {
@@ -451,25 +509,7 @@ impl Run {
 			}
 			Request::ContinueQueue { reply } => self.continue_queue(reply).await,
 			Request::SendNow { message, reply } => self.send_now(&message, reply).await,
-			Request::Configure { option, value, reply } => {
-				if self.ending.is_some() {
-					let _ = reply.send(Err(self.not_open().into()));
-
-					return;
-				}
-
-				if let Err(error) = self.record.check_configuration(&option, &value) {
-					let _ = reply.send(Err(error));
-
-					return;
-				}
-
-				self.record.hold_agent();
-
-				self.command(&DriverCommand::ChangeConfiguration { option, value }).await;
-
-				let _ = reply.send(Ok(()));
-			}
+			Request::Configure { option, value, effort, reply } => self.configure(option, value, effort, reply).await,
 			Request::Answer { answer, by } => self.answer(*answer, by).await,
 			Request::Close => self.end(Ending::Requested),
 			// The loop looks at the session after each request.
@@ -484,6 +524,130 @@ impl Run {
 				self.record.set_error(Some(error));
 			}
 		}
+	}
+
+	async fn configure(
+		&mut self,
+		option: ConfigurationOptionIdentifier,
+		value: ConfigurationOptionValue,
+		effort: Option<String>,
+		reply: oneshot::Sender<Result<(), SessionSetConfigurationOptionError>>,
+	) {
+		if self.ending.is_some() {
+			let _ = reply.send(Err(self.not_open().into()));
+
+			return;
+		}
+
+		if let Err(error) = self.record.check_configuration(&option, &value) {
+			let _ = reply.send(Err(error));
+
+			return;
+		}
+
+		let category = self.record.category_of(&option);
+
+		let pick = match (effort, &category, &value) {
+			(None, ..) => None,
+			(Some(effort), Some(ConfigurationOptionCategory::Model), ConfigurationOptionValue::Select(model)) => {
+				Some((model.value.clone(), effort))
+			}
+			// Only a model has an effort.
+			_ => {
+				let session = self.record.identifier().clone();
+				let _ = reply.send(Err(ConfigurationOptionValueInvalid { session, option }.into()));
+
+				return;
+			}
+		};
+
+		// The person picked something else meanwhile, so nobody waits for the effort of before any more.
+		if matches!(category, Some(ConfigurationOptionCategory::Model | ConfigurationOptionCategory::ThinkingLevel)) {
+			self.end_effort(true);
+		}
+
+		self.record.hold_agent();
+
+		self.command(&DriverCommand::ChangeConfiguration { option, value }).await;
+
+		let Some((model, effort)) = pick else {
+			let _ = reply.send(Ok(()));
+
+			return;
+		};
+
+		self.effort =
+			Some(EffortPick { model, effort, step: Step::Model, waits_until: None, doubts_until: None, reply });
+
+		// The session can run on the model already, and then the driver may have nothing new to say.
+		self.read_effort(false);
+	}
+
+	/// Looks at what the options of the session say about the effort that was picked.
+	/// `repeated` says that the driver gave the options of before again.
+	fn read_effort(&mut self, repeated: bool) {
+		let Some(pick) = &self.effort else {
+			return;
+		};
+
+		let reading = self
+			.record
+			.read_options(|options| return effort::read(&pick.step, (&pick.model, &pick.effort), options, repeated));
+
+		if reading == Reading::Set {
+			self.end_effort(true);
+
+			return;
+		}
+
+		let doubt = self.options.effort_doubt;
+
+		let Some(pick) = &mut self.effort else {
+			return;
+		};
+
+		pick.doubts_until = (reading == Reading::Doubtful).then(|| return Instant::now() + doubt);
+
+		if let Reading::OnModel(option) = reading {
+			pick.step = Step::ReadyForEffort(option);
+		}
+	}
+
+	/// Asks the agent for the effort that was picked, once it runs on its model. Says
+	/// whether it did.
+	async fn ask_for_effort(&mut self) -> bool {
+		if self.ending.is_some() {
+			return false;
+		}
+
+		let Some(pick) = &mut self.effort else {
+			return false;
+		};
+
+		let Step::ReadyForEffort(option) = &pick.step else {
+			return false;
+		};
+
+		let option = option.clone();
+		let value = ConfigurationOptionValue::Select(SelectValue { value: pick.effort.clone() });
+
+		pick.step = Step::Effort;
+		self.command(&DriverCommand::ChangeConfiguration { option, value }).await;
+
+		return true;
+	}
+
+	/// The pick of an effort is over. Whoever picked hears it, and the turns that
+	/// waited for it can start.
+	fn end_effort(&mut self, is_set: bool) {
+		let Some(EffortPick { model, effort, reply, .. }) = self.effort.take() else {
+			return;
+		};
+
+		let session = self.record.identifier().clone();
+		let result = if is_set { Ok(()) } else { Err(EffortNotSet { session, model, effort }.into()) };
+
+		let _ = reply.send(result);
 	}
 
 	async fn prompt(
@@ -600,7 +764,16 @@ impl Run {
 	/// the session waits for the person.
 	fn set_alarms(&mut self) {
 		let now = Instant::now();
-		let may_leave = self.ending.is_none() && self.record.may_rest_without_agent();
+		let may_leave = self.ending.is_none() && self.effort.is_none() && self.record.may_rest_without_agent();
+
+		// An agent can say nothing about its options before its turn ends.
+		let rests = self.ending.is_none() && self.record.turn() == TurnState::Idle;
+
+		if let Some(pick) = &mut self.effort {
+			let limit = self.options.effort_limit;
+
+			pick.waits_until = rests.then(|| return pick.waits_until.unwrap_or(now + limit));
+		}
 
 		self.leaves_at = may_leave.then(|| return self.leaves_at.unwrap_or(now + self.options.rest_limit));
 
@@ -615,6 +788,10 @@ impl Run {
 	/// ends gets none, and the queue pauses.
 	fn next_prompt(&self) -> Option<Vec<PromptContent>> {
 		if self.ending.is_none() && self.exit.is_none() {
+			if self.effort.is_some() {
+				return None;
+			}
+
 			return self.record.next_prompt(|| return self.models());
 		}
 
@@ -715,7 +892,7 @@ impl Run {
 	fn carry_out(&mut self, actions: Vec<DriverAction>) {
 		for action in actions {
 			match action {
-				DriverAction::Emit(update) => self.record.apply_driver_update(*update),
+				DriverAction::Emit(update) => self.emit(*update),
 				DriverAction::Write(bytes) => self.process.write(bytes),
 				DriverAction::AskPermission(request) => self.record.ask(&Ask::Permission(*request)),
 				DriverAction::AskQuestion(question) => self.record.ask(&Ask::Question(*question)),
@@ -724,6 +901,23 @@ impl Run {
 				DriverAction::Stop => self.end(Ending::Requested),
 			}
 		}
+	}
+
+	/// Takes an update of the driver, and with new options what they say about an effort
+	/// that was picked.
+	fn emit(&mut self, update: Update) {
+		let Update::SessionConfigurationOptions(given) = &update else {
+			self.record.apply_driver_update(update);
+
+			return;
+		};
+
+		let repeated = self
+			.record
+			.read_options(|options| return *options == *given.configuration_options);
+
+		self.record.apply_driver_update(update);
+		self.read_effort(repeated);
 	}
 
 	/// The agent needs the person to sign in (T-0013). The agent shows so in the

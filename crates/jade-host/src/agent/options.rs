@@ -21,6 +21,14 @@ pub const DEFAULT_WAITING_NOTICE: Duration = Duration::from_mins(10);
 /// it waits for, when the host sets no other value.
 pub const DEFAULT_SILENCE_LOOK: Duration = Duration::from_mins(1);
 
+/// How long an agent that rests has to set an effort that a person picked with a
+/// model, when the host sets no other value. Prompts wait for it meanwhile.
+pub const DEFAULT_EFFORT_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the host waits for something better after options that say that the agent
+/// does not take such an effort, when the host sets no other value.
+pub const DEFAULT_EFFORT_DOUBT: Duration = Duration::from_secs(1);
+
 /// The time limits of the sessions of a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOptions {
@@ -45,6 +53,15 @@ pub struct SessionOptions {
 	/// How often the host looks for a session that waits although nobody goes on with
 	/// what it waits for.
 	pub silence_look: Duration,
+
+	/// How long an agent that rests has to set an effort that a person picked
+	/// with a model. When it passes, the prompts that wait go, and the pick is
+	/// answered with an error.
+	pub effort_limit: Duration,
+
+	/// How long the host waits for something better after options that say that the
+	/// agent does not take such an effort.
+	pub effort_doubt: Duration,
 }
 
 impl Default for SessionOptions {
@@ -55,6 +72,8 @@ impl Default for SessionOptions {
 			rest_limit: DEFAULT_REST_LIMIT,
 			waiting_notice: DEFAULT_WAITING_NOTICE,
 			silence_look: DEFAULT_SILENCE_LOOK,
+			effort_limit: DEFAULT_EFFORT_LIMIT,
+			effort_doubt: DEFAULT_EFFORT_DOUBT,
 		};
 	}
 }

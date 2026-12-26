@@ -168,3 +168,6 @@ pub const TURN_STOPPED: i64 = -32049;
 
 /// The name of an icon or of a color is not written as one.
 pub const MARK_NAME_INVALID: i64 = -32050;
+
+/// The session does not run with the effort that was picked with its model.
+pub const EFFORT_NOT_SET: i64 = -32051;

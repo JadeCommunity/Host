@@ -343,6 +343,16 @@ pub struct SessionSetConfigurationOptionParameters {
 	pub session: SessionIdentifier,
 	pub option: ConfigurationOptionIdentifier,
 	pub value: ConfigurationOptionValue,
+
+	/// The effort for the model that the request picks: the `value` of one of
+	/// the efforts of that model in the list of the agent (T-0237). Only with an
+	/// option of the category `model`.
+	///
+	/// The host sets it once the agent runs on the model, and answers then. A
+	/// prompt that comes meanwhile waits for it. A host from before T-0237
+	/// ignores it, and sets the model alone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub effort: Option<String>,
 }
 
 method_error! {
@@ -352,6 +362,7 @@ method_error! {
 		SessionNotOpen,
 		ConfigurationOptionNotFound,
 		ConfigurationOptionValueInvalid,
+		EffortNotSet,
 		ProjectFolderMissing,
 		AgentNotReady,
 		HostStopping,
