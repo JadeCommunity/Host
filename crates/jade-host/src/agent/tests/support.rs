@@ -9,6 +9,8 @@ use crate::agent_status::AgentStatuses;
 use crate::agent_status::add_agent_methods;
 use crate::configuration::SessionsConfiguration;
 use crate::environment::HostEnvironment;
+use crate::event_log::EVENT_LOG_FILE_NAME;
+use crate::event_log::EventLog;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
 use crate::plugin::PluginOptions;
@@ -247,6 +249,11 @@ impl Fixture {
 		return self.directory.path().join(project);
 	}
 
+	/// The folder of the logs of the host.
+	pub fn logs(&self) -> PathBuf {
+		return self.directory.path().join("s/logs");
+	}
+
 	/// The folder that holds the folders of the sessions without a project.
 	pub fn session_folders(&self) -> PathBuf {
 		return self.directory.path().join("s/profiles/Default/session-folders");
@@ -352,7 +359,9 @@ fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: 
 	assert!(plugins.failures().is_empty(), "{:?}", plugins.failures());
 
 	let state = StateDirectory::open(root.join("s")).expect("the state directory");
-	let store = Arc::new(SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store"));
+	let events = EventLog::open(&state.logs().join(EVENT_LOG_FILE_NAME)).expect("the log of the events");
+	let store = SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store");
+	let store = Arc::new(store.with_events(events));
 
 	// The projects are named after their folders, and the host that restarts
 	// finds them in the database.

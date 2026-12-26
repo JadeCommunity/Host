@@ -3,6 +3,7 @@
 mod brake;
 mod crash;
 mod deleted;
+mod events;
 mod failed_writes;
 mod family;
 mod levels;

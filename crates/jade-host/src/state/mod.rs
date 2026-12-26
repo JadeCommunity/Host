@@ -5,6 +5,7 @@
 //! <state directory>/
 //!   version
 //!   logs/
+//!     events.log
 //!     plugins.log
 //!   profiles/
 //!     Default/
@@ -13,6 +14,9 @@
 //!       sessions.sqlite
 //!   listing/
 //! ```
+//!
+//! `events.log` has a line for each thing that the host decides about a session, without
+//! any text of a conversation (D-0169).
 //!
 //! `plugins.log` holds what the plugins log, and why their calls failed
 //! (T-0099).

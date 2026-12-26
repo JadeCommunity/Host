@@ -9,6 +9,7 @@ use super::thought::keep_times;
 use super::thought::time_piece;
 use super::title::is_blank;
 use super::title::title_for;
+use crate::event_log::Detail;
 use crate::session_store::Ask;
 use crate::session_store::Assignment;
 use crate::session_store::Besides;
@@ -264,6 +265,11 @@ impl SessionRecord {
 	/// The folder where the agent runs.
 	pub(super) fn folder(&self) -> &Path {
 		return &self.folder;
+	}
+
+	/// Writes `event` of the session to the log of the host.
+	pub(super) fn write_event(&self, event: &'static str, details: &[(&'static str, Detail<'_>)]) {
+		self.lock().cache.write_event(event, details);
 	}
 
 	/// The topic of the session, `session/<identifier>`.
