@@ -70,6 +70,7 @@ mod overview;
 mod queue;
 mod reading;
 mod report;
+mod silence;
 
 /// What the host knows about one session, and the topic that tells its
 /// subscribers. The task of the session's agent changes it, and the methods
@@ -92,6 +93,9 @@ pub(super) struct SessionRecord {
 	/// Held while an agent starts for the session, so that two clients that
 	/// open it at once start one agent.
 	pub starting: tokio::sync::Mutex<()>,
+
+	/// Held while the agent gets the reports that wait, also while it starts for them.
+	pub waking: tokio::sync::Mutex<()>,
 }
 
 /// What the person picked for a new session, from what its agent offers. The
@@ -143,6 +147,12 @@ struct RecordState {
 	/// person. A host that starts counts from zero, because nothing goes on then
 	/// without the person.
 	wakes: u64,
+
+	/// How many looks in a row found that nobody goes on with what the session waits for.
+	silent_looks: u32,
+
+	/// The error that said so. It goes when a turn starts.
+	silence: Option<SessionError>,
 }
 
 /// Whether the person wants a session.
@@ -707,8 +717,11 @@ impl SessionRecord {
 				assignments,
 				report_notes: ReportNotes::default(),
 				wakes: 0,
+				silent_looks: 0,
+				silence: None,
 			}),
 			starting: tokio::sync::Mutex::new(()),
+			waking: tokio::sync::Mutex::new(()),
 		};
 	}
 
@@ -783,9 +796,15 @@ impl SessionRecord {
 		let is_of_person = senders.is_empty();
 		let is_wake = senders.iter().any(|sender| return sender.purpose != SenderPurpose::Brief);
 
-		let mut updates = Vec::with_capacity(5);
+		let ends_silence = state.silence.is_some() && details.error == state.silence;
+
+		let mut updates = Vec::with_capacity(6);
 
 		updates.extend(pause_ends);
+
+		if ends_silence {
+			updates.push(Update::SessionDetails(SessionDetailsUpdate { error: Some(None), ..self.changed_details() }));
+		}
 
 		updates.push(Update::SessionMessage(MessageUpdate {
 			session: self.identifier.clone(),
@@ -820,6 +839,7 @@ impl SessionRecord {
 		}
 
 		state.releases_agent = false;
+		state.silence = None;
 
 		if comes_back {
 			state.standing = Standing::Kept;

@@ -12,6 +12,7 @@ mod queue;
 mod reports;
 mod resting;
 mod secret;
+mod silence;
 mod stopping;
 mod support;
 mod tools;

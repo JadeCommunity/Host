@@ -102,9 +102,11 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::sync::Weak;
 use std::time::Duration;
 use tokio::sync::SetOnce;
 use tokio::sync::oneshot;
+use tokio::time::sleep;
 use tokio::time::timeout;
 
 /// How long [`Sessions::shutdown`] waits, beyond the grace of the agents, for
@@ -293,9 +295,12 @@ impl Sessions {
 		return Ok(Self { inner: Arc::new(inner) });
 	}
 
-	/// Says what the agents run with. Only the first call does it.
+	/// Says what the agents run with. Only the first call does it, inside a Tokio
+	/// runtime.
 	pub fn run_agents_with(&self, runtime: AgentRuntime) {
-		let _ = self.inner.runtime.set(runtime);
+		if self.inner.runtime.set(runtime).is_ok() {
+			tokio::spawn(look_for_silence(Arc::downgrade(&self.inner)));
+		}
 	}
 
 	/// Starts a session of `parameters.agent` in the folder of
@@ -1313,6 +1318,28 @@ impl Inner {
 
 	fn lock_runs(&self) -> MutexGuard<'_, HashMap<SessionIdentifier, RunHandle>> {
 		return lock(&self.runs);
+	}
+}
+
+/// Looks now and then for sessions that wait for nobody, as long as the host has its
+/// sessions.
+async fn look_for_silence(sessions: Weak<Inner>) {
+	loop {
+		let Some(interval) = sessions.upgrade().map(|inner| return inner.options.silence_look) else {
+			return;
+		};
+
+		sleep(interval).await;
+
+		let Some(inner) = sessions.upgrade() else {
+			return;
+		};
+
+		let records: Vec<_> = inner.lock_records().values().cloned().collect();
+
+		for record in records {
+			record.look_for_silence();
+		}
 	}
 }
 

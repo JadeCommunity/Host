@@ -136,6 +136,8 @@ impl Sessions {
 				return;
 			};
 
+			let _waking = parent.waking.lock().await;
+
 			if let Err(error) = sessions.deliver_reports(&parent).await
 				&& sessions.inner.knows(&parent)
 			{

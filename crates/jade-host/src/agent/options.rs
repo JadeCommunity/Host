@@ -17,6 +17,10 @@ pub const DEFAULT_REST_LIMIT: Duration = Duration::from_mins(10);
 /// when the host sets no other value.
 pub const DEFAULT_WAITING_NOTICE: Duration = Duration::from_mins(10);
 
+/// How often the host looks for a session that waits although nobody goes on with what
+/// it waits for, when the host sets no other value.
+pub const DEFAULT_SILENCE_LOOK: Duration = Duration::from_mins(1);
+
 /// The time limits of the sessions of a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOptions {
@@ -37,6 +41,10 @@ pub struct SessionOptions {
 	/// How long a started session waits for the person before its parent hears of
 	/// it, once, so that it can go on with something else.
 	pub waiting_notice: Duration,
+
+	/// How often the host looks for a session that waits although nobody goes on with
+	/// what it waits for.
+	pub silence_look: Duration,
 }
 
 impl Default for SessionOptions {
@@ -46,6 +54,7 @@ impl Default for SessionOptions {
 			stop_grace: DEFAULT_STOP_GRACE,
 			rest_limit: DEFAULT_REST_LIMIT,
 			waiting_notice: DEFAULT_WAITING_NOTICE,
+			silence_look: DEFAULT_SILENCE_LOOK,
 		};
 	}
 }
