@@ -869,7 +869,7 @@ pub fn plugin_settings() -> PluginSettings {
 
 	let sources = [
 		SettingSource::Default,
-		SettingSource::Profile,
+		SettingSource::Client,
 		SettingSource::File,
 		SettingSource::Unknown("project".to_owned()),
 	];

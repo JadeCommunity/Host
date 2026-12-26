@@ -141,7 +141,7 @@ impl PluginSettings {
 		for setting in settings {
 			let (supplied, source) = match (file.get(&setting.key), stored.get(&setting.key)) {
 				(Some(value), _) => (value, SettingSource::File),
-				(None, Some(value)) => (value, SettingSource::Profile),
+				(None, Some(value)) => (value, SettingSource::Client),
 				(None, None) => {
 					entries.push(SettingEntry {
 						value: setting.default.clone(),
@@ -156,7 +156,7 @@ impl PluginSettings {
 			let value = setting.kind.check(supplied).unwrap_or_else(|reason| {
 				let (plugin, key) = (plugin.to_owned(), setting.key.clone());
 
-				problems.push(if source == SettingSource::Profile {
+				problems.push(if source == SettingSource::Client {
 					SettingsProblem::InvalidStoredValue { plugin, key, reason }
 				} else {
 					SettingsProblem::InvalidValue { plugin, key, reason }
