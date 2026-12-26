@@ -380,6 +380,23 @@ impl SessionRecord {
 		return Ok(SessionPromptResult { message, queued: false });
 	}
 
+	/// Keeps `prompt` in the queue while the session works, which needs no agent. So it
+	/// waits there also when the agent just died, and the person decides whether it still
+	/// goes. Gives nothing when the session rests.
+	///
+	/// # Errors
+	///
+	/// Fails when the queue takes no more prompts.
+	pub(super) fn queue_while_working(&self, prompt: &CheckedPrompt) -> Option<Result<SessionPromptResult, QueueFull>> {
+		let mut state = self.lock();
+
+		return (state.cache.details().state == SessionState::Working).then(|| {
+			let message = self.queue_prompt(&mut state, prompt)?;
+
+			return Ok(SessionPromptResult { message, queued: true });
+		});
+	}
+
 	/// The prompt of the turn that runs.
 	pub(super) fn running_prompt(&self) -> Option<MessageIdentifier> {
 		return running_prompt(&mut self.lock());

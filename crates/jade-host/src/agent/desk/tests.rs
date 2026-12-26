@@ -191,7 +191,15 @@ impl Host {
 				let prompt = CheckedPrompt::check(text, || unreachable!("it has no image")).expect("a prompt");
 				let record = Arc::clone(&self.record);
 
-				self.ask(move |line| return Some(line.prompt(&record, prompt).expect("the queue has room")));
+				let Some(result) = record.queue_while_working(&prompt) else {
+					self.ask(move |line| return Some(line.prompt(&record, prompt).expect("the queue has room")));
+					self.take_launch();
+
+					return self.check();
+				};
+
+				self.asked += 1;
+				self.heard.lock().expect("no caller panics").push(result.ok());
 			}
 			Act::SendNow => {
 				let message = self.record.queued_prompts().pop().expect("a prompt waits");

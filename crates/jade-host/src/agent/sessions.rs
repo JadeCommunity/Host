@@ -483,6 +483,12 @@ impl Sessions {
 	{
 		let _start = self.inner.starts.begin().map_err(RequestFailure::rejected)?;
 		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
+		record.load()?;
+
+		if let Some(result) = record.queue_while_working(&prompt) {
+			return result.map_err(RequestFailure::rejected);
+		}
+
 		let taking = Arc::clone(&record);
 
 		return self
