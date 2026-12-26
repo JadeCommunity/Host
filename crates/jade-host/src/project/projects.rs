@@ -16,10 +16,14 @@ use jade_protocol::ProjectListResult;
 use jade_protocol::ProjectRemoveError;
 use jade_protocol::ProjectRemoved;
 use jade_protocol::ProjectRenameError;
+use jade_protocol::ProjectSetMarkError;
+use jade_protocol::ProjectSetMarkParameters;
 use jade_protocol::ProjectsSnapshot;
 use jade_protocol::Update;
+use jade_protocol::is_mark_name;
 use jade_protocol::method::MethodError;
 use jade_protocol::method::reason::FolderNotFound;
+use jade_protocol::method::reason::MarkNameInvalid;
 use jade_protocol::method::reason::NameEmpty;
 use jade_protocol::method::reason::ProjectNotFound;
 use std::fs;
@@ -134,6 +138,8 @@ impl Projects {
 			name: name.unwrap_or_else(|| return folder_name(&folder)),
 			folder,
 			created_at: now(),
+			icon: None,
+			color: None,
 		};
 
 		self.store.insert_project(&project)?;
@@ -165,6 +171,49 @@ impl Projects {
 		}
 
 		let project = self.get::<ProjectRenameError>(identifier)?;
+		self.topic.publish(&Update::Project(project.clone()));
+		drop(changes);
+
+		return Ok(project);
+	}
+
+	/// Chooses the icon and the color of a project. What the parameters leave
+	/// out stays, and `null` takes a choice back. A name that no client knows is
+	/// kept as it is, because the clients decide which icons and colors there are.
+	///
+	/// # Errors
+	///
+	/// Fails when a name is not written as one, when no project has the
+	/// identifier, and when the database cannot be written.
+	pub fn set_mark(
+		&self,
+		parameters: &ProjectSetMarkParameters,
+	) -> Result<Project, RequestFailure<ProjectSetMarkError>> {
+		let ProjectSetMarkParameters { project: identifier, icon, color } = parameters;
+		let mut names = [icon, color].into_iter().flatten().flatten();
+
+		if !names.all(|name| return is_mark_name(name)) {
+			return Err(RequestFailure::rejected(MarkNameInvalid {}));
+		}
+
+		let changes = self.lock();
+		let mut project = self.get::<ProjectSetMarkError>(identifier)?;
+
+		if let Some(icon) = icon {
+			project.icon.clone_from(icon);
+		}
+
+		if let Some(color) = color {
+			project.color.clone_from(color);
+		}
+
+		if !self
+			.store
+			.set_project_mark(identifier, project.icon.as_deref(), project.color.as_deref())?
+		{
+			return Err(RequestFailure::rejected(ProjectNotFound { project: identifier.clone() }));
+		}
+
 		self.topic.publish(&Update::Project(project.clone()));
 		drop(changes);
 
@@ -213,6 +262,8 @@ fn to_project(project: &StoredProject) -> Project {
 		name: project.name.clone(),
 		folder: project.folder.to_string_lossy().into_owned(),
 		folder_exists: project.folder.is_dir(),
+		icon: project.icon.clone(),
+		color: project.color.clone(),
 	};
 }
 

@@ -165,3 +165,6 @@ pub const PARENT_UNAVAILABLE: i64 = -32048;
 
 /// The turn of the caller was stopped.
 pub const TURN_STOPPED: i64 = -32049;
+
+/// The name of an icon or of a color is not written as one.
+pub const MARK_NAME_INVALID: i64 = -32050;

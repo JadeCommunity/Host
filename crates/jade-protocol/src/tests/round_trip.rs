@@ -39,6 +39,7 @@ use crate::ProjectAddParameters;
 use crate::ProjectListResult;
 use crate::ProjectRemoveParameters;
 use crate::ProjectRenameParameters;
+use crate::ProjectSetMarkParameters;
 use crate::PromptContent;
 use crate::QuestionAnswer;
 use crate::QuestionAnswerParameters;
@@ -273,6 +274,11 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 	assert_round_trip(&ProjectAddParameters { folder: "/work/jade".to_owned(), name: Some("Jade".to_owned()) })?;
 	assert_round_trip(&ProjectAddParameters { folder: "/work/jade".to_owned(), name: None })?;
 	assert_round_trip(&ProjectRenameParameters { project: project.clone(), name: "Jade".to_owned() })?;
+
+	for choice in [None, Some(None), Some(Some("square-pen".to_owned()))] {
+		assert_round_trip(&ProjectSetMarkParameters { project: project.clone(), icon: choice.clone(), color: choice })?;
+	}
+
 	assert_round_trip(&ProjectRemoveParameters { project: project.clone() })?;
 	assert_round_trip(&samples::project())?;
 

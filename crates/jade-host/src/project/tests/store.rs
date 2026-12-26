@@ -11,6 +11,8 @@ fn project(identifier: &str, folder: &str) -> StoredProject {
 		name: identifier.to_owned(),
 		folder: PathBuf::from(folder),
 		created_at: Timestamp(1),
+		icon: None,
+		color: None,
 	};
 }
 
@@ -32,7 +34,27 @@ fn a_database_from_before_the_projects_gets_their_table() {
 		.pragma_query_value(None, "user_version", |row| return row.get(0))
 		.expect("the version reads");
 
-	assert_eq!(version, 11);
+	assert_eq!(version, 12);
+}
+
+#[test]
+fn a_project_from_before_the_marks_keeps_everything_and_has_none() {
+	let directory = tempfile::tempdir().expect("a temporary folder");
+	let path = directory.path().join("sessions.sqlite");
+
+	create_older_database(&path, 11);
+
+	rusqlite::Connection::open(&path)
+		.expect("the file opens")
+		.execute(
+			"INSERT INTO projects (identifier, name, folder, created_at) VALUES ('a', 'a', ?1, 1)",
+			[b"/a".as_slice()],
+		)
+		.expect("the project of the older host is written");
+
+	let store = SessionStore::open(&path).expect("the store migrates");
+
+	assert_eq!(store.projects().expect("the projects read"), [project("a", "/a")]);
 }
 
 #[test]

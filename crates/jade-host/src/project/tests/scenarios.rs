@@ -2,6 +2,7 @@
 
 use crate::agent::tests::support::Client;
 use crate::agent::tests::support::Fixture;
+use jade_protocol::MARK_NAME_LIMIT;
 use jade_protocol::PROJECTS_TOPIC;
 use jade_protocol::Project;
 use jade_protocol::ProjectListResult;
@@ -162,6 +163,78 @@ async fn a_project_is_renamed_and_keeps_the_new_name_after_a_restart() {
 }
 
 #[tokio::test]
+async fn a_project_keeps_the_icon_and_the_color_that_a_person_chose() {
+	let mut fixture = Fixture::new(&json!({}));
+	let mut client = fixture.client().await;
+	let project = add(&mut client, &new_folder(&fixture, "notes")).await;
+	let set = |change: serde_json::Value| {
+		let mut parameters = json!({ "project": project.identifier });
+
+		for (name, value) in change.as_object().expect("a change is an object") {
+			parameters[name] = value.clone();
+		}
+
+		return parameters;
+	};
+
+	assert_eq!((project.icon.as_deref(), project.color.as_deref()), (None, None));
+
+	let both: Project = client
+		.call_ok("project/set_mark", &set(json!({ "icon": "square-pen", "color": "violet" })))
+		.await;
+
+	assert_eq!((both.icon.as_deref(), both.color.as_deref()), (Some("square-pen"), Some("violet")));
+
+	// What is left out stays, and `null` takes one choice back.
+	let color: Project = client.call_ok("project/set_mark", &set(json!({ "color": "teal" }))).await;
+	assert_eq!((color.icon.as_deref(), color.color.as_deref()), (Some("square-pen"), Some("teal")));
+
+	let icon: Project = client.call_ok("project/set_mark", &set(json!({ "icon": null }))).await;
+	assert_eq!((icon.icon.as_deref(), icon.color.as_deref()), (None, Some("teal")));
+
+	let _: Project = client
+		.call_ok("project/rename", &json!({ "project": project.identifier, "name": "Journal" }))
+		.await;
+
+	drop(client);
+	fixture.restart().await;
+
+	let mut client = fixture.client().await;
+	let listed = projects(&mut client).await;
+
+	assert!(listed.contains(&Project { name: "Journal".to_owned(), ..icon }), "{listed:?}");
+}
+
+#[tokio::test]
+async fn a_mark_that_is_not_written_as_a_name_changes_nothing() {
+	let fixture = Fixture::new(&json!({}));
+	let mut client = fixture.client().await;
+	let project = add(&mut client, &new_folder(&fixture, "notes")).await;
+
+	for name in ["", "Square Pen", "../pen", "é", &"a".repeat(MARK_NAME_LIMIT + 1)] {
+		let error = client
+			.call("project/set_mark", &json!({ "project": project.identifier, "icon": "bug", "color": name }))
+			.await
+			.expect_err("the name is refused");
+
+		assert_eq!(error.code, error_code::MARK_NAME_INVALID, "{name:?}");
+	}
+
+	let unknown = client
+		.call("project/set_mark", &json!({ "project": "nothing", "icon": "bug" }))
+		.await
+		.expect_err("an unknown project is refused");
+
+	let longest: Project = client
+		.call_ok("project/set_mark", &json!({ "project": project.identifier, "color": "a".repeat(MARK_NAME_LIMIT) }))
+		.await;
+
+	assert_eq!(unknown.code, error_code::PROJECT_NOT_FOUND);
+	assert_eq!(longest.icon, None, "a refused request chose no icon");
+	assert_eq!(longest.color.map(|color| return color.len()), Some(MARK_NAME_LIMIT));
+}
+
+#[tokio::test]
 async fn a_project_keeps_its_sessions_across_a_restart() {
 	let mut fixture = Fixture::new(&json!({}));
 	let mut client = fixture.client().await;
@@ -316,6 +389,12 @@ async fn the_topic_starts_with_a_snapshot_and_tells_each_change() {
 
 	assert_eq!(client.next_update().await, Update::Project(renamed));
 
+	let marked: Project = client
+		.call_ok("project/set_mark", &json!({ "project": project.identifier, "icon": "bug" }))
+		.await;
+
+	assert_eq!(client.next_update().await, Update::Project(marked));
+
 	let _: serde_json::Value = client
 		.call_ok("project/remove", &json!({ "project": project.identifier }))
 		.await;
@@ -327,5 +406,5 @@ async fn the_topic_starts_with_a_snapshot_and_tells_each_change() {
 	assert_eq!(removed.project, project.identifier);
 
 	let latest: ProjectListResult = client.call_ok("project/list", &json!({})).await;
-	assert_eq!(latest.sequence, 3);
+	assert_eq!(latest.sequence, 4);
 }

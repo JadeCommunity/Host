@@ -368,6 +368,8 @@ fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: 
 					name: project.to_owned(),
 					folder: root.join(project),
 					created_at: Timestamp(1),
+					icon: None,
+					color: None,
 				})
 				.expect("the project is added");
 		}

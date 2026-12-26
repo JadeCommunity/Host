@@ -835,6 +835,8 @@ pub fn project() -> Project {
 		name: "jade".to_owned(),
 		folder: "/work/jade".to_owned(),
 		folder_exists: true,
+		icon: Some("square-pen".to_owned()),
+		color: Some("violet".to_owned()),
 	};
 }
 
@@ -1139,7 +1141,7 @@ pub fn updates() -> Vec<Update> {
 		Update::IndexSnapshot(IndexSnapshot { sessions: sessions() }),
 		Update::AgentsSnapshot(AgentsSnapshot { agents: agents() }),
 		Update::Project(project()),
-		Update::Project(Project { folder_exists: false, ..project() }),
+		Update::Project(Project { folder_exists: false, icon: None, color: None, ..project() }),
 		Update::ProjectRemoved(ProjectRemoved { project: project().identifier }),
 		Update::ProjectsSnapshot(ProjectsSnapshot { projects: vec![project()] }),
 		Update::SettingsPlugin(plugin_settings()),
