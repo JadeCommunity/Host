@@ -8,7 +8,7 @@ use std::fs;
 
 impl ToolHost {
 	/// The lines of the log without their times, once one of them has `last`.
-	async fn events_until(&self, last: &str) -> Vec<String> {
+	pub(super) async fn events_until(&self, last: &str) -> Vec<String> {
 		let path = self.fixture.logs().join(EVENT_LOG_FILE_NAME);
 		let read = || return fs::read_to_string(&path).unwrap_or_default();
 
