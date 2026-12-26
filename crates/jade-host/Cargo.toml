@@ -16,7 +16,7 @@ imagesize = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jade-protocol = { workspace = true, features = ["framing"] }
 kamadak-exif.workspace = true
 nix = { workspace = true, features = ["user"] }
-rusqlite = { workspace = true, features = ["bundled", "cache", "fallible_uint"] }
+rusqlite = { workspace = true, features = ["backup", "bundled", "cache", "fallible_uint"] }
 rustix = { workspace = true, features = ["process"] }
 semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }

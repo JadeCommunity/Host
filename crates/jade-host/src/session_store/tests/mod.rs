@@ -1,3 +1,4 @@
+mod backup;
 mod catch_up;
 mod lines;
 mod model;

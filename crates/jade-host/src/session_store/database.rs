@@ -1,3 +1,4 @@
+use super::backup;
 use super::cache::SessionFacts;
 use super::error::StoreError;
 use super::images::IMAGES_SCHEMA;
@@ -49,7 +50,9 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// The migrations of the database, oldest first. The version of a database,
 /// in `PRAGMA user_version`, is the number of migrations it has had, so a
 /// migration is only ever added at the end. A host that opens an older database
-/// runs the ones it lacks, and a new database runs all of them.
+/// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
+/// all of them. They are one transaction, so a database has the version of the
+/// host before or that of this one, and none in between.
 const MIGRATIONS: [&str; 11] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
@@ -278,14 +281,14 @@ impl SessionStore {
 	///
 	/// # Errors
 	///
-	/// Fails when the file cannot be opened or written, and when a newer host
-	/// made it.
+	/// Fails when the file cannot be opened or written, when a newer host made it,
+	/// and when an older host made it and it cannot be copied or migrated.
 	pub fn open(path: &Path) -> Result<Self, StoreError> {
 		let connection = Connection::open(path).map_err(|source| {
 			return StoreError::Open { path: path.to_path_buf(), source };
 		})?;
 
-		return Self::prepare(connection);
+		return Self::prepare(connection, path);
 	}
 
 	/// Keeps the last `retention` updates of each session in the log, and at
@@ -625,7 +628,7 @@ impl SessionStore {
 		return self.connection.lock().unwrap_or_else(PoisonError::into_inner);
 	}
 
-	fn prepare(connection: Connection) -> Result<Self, StoreError> {
+	fn prepare(mut connection: Connection, path: &Path) -> Result<Self, StoreError> {
 		connection.busy_timeout(BUSY_TIMEOUT)?;
 
 		// The write-ahead log lets a write go on while another connection
@@ -639,17 +642,40 @@ impl SessionStore {
 		let supported = i64::try_from(MIGRATIONS.len()).unwrap_or(i64::MAX);
 
 		if version > supported {
-			return Err(StoreError::NewerDatabase { found: version, supported });
+			let copy = backup::find(path, supported);
+
+			return Err(StoreError::NewerDatabase { found: version, supported, copy });
 		}
 
-		let done = usize::try_from(version).unwrap_or_default();
+		// A new database has version 0, and nothing to copy.
+		match version {
+			_ if version == supported => {}
+			0 => migrate(&mut connection, version, supported)?,
+			_ => {
+				let copy = backup::create(&connection, path, version).map_err(|source| {
+					return StoreError::Copy { path: path.to_path_buf(), version, source };
+				})?;
 
-		for (index, migration) in MIGRATIONS.iter().enumerate().skip(done) {
-			connection.execute_batch(&format!("BEGIN; {migration} PRAGMA user_version = {}; COMMIT;", index + 1))?;
+				migrate(&mut connection, version, supported)
+					.map_err(|source| return StoreError::Migration { version, supported, copy, source })?;
+			}
 		}
 
 		return Ok(Self { connection: Mutex::new(connection), retention: DEFAULT_RETENTION });
 	}
+}
+
+/// Runs the migrations that a database at `version` lacks, all of them or none.
+fn migrate(connection: &mut Connection, version: i64, supported: i64) -> rusqlite::Result<()> {
+	let transaction = connection.transaction()?;
+
+	for migration in MIGRATIONS.iter().skip(usize::try_from(version).unwrap_or_default()) {
+		transaction.execute_batch(migration)?;
+	}
+
+	transaction.pragma_update(None, "user_version", supported)?;
+
+	return transaction.commit();
 }
 
 /// The ask that a row of `requests` holds, from its kind and its JSON.
