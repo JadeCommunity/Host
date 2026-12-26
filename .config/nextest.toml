@@ -6,7 +6,8 @@ experimental = ["setup-scripts"]
 status-level = "slow"
 
 # The tests of jade-host and of jade use the packages of test-plugins. This script builds them once before the tests start, so
-# that the process of each test does not run Cargo on target/test-plugins and wait for the others on its lock.
+# that the process of each test does not run Cargo on target/test-plugins and wait for the others on its lock. The hosts of
+# the tests take the compiled code of the plugins from one folder, so that only the first one compiles them (T-0214).
 [scripts.setup.test-plugins]
 command = [
 	"bash",
@@ -17,6 +18,7 @@ command = [
 	done
 	cargo build --quiet --manifest-path test-plugins/scripted-agent/Cargo.toml --target-dir target/test-plugins
 	echo JADE_TEST_PLUGINS_BUILT=1 >> "$NEXTEST_ENV"
+	echo JADE_COMPONENT_CACHE="$PWD/target/component-cache" >> "$NEXTEST_ENV"
 	""",
 ]
 

@@ -107,6 +107,11 @@ opt-level = 3
 debug = false
 opt-level = 3
 
+# This, wasmtime-internal-cache and zstd-sys read the compiled plugins of the tests.
+# Without optimization that took as long as to compile them again (T-0214).
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.dev.package.target-lexicon]
 opt-level = 3
 
@@ -117,6 +122,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cache]
 opt-level = 3
 
 [profile.dev.package.wasmtime-internal-core]
@@ -135,4 +143,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.wasmtime-wasi-io]
+opt-level = 3
+
+[profile.dev.package.zstd-sys]
 opt-level = 3

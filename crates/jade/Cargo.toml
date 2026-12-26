@@ -18,6 +18,7 @@ tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "r
 jade-default-plugins.workspace = true
 
 [dev-dependencies]
+jade-host = { workspace = true, features = ["component-cache"] }
 tempfile.workspace = true
 
 [lints]
