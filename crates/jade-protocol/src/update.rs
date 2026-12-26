@@ -18,6 +18,9 @@ use crate::SessionDetailsUpdate;
 use crate::SessionIdentifier;
 use crate::SessionSnapshot;
 use crate::SlashCommandsUpdate;
+use crate::StartedEntry;
+use crate::StartedSnapshot;
+use crate::StartedTotal;
 use crate::ToolCallUpdate;
 use crate::TurnUpdate;
 use crate::UsageUpdate;
@@ -26,8 +29,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// The update of kind `index/sessionRemoved`: a session left the index, as
-/// when it was deleted.
+/// The update of kind `index/sessionRemoved`: a session left the index, as when it
+/// was deleted. That of kind `started/sessionRemoved` says that one settled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRemoved {
@@ -83,8 +86,9 @@ open_union! {
 	///
 	/// One type covers every topic, and the member `kind` says what the update
 	/// is. A kind starts with the topic it travels on: `session/` for the
-	/// topic `session/<identifier>`, then `index/`, `agents/`, `projects/`
-	/// and `settings/`.
+	/// topic `session/<identifier>`, `started/` for the topic
+	/// `started/<identifier>`, then `index/`, `agents/`, `projects/` and
+	/// `settings/`.
 	///
 	/// An update of a kind that this version does not know decodes to
 	/// `Unknown` and keeps its members (D-0071).
@@ -134,6 +138,20 @@ open_union! {
 
 		/// The whole state of the session.
 		SessionSnapshot(Box<SessionSnapshot>) = "session/snapshot",
+
+		/// What a started session does changed, or the session started one more. It
+		/// replaces the entry of the same session whole. When only the activity or the
+		/// cost changed, it comes at most once a second.
+		StartedSession(StartedEntry) = "started/session",
+
+		/// A started session settled, so its entry goes.
+		StartedSessionRemoved(SessionRemoved) = "started/sessionRemoved",
+
+		/// What all sessions under this one cost changed, at most once a second.
+		StartedTotal(StartedTotal) = "started/total",
+
+		/// What every started session does.
+		StartedSnapshot(StartedSnapshot) = "started/snapshot",
 
 		/// A session entered the index, or changed, as when its state changed.
 		/// It replaces the session with the same identifier whole.

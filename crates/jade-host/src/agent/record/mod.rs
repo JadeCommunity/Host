@@ -1,4 +1,6 @@
 use self::family::Family;
+use self::overview::Overview;
+use self::overview::Sign;
 use self::report::ReportNotes;
 use super::identifier::now;
 use super::identifier::random_identifier;
@@ -16,6 +18,7 @@ use crate::session_store::SessionIndex;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
+use crate::session_store::Watcher;
 use crate::settings::HostSettings;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
@@ -61,6 +64,7 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 
 mod family;
+mod overview;
 mod queue;
 mod reading;
 mod report;
@@ -79,6 +83,7 @@ pub(super) struct SessionRecord {
 	topic: Topic,
 	pick: SessionPick,
 	family: Family,
+	overview: Overview,
 	settings: Arc<HostSettings>,
 	state: Mutex<RecordState>,
 
@@ -217,7 +222,8 @@ impl SessionRecord {
 				topic.clone(),
 				Arc::clone(&storage.store),
 				Arc::clone(&storage.index),
-			);
+			)
+			.watched_by(watcher(record));
 
 			return Self::from_cache(cache, plugin, folder, topic, pick, ReportMarks::default(), storage);
 		});
@@ -235,7 +241,8 @@ impl SessionRecord {
 				topic.clone(),
 				Arc::clone(&storage.store),
 				Arc::clone(&storage.index),
-			);
+			)
+			.watched_by(watcher(record));
 
 			let StoredSession { plugin, folder, report_marks, .. } = stored;
 
@@ -665,6 +672,7 @@ impl SessionRecord {
 			topic,
 			pick,
 			family: Family::default(),
+			overview: Overview::default(),
 			settings: Arc::clone(&storage.settings),
 			state: Mutex::new(RecordState {
 				cache,
@@ -908,6 +916,19 @@ impl SessionRecord {
 		// so a panic leaves the state usable.
 		return self.state.lock().unwrap_or_else(PoisonError::into_inner);
 	}
+}
+
+/// Tells the sessions above `record` what an update of it means for them.
+fn watcher(record: &Weak<SessionRecord>) -> Watcher {
+	let record = record.clone();
+
+	return Box::new(move |update| {
+		if let Some(sign) = Sign::of(update)
+			&& let Some(record) = record.upgrade()
+		{
+			record.tell_overviews(sign);
+		}
+	});
 }
 
 /// The topic of a session, whose snapshots `record` takes.

@@ -229,7 +229,11 @@ fn updated_session(update: &Update) -> Result<&SessionIdentifier, String> {
 		| Update::SessionQueue(_)
 		| Update::SessionSnapshot(_) => Err(format!("the kind {} is the host's", update.tag())),
 		Update::Unknown(unknown) => Err(format!("the kind {} is not one that the host knows", unknown.tag)),
-		Update::IndexSession(_)
+		Update::StartedSession(_)
+		| Update::StartedSessionRemoved(_)
+		| Update::StartedTotal(_)
+		| Update::StartedSnapshot(_)
+		| Update::IndexSession(_)
 		| Update::IndexSessionRemoved(_)
 		| Update::IndexSnapshot(_)
 		| Update::Agent(_)

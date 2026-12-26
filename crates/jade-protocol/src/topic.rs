@@ -7,6 +7,10 @@ use thiserror::Error;
 /// identifier follows.
 pub const SESSION_TOPIC_PREFIX: &str = "session/";
 
+/// The beginning of the name of the topic of the sessions that a session started,
+/// which the identifier of that session follows (T-0200).
+pub const STARTED_TOPIC_PREFIX: &str = "started/";
+
 /// The name of the topic of the index.
 pub const INDEX_TOPIC: &str = "index";
 
@@ -27,6 +31,10 @@ pub enum Topic {
 	/// Jade's identifier of the session.
 	Session(SessionIdentifier),
 
+	/// `started/<identifier>`: what the sessions do now that a session started, and
+	/// what all under it cost (T-0200).
+	Started(SessionIdentifier),
+
 	/// `index`: a session entered the index, changed state or left it.
 	Index,
 
@@ -44,6 +52,7 @@ impl fmt::Display for Topic {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		return match self {
 			Self::Session(session) => write!(formatter, "{SESSION_TOPIC_PREFIX}{session}"),
+			Self::Started(session) => write!(formatter, "{STARTED_TOPIC_PREFIX}{session}"),
 			Self::Index => formatter.write_str(INDEX_TOPIC),
 			Self::Agents => formatter.write_str(AGENTS_TOPIC),
 			Self::Projects => formatter.write_str(PROJECTS_TOPIC),
@@ -63,15 +72,21 @@ impl FromStr for Topic {
 	type Err = UnknownTopicName;
 
 	fn from_str(name: &str) -> Result<Self, Self::Err> {
+		let session_after = |prefix| {
+			return name
+				.strip_prefix(prefix)
+				.filter(|identifier| !identifier.is_empty())
+				.map(SessionIdentifier::new);
+		};
+
 		return match name {
 			INDEX_TOPIC => Ok(Self::Index),
 			AGENTS_TOPIC => Ok(Self::Agents),
 			PROJECTS_TOPIC => Ok(Self::Projects),
 			SETTINGS_TOPIC => Ok(Self::Settings),
-			_ => name
-				.strip_prefix(SESSION_TOPIC_PREFIX)
-				.filter(|identifier| !identifier.is_empty())
-				.map(|identifier| Self::Session(SessionIdentifier::new(identifier)))
+			_ => session_after(SESSION_TOPIC_PREFIX)
+				.map(Self::Session)
+				.or_else(|| session_after(STARTED_TOPIC_PREFIX).map(Self::Started))
 				.ok_or_else(|| UnknownTopicName { name: name.to_owned() }),
 		};
 	}

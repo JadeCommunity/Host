@@ -6,6 +6,7 @@ use crate::socket::add_method_with_caller;
 use jade_protocol::Answerer;
 use jade_protocol::INDEX_TOPIC;
 use jade_protocol::SESSION_TOPIC_PREFIX;
+use jade_protocol::STARTED_TOPIC_PREFIX;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::method::AgentToolIntroduce;
 use jade_protocol::method::AgentToolList;
@@ -44,11 +45,12 @@ use jade_protocol::method::SessionSettle;
 /// `queue/move`, `queue/send_now`, `queue/continue`, `permission/answer` and
 /// `question/answer`, and those of the agents, which start with `agent_tool/`.
 ///
-/// The topic of a session is `session/<identifier>`, and the topic of the index is
-/// `index`.
+/// The topic of a session is `session/<identifier>`, that of the sessions under it
+/// is `started/<identifier>`, and the topic of the index is `index`.
 #[must_use]
 pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	let topics = sessions.clone();
+	let started_topics = sessions.clone();
 
 	let router = add_method::<SessionList, _, _, _, _>(router, sessions, |sessions, _| {
 		return async move { return Ok::<_, NoError>(sessions.list()) };
@@ -114,6 +116,9 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 		.topic(INDEX_TOPIC, sessions.index_topic())
 		.topic_family(SESSION_TOPIC_PREFIX, move |identifier| {
 			return topics.topic(&SessionIdentifier::new(identifier));
+		})
+		.topic_family(STARTED_TOPIC_PREFIX, move |identifier| {
+			return started_topics.started_topic(&SessionIdentifier::new(identifier));
 		});
 }
 

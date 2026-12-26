@@ -28,6 +28,7 @@ pub(crate) use self::cache::Besides;
 pub(crate) use self::cache::SessionCache;
 #[cfg(test)]
 pub(crate) use self::cache::SessionFacts;
+pub(crate) use self::cache::Watcher;
 pub use self::database::DATABASE_FILE_NAME;
 pub use self::database::SessionStore;
 pub(crate) use self::database::StoredSession;

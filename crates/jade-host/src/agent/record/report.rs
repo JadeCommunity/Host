@@ -20,6 +20,7 @@ use super::RecordState;
 use super::SessionRecord;
 use super::Standing;
 use super::TurnStart;
+use super::overview::Sign;
 use super::queue::order;
 use super::reading::last_text_of_turn;
 use super::reading::messages;
@@ -353,6 +354,8 @@ impl RecordState {
 	fn save_told(&mut self, started: &SessionRecord, turn: Option<MessageIdentifier>) {
 		if let Some(turn) = turn {
 			self.cache.save_reported(started.identifier.clone(), turn);
+			// The session above waits for one less, and no update says so.
+			started.tell_overviews(Sign::State);
 		}
 	}
 

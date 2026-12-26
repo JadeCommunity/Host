@@ -130,6 +130,7 @@ pub use self::topic::INDEX_TOPIC;
 pub use self::topic::PROJECTS_TOPIC;
 pub use self::topic::SESSION_TOPIC_PREFIX;
 pub use self::topic::SETTINGS_TOPIC;
+pub use self::topic::STARTED_TOPIC_PREFIX;
 pub use self::topic::Topic;
 pub use self::topic::UnknownTopicName;
 pub use self::update::AgentsSnapshot;

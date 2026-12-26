@@ -854,6 +854,13 @@ impl Sessions {
 		return self.inner.storage.index.topic().clone();
 	}
 
+	/// The topic of what the sessions under one do, which a client subscribes to as
+	/// `started/<identifier>` (T-0200). It must be called inside a Tokio runtime.
+	#[must_use]
+	pub fn started_topic(&self, session: &SessionIdentifier) -> Option<Topic> {
+		return self.inner.record(session).ok().map(|record| return record.started_topic());
+	}
+
 	/// The topic of a session, which a client subscribes to as
 	/// `session/<identifier>`.
 	#[must_use]
