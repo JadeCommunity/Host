@@ -73,6 +73,10 @@ pub enum Stage {
 	/// Nothing yet. The session works on it, waits for others, or has a report.
 	Open,
 
+	/// Nothing, and the person heard that nobody goes on with it. The parent does not
+	/// wait for it any longer, and still gets a report that comes.
+	Overdue,
+
 	/// All of it, or it does not want to hear of it.
 	Told,
 
@@ -92,15 +96,22 @@ impl Stage {
 	pub const fn as_str(self) -> &'static str {
 		return match self {
 			Self::Open => "open",
+			Self::Overdue => "overdue",
 			Self::Told => "told",
 			Self::ToldUnfinished => "toldUnfinished",
 		};
+	}
+
+	/// Whether the parent heard of the work, or does not want to.
+	pub const fn is_told(self) -> bool {
+		return matches!(self, Self::Told | Self::ToldUnfinished);
 	}
 
 	/// The stage of a row. Only a host that knows the version of the database reads it,
 	/// so there is no other text in it.
 	fn of(text: &str) -> Self {
 		return match text {
+			"overdue" => Self::Overdue,
 			"told" => Self::Told,
 			"toldUnfinished" => Self::ToldUnfinished,
 			_ => Self::Open,
@@ -148,15 +159,17 @@ pub(super) fn write_told(
 	return Ok(());
 }
 
-/// The work of each session that its parent waits for, and the last that it heard of,
-/// oldest first.
+/// The work of each session that its parent did not hear of, and the last that it heard
+/// of, oldest first.
 pub(super) fn read_assignments(
 	connection: &Connection,
 ) -> Result<HashMap<SessionIdentifier, Vec<Assignment>>, StoreError> {
 	let mut statement = connection.prepare(
 		"SELECT session, first_turn, last_turn, resumed, stage FROM assignments
-		WHERE stage = 'open'
-			OR sequence IN (SELECT max(sequence) FROM assignments WHERE stage <> 'open' GROUP BY session)
+		WHERE stage IN ('open', 'overdue')
+			OR sequence IN (
+				SELECT max(sequence) FROM assignments WHERE stage NOT IN ('open', 'overdue') GROUP BY session
+			)
 		ORDER BY sequence",
 	)?;
 

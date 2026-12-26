@@ -137,8 +137,8 @@ struct RecordState {
 	/// Whether the person deleted the session.
 	standing: Standing,
 
-	/// The work that the parent of the session waits for, and the last that it heard
-	/// of, oldest first.
+	/// The work that the parent of the session did not hear of, and the last that it
+	/// heard of, oldest first.
 	assignments: Vec<Assignment>,
 
 	report_notes: ReportNotes,
@@ -151,7 +151,7 @@ struct RecordState {
 	/// How many looks in a row found that nobody goes on with what the session waits for.
 	silent_looks: u32,
 
-	/// The error that said so. It goes when a turn starts.
+	/// The error that said so, until somebody goes on with the session.
 	silence: Option<SessionError>,
 }
 
@@ -410,6 +410,7 @@ impl SessionRecord {
 		self.sync_waiting(&mut state);
 		self.follow_turn(&mut state);
 		self.note_waiting(&mut state);
+		self.note_overdue(&state);
 		state.ended_turn = true;
 
 		// The session works on when a prompt or a report follows, so no client takes it for done.
@@ -787,6 +788,8 @@ impl SessionRecord {
 	fn start_turn(&self, state: &mut RecordState, start: TurnStart<'_>) {
 		let TurnStart { message, content, images, senders, told } = start;
 
+		self.end_silence(state);
+
 		let pause_ends = self.pause_ends_with(state, &message);
 		let details = state.cache.details();
 		let title = title_for(details, &content);
@@ -796,15 +799,9 @@ impl SessionRecord {
 		let is_of_person = senders.is_empty();
 		let is_wake = senders.iter().any(|sender| return sender.purpose != SenderPurpose::Brief);
 
-		let ends_silence = state.silence.is_some() && details.error == state.silence;
-
-		let mut updates = Vec::with_capacity(6);
+		let mut updates = Vec::with_capacity(5);
 
 		updates.extend(pause_ends);
-
-		if ends_silence {
-			updates.push(Update::SessionDetails(SessionDetailsUpdate { error: Some(None), ..self.changed_details() }));
-		}
 
 		updates.push(Update::SessionMessage(MessageUpdate {
 			session: self.identifier.clone(),
@@ -839,7 +836,6 @@ impl SessionRecord {
 		}
 
 		state.releases_agent = false;
-		state.silence = None;
 
 		if comes_back {
 			state.standing = Standing::Kept;

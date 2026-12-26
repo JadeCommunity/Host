@@ -1,4 +1,5 @@
 use super::assignments::Assignment;
+use super::assignments::Stage;
 use super::database::SavedCache;
 use super::database::SessionStore;
 use super::database::StoreChange;
@@ -512,8 +513,10 @@ impl SessionCache {
 
 	fn log_told(&self, told: &[(SessionIdentifier, Assignment)]) {
 		for (started, work) in told {
+			let event = if work.stage == Stage::Overdue { "work-overdue" } else { "work-told" };
+
 			self.write_event(
-				"work-told",
+				event,
 				&[
 					("from", Detail::Session(started)),
 					("work", Detail::Turn(&work.first_turn)),
