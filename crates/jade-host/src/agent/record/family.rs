@@ -13,6 +13,7 @@
 use super::RecordState;
 use super::SessionRecord;
 use super::Standing;
+use super::overview::Sign;
 use crate::agent::prompt::CheckedPrompt;
 use jade_protocol::QueuePause;
 use jade_protocol::Session;
@@ -42,6 +43,8 @@ impl SessionRecord {
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 			.push(Arc::clone(session));
+
+		session.tell_overviews(Sign::State);
 	}
 
 	/// The session whose agent started this one.

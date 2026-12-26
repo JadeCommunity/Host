@@ -162,6 +162,19 @@ impl SessionContent {
 		return position.map_or(&[], |position| return &self.transcript[*position..]);
 	}
 
+	/// The title of the tool call that runs in the turn of `prompt`, the newest one
+	/// when several do.
+	pub fn running_tool(&self, prompt: &MessageIdentifier) -> Option<String> {
+		return self.entries_from(prompt).iter().rev().find_map(|entry| {
+			return match entry {
+				TranscriptEntry::ToolCall(tool_call) if tool_call.status == ToolCallStatus::Running => {
+					Some(tool_call.title.clone())
+				}
+				_ => None,
+			};
+		});
+	}
+
 	/// Every entry of the transcript.
 	pub fn transcript(&self) -> &[TranscriptEntry] {
 		return &self.transcript;

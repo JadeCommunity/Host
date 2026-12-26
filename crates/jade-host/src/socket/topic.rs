@@ -158,6 +158,11 @@ impl Topic {
 		return sequence;
 	}
 
+	/// Whether a client follows the topic now.
+	pub(crate) fn has_subscribers(&self) -> bool {
+		return self.shared.latest.receiver_count() > 0;
+	}
+
 	/// The sequence number of the newest update, or 0 when there is none.
 	#[must_use]
 	pub fn latest_sequence(&self) -> u64 {

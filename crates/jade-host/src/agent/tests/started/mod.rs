@@ -6,6 +6,7 @@ mod deleted;
 mod failed_writes;
 mod family;
 mod levels;
+mod overview;
 mod queue;
 mod reports;
 mod resting;

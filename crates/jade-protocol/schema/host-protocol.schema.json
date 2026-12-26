@@ -5793,7 +5793,7 @@
 			"type": "object"
 		},
 		"SessionRemoved": {
-			"description": "The update of kind `index/sessionRemoved`: a session left the index, as\nwhen it was deleted.",
+			"description": "The update of kind `index/sessionRemoved`: a session left the index, as when it\nwas deleted. That of kind `started/sessionRemoved` says that one settled.",
 			"properties": {
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -6681,6 +6681,99 @@
 			],
 			"type": "object"
 		},
+		"StartedEntry": {
+			"description": "What a session does that another one started. Its title, its state and its error\nare in the index.",
+			"properties": {
+				"activity": {
+					"description": "The title of the tool call that runs. Absent without one.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"cost": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Cost"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "What the session cost so far, without those under it, when its agent says it."
+				},
+				"lastTurn": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/EndedTurn"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "How the last turn ended. Absent while one runs, and before the first one."
+				},
+				"paused": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/QueuePause"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Why its queue waits for the person, as in `PromptQueue`."
+				},
+				"permissionRequests": {
+					"description": "The permission requests that wait for an answer, as in `SessionSnapshot`.",
+					"items": {
+						"$ref": "#/$defs/PermissionRequest"
+					},
+					"type": "array"
+				},
+				"questions": {
+					"description": "The questions that wait for an answer, as in `SessionSnapshot`.",
+					"items": {
+						"$ref": "#/$defs/Question"
+					},
+					"type": "array"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				},
+				"since": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Timestamp"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "When the turn that runs started, or the last one ended."
+				},
+				"waitingBelow": {
+					"description": "The sessions under this one, at any level, that wait for the person: one with\na permission request or a question, and one with the pause `wokenTooOften`.",
+					"items": {
+						"$ref": "#/$defs/SessionIdentifier"
+					},
+					"type": "array"
+				},
+				"waitsForSessions": {
+					"default": 0,
+					"description": "How many sessions that it started it still waits for. With some, it has not\nfinished, although it rests.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"session",
+				"permissionRequests",
+				"questions"
+			],
+			"type": "object"
+		},
 		"StartedLimitReached": {
 			"description": "As many started sessions have a turn as the host lets work at once (D-0160).\nThose that wait for the person do not count.",
 			"properties": {
@@ -6784,6 +6877,46 @@
 				"title",
 				"state",
 				"queued"
+			],
+			"type": "object"
+		},
+		"StartedSnapshot": {
+			"description": "The update of kind `started/snapshot`: what the sessions do that a session\nstarted, which replaces what the client had.",
+			"properties": {
+				"sessions": {
+					"description": "Those that the session started itself and that are not settled, oldest first.",
+					"items": {
+						"$ref": "#/$defs/StartedEntry"
+					},
+					"type": "array"
+				},
+				"total": {
+					"description": "What all sessions under this one cost so far, as in `StartedTotal`.",
+					"items": {
+						"$ref": "#/$defs/Cost"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"sessions",
+				"total"
+			],
+			"type": "object"
+		},
+		"StartedTotal": {
+			"description": "The update of kind `started/total`: what all sessions under one cost so far, at\nevery level, also the settled ones.",
+			"properties": {
+				"total": {
+					"description": "One for each currency, in the order of their codes.",
+					"items": {
+						"$ref": "#/$defs/Cost"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"total"
 			],
 			"type": "object"
 		},
@@ -7727,7 +7860,7 @@
 			"type": "object"
 		},
 		"Update": {
-			"description": "One update of a topic, the payload of `subscription/update` (D-0083).\n\nOne type covers every topic, and the member `kind` says what the update is. A kind starts with the topic it travels on: `session/` for the topic `session/<identifier>`, then `index/`, `agents/`, `projects/` and `settings/`.\n\nAn update of a kind that this version does not know decodes to `Unknown` and keeps its members (D-0071).",
+			"description": "One update of a topic, the payload of `subscription/update` (D-0083).\n\nOne type covers every topic, and the member `kind` says what the update is. A kind starts with the topic it travels on: `session/` for the topic `session/<identifier>`, `started/` for the topic `started/<identifier>`, then `index/`, `agents/`, `projects/` and `settings/`.\n\nAn update of a kind that this version does not know decodes to `Unknown` and keeps its members (D-0071).",
 			"oneOf": [
 				{
 					"allOf": [
@@ -8017,6 +8150,82 @@
 				{
 					"allOf": [
 						{
+							"$ref": "#/$defs/StartedEntry"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "started/session"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "What a started session does changed, or the session started one more. It replaces the entry of the same session whole. When only the activity or the cost changed, it comes at most once a second."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/SessionRemoved"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "started/sessionRemoved"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A started session settled, so its entry goes."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/StartedTotal"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "started/total"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "What all sessions under this one cost changed, at most once a second."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/StartedSnapshot"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "started/snapshot"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "What every started session does."
+				},
+				{
+					"allOf": [
+						{
 							"$ref": "#/$defs/Session"
 						},
 						{
@@ -8244,6 +8453,10 @@
 									"session/queuedPrompt",
 									"session/queue",
 									"session/snapshot",
+									"started/session",
+									"started/sessionRemoved",
+									"started/total",
+									"started/snapshot",
 									"index/session",
 									"index/sessionRemoved",
 									"index/snapshot",

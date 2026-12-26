@@ -54,7 +54,13 @@ pub struct SessionCache {
 	store_failed: bool,
 
 	facts: SessionFacts,
+
+	/// Gets each update after it is published.
+	watcher: Option<Watcher>,
 }
+
+/// Gets the updates of a session, under the locks that its cache is under.
+pub type Watcher = Box<dyn Fn(&Update) + Send + Sync>;
 
 /// What an overview of many sessions shows of one, without its content.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -202,6 +208,7 @@ impl SessionCache {
 			unsaved: Unsaved::default(),
 			store_failed: false,
 			facts: SessionFacts::default(),
+			watcher: None,
 		};
 
 		if let Err(error) = inserted {
@@ -229,7 +236,16 @@ impl SessionCache {
 			unsaved: Unsaved::default(),
 			store_failed: false,
 			facts,
+			watcher: None,
 		};
+	}
+
+	/// Gives `watcher` each update from now on.
+	#[must_use]
+	pub fn watched_by(mut self, watcher: Watcher) -> Self {
+		self.watcher = Some(watcher);
+
+		return self;
 	}
 
 	/// The session as the index has it.
@@ -290,6 +306,10 @@ impl SessionCache {
 		}
 
 		self.save(&published, besides);
+
+		if let Some(watcher) = &self.watcher {
+			updates.iter().for_each(watcher);
+		}
 
 		if published.iter().any(|published| return published.change == Change::Details) {
 			self.index.upsert(&self.details);

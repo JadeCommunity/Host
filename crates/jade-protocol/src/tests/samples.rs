@@ -106,6 +106,9 @@ use crate::SettingValue;
 use crate::SettingsSnapshot;
 use crate::SlashCommand;
 use crate::SlashCommandsUpdate;
+use crate::StartedEntry;
+use crate::StartedSnapshot;
+use crate::StartedTotal;
 use crate::StopReason;
 use crate::SvgIcon;
 use crate::TextAnswer;
@@ -241,6 +244,38 @@ pub fn ended_turn() -> EndedTurn {
 
 fn cost() -> Cost {
 	return Cost { amount: 0.42, currency: "USD".to_owned() };
+}
+
+/// A started session that waits for the person and for sessions of its own, and one
+/// that said nothing yet.
+pub fn started_entries() -> Vec<StartedEntry> {
+	let entry = StartedEntry {
+		session: SessionIdentifier::new("01JADE0STARTED"),
+		activity: Some("Run ls".to_owned()),
+		since: Some(Timestamp(1_797_552_072_000)),
+		last_turn: Some(ended_turn()),
+		cost: Some(cost()),
+		permission_requests: session_snapshot().permission_requests,
+		questions: session_snapshot().questions,
+		waits_for_sessions: 2,
+		paused: Some(QueuePause::WokenTooOften),
+		waiting_below: vec![session_identifier()],
+	};
+
+	let new = StartedEntry {
+		session: SessionIdentifier::new("01JADE0NEW"),
+		activity: None,
+		since: None,
+		last_turn: None,
+		cost: None,
+		permission_requests: Vec::new(),
+		questions: Vec::new(),
+		waits_for_sessions: 0,
+		paused: None,
+		waiting_below: Vec::new(),
+	};
+
+	return vec![entry, new];
 }
 
 /// The new content of a prompt that waits.
@@ -1093,8 +1128,12 @@ pub fn updates() -> Vec<Update> {
 		return Update::SessionQueue(QueueUpdate { session: session(), prompts, reports, paused, wakes: Some(50) });
 	}));
 
+	updates.extend(started_entries().into_iter().map(Update::StartedSession));
 	updates.extend([
 		Update::SessionSnapshot(Box::new(session_snapshot())),
+		Update::StartedSnapshot(StartedSnapshot { sessions: started_entries(), total: vec![cost()] }),
+		Update::StartedSessionRemoved(SessionRemoved { session: session() }),
+		Update::StartedTotal(StartedTotal { total: vec![cost()] }),
 		Update::IndexSession(self::session()),
 		Update::IndexSessionRemoved(SessionRemoved { session: session() }),
 		Update::IndexSnapshot(IndexSnapshot { sessions: sessions() }),
