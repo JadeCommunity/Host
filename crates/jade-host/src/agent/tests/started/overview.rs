@@ -246,3 +246,60 @@ async fn a_client_that_comes_back_gets_what_it_missed() {
 
 	assert_eq!(rests.session, started);
 }
+
+/// What a client made of all updates once nothing changes any more is what a new
+/// client gets. The costs and the tools of several sessions change at moments that
+/// have nothing to do with the second of the topic, and the last change of each one
+/// can fall anywhere in it.
+#[tokio::test]
+async fn a_client_ends_with_the_last_value_of_everything() {
+	const SESSIONS: u32 = 6;
+
+	let mut host = ToolHost::new(&script(&[])).await;
+	let parent = host.parent.clone();
+	let (mut client, mut shown) = follow(&host, &parent).await;
+
+	for session in 0..SESSIONS {
+		let steps: Vec<Value> = (1..=12_u32)
+			.flat_map(|change| {
+				// Between 1 and 211 milliseconds, in another order for each session.
+				let pause = (session * 97 + change * 89) % 211 + 1;
+				let next =
+					if change % 3 == 0 { tool_call(&format!("Tool {change}")) } else { usage(f64::from(change)) };
+
+				return [next, json!({ "sleep": pause })];
+			})
+			.collect();
+
+		host.fixture.write_script(&script(&steps));
+
+		let started = host.start(&format!("Task {session}")).await;
+		host.until_ready(&started).await;
+	}
+
+	let quiet = Duration::from_millis(2500);
+
+	while let Ok(update) = tokio::time::timeout(quiet, client.next_update()).await {
+		match update {
+			Update::StartedSession(entry) => {
+				shown.sessions.retain(|old| return old.session != entry.session);
+				shown.sessions.push(entry);
+			}
+			Update::StartedSessionRemoved(removed) => {
+				shown.sessions.retain(|old| return old.session != removed.session);
+			}
+			Update::StartedTotal(total) => shown.total = total.total,
+			other => panic!("an update of another topic: {other:?}"),
+		}
+	}
+
+	let (_, mut fresh) = follow(&host, &parent).await;
+
+	for snapshot in [&mut shown, &mut fresh] {
+		snapshot.sessions.sort_by_key(|entry| return entry.session.to_string());
+	}
+
+	assert_eq!(shown, fresh);
+	assert_eq!(fresh.sessions.len(), 6);
+	assert!(fresh.sessions.iter().all(|entry| return entry.cost == Some(cost(11.0))));
+}
