@@ -1,0 +1,24 @@
+name: Main
+run-name: Main (${{ github.event.workflow_run.head_sha }})
+
+# Main is the only place where macOS runs, and a run there has nobody who waits for it. So this runs the jobs again that
+# got no runner, and says in the merged pull request when others failed (T-0214).
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: write
+
+jobs:
+  report:
+    name: Report Main
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Report Main
+        uses: JadeCommunity/Actions/report-main@v1
