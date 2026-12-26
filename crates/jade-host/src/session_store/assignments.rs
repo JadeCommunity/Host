@@ -89,7 +89,7 @@ impl Assignment {
 }
 
 impl Stage {
-	const fn as_str(self) -> &'static str {
+	pub const fn as_str(self) -> &'static str {
 		return match self {
 			Self::Open => "open",
 			Self::Told => "told",

@@ -19,6 +19,7 @@ use super::queue::SavedQueue;
 use super::queue::decode_prompt;
 use super::queue::read_queue;
 use super::requests::Ask;
+use crate::event_log::EventLog;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::AgentIdentifier;
 use jade_protocol::AgentSessionIdentifier;
@@ -281,6 +282,7 @@ pub struct SavedCache<'a> {
 pub struct SessionStore {
 	connection: Mutex<Connection>,
 	retention: usize,
+	events: EventLog,
 }
 
 impl SessionStore {
@@ -307,6 +309,21 @@ impl SessionStore {
 		self.retention = retention.max(1);
 
 		return self;
+	}
+
+	/// Writes what happens to the sessions to `events` too, so that it can be explained
+	/// afterwards. A store without it keeps no such log.
+	#[must_use]
+	pub fn with_events(mut self, events: EventLog) -> Self {
+		self.events = events;
+
+		return self;
+	}
+
+	/// The log of what the host decides about the sessions.
+	#[must_use]
+	pub const fn events(&self) -> &EventLog {
+		return &self.events;
 	}
 
 	/// How many updates of each session the log keeps.
@@ -673,7 +690,11 @@ impl SessionStore {
 			}
 		}
 
-		return Ok(Self { connection: Mutex::new(connection), retention: DEFAULT_RETENTION });
+		return Ok(Self {
+			connection: Mutex::new(connection),
+			retention: DEFAULT_RETENTION,
+			events: EventLog::default(),
+		});
 	}
 }
 

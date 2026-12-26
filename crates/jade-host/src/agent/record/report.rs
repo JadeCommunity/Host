@@ -29,6 +29,7 @@ use crate::agent::identifier::random_identifier;
 use crate::agent::letter::ReportLine;
 use crate::agent::letter::Stopper;
 use crate::agent::letter::join;
+use crate::event_log::Detail;
 use crate::session_store::Assignment;
 use crate::session_store::SessionContent;
 use crate::session_store::Stage;
@@ -175,6 +176,12 @@ impl SessionRecord {
 	/// Notes whether the turn that ended only waits for other sessions now.
 	pub(super) fn note_waiting(&self, state: &mut RecordState) {
 		state.report_notes.waited = self.waits_for_started(state);
+
+		if let Some(work) = state.assignments.last().filter(|work| return work.stage == Stage::Open) {
+			let event = if state.report_notes.waited { "work-waits" } else { "work-ended" };
+
+			state.cache.write_event(event, &[("work", Detail::Turn(&work.first_turn))]);
+		}
 	}
 
 	/// `stopper` stops every session under this one, or under one above it. The reports
@@ -352,16 +359,20 @@ impl RecordState {
 			return;
 		}
 
-		self.cache.save_told(
-			told.into_iter()
-				.map(|assignment| return (started.identifier.clone(), assignment)),
-		);
+		let told: Vec<_> = told
+			.into_iter()
+			.map(|assignment| return (started.identifier.clone(), assignment))
+			.collect();
+
+		self.cache.save_told(&told);
 
 		// The session above waits for one less, and no update says so.
 		started.tell_overviews(Sign::State);
 	}
 
 	fn note_stop(&mut self, stopper: Stopper) {
+		self.cache.write_event("stopped", &[("by", Detail::Word(stopper.as_str()))]);
+
 		if let Some(turn) = &self.cache.facts().last_turn {
 			self.report_notes.stop = Some((turn.prompt.clone(), stopper));
 		}

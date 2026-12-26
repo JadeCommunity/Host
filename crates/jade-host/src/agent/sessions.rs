@@ -19,6 +19,8 @@ use super::title::is_untitled;
 use super::title::title_for;
 use crate::agent_status::AgentStatuses;
 use crate::environment::HostEnvironment;
+use crate::event_log::Detail;
+use crate::event_log::yes_or_no;
 use crate::plugin::AgentDeclaration;
 use crate::plugin::Availability;
 use crate::plugin::Plugin;
@@ -242,6 +244,10 @@ impl Sessions {
 
 			store.save_details(&session.details)?;
 		}
+
+		store
+			.events()
+			.write("host-started", &[("sessions", Detail::Number(i64::try_from(stored.len()).unwrap_or(i64::MAX)))]);
 
 		let index = SessionIndex::new(stored.iter().map(|session| return session.details.clone()).collect());
 		let storage = Storage { store, index, settings: Arc::clone(&settings) };
@@ -1056,12 +1062,14 @@ impl Sessions {
 
 		record.set_error(None);
 		record.hold_agent();
+		record.write_event("agent-starts", &[("resumes", yes_or_no(agent_session.is_some()))]);
 
 		if details.project.is_none()
 			&& let Err(error) = create_session_folder(record.folder())
 		{
 			let folder = record.folder().display();
 
+			record.write_event("agent-not-started", &[("at", Detail::Word("folder"))]);
 			record.set_error(Some(SessionError::new(format!(
 				"the folder of the session, {folder}, could not be created: {error}"
 			))));
@@ -1090,6 +1098,7 @@ impl Sessions {
 					inner.end_plugin_sessions(record.plugin(), session, &message);
 				}
 
+				record.write_event("agent-not-started", &[("at", Detail::Word("plugin"))]);
 				record.set_error(Some(SessionError::new(message)));
 
 				return;
@@ -1111,6 +1120,7 @@ impl Sessions {
 		let process = match AgentProcess::spawn(&agent_launch, record.folder(), &runtime.environment, identity) {
 			Ok(process) => process,
 			Err(error) => {
+				record.write_event("agent-not-started", &[("at", Detail::Word("process"))]);
 				record.set_error(Some(SessionError::new(format!("the agent could not start: {error}"))));
 
 				// The driver keeps the session since `start`, and forgets it now.
@@ -1130,6 +1140,7 @@ impl Sessions {
 			plugin_failures,
 		);
 
+		record.write_event("agent-started", &[]);
 		inner.lock_runs().insert(session.clone(), handle);
 		tokio::spawn(run.run(launch.actions));
 	}

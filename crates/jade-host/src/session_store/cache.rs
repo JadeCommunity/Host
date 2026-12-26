@@ -12,6 +12,8 @@ use super::model::apply_details;
 use super::queue::SavedQueue;
 use super::queue::images_of;
 use super::requests::Ask;
+use crate::event_log::Detail;
+use crate::event_log::yes_or_no;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
@@ -20,11 +22,15 @@ use jade_protocol::ImageIdentifier;
 use jade_protocol::MessageIdentifier;
 use jade_protocol::PromptQueue;
 use jade_protocol::QueuePause;
+use jade_protocol::SenderPurpose;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionError;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::StopReason;
+use jade_protocol::TurnState;
 use jade_protocol::TurnTimes;
+use jade_protocol::TurnUpdate;
 use jade_protocol::Update;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -58,6 +64,10 @@ pub struct SessionCache {
 	/// Whether the last write to the store failed. The session shows the
 	/// first failure of a series, and not one error for each update.
 	store_failed: bool,
+
+	/// Whether the last read of the content failed. The log of the host has the first
+	/// failure of a series.
+	read_failed: bool,
 
 	facts: SessionFacts,
 
@@ -212,6 +222,7 @@ impl SessionCache {
 			index,
 			unsaved: Unsaved::default(),
 			store_failed: false,
+			read_failed: false,
 			facts: SessionFacts::default(),
 			watcher: None,
 		};
@@ -241,6 +252,7 @@ impl SessionCache {
 			index,
 			unsaved: Unsaved::default(),
 			store_failed: false,
+			read_failed: false,
 			facts,
 			watcher: None,
 		};
@@ -311,6 +323,8 @@ impl SessionCache {
 		if changes_content && self.load().is_err() {
 			return;
 		}
+
+		self.log(updates, besides);
 
 		let mut published = Vec::with_capacity(updates.len());
 
@@ -420,9 +434,17 @@ impl SessionCache {
 		let paused = &self.content().queue().paused;
 		let is_paused = paused.is_some();
 		let woken_too_often = *paused == Some(QueuePause::WokenTooOften);
+		let reason = paused
+			.as_ref()
+			.map(|paused| return Detail::known(QueuePause::KNOWN, paused.as_str()));
 
 		if (is_paused, woken_too_often) == (self.details.queue_paused, self.details.woken_too_often) {
 			return;
+		}
+
+		match reason {
+			Some(reason) => self.write_event("queue-paused", &[("reason", reason)]),
+			None => self.write_event("queue-goes-on", &[]),
 		}
 
 		self.publish(&Update::SessionDetails(SessionDetailsUpdate {
@@ -434,14 +456,70 @@ impl SessionCache {
 
 	/// Saves what this session heard of the work of others, or that it does not want to
 	/// hear of it.
-	pub fn save_told(&mut self, told: impl IntoIterator<Item = (SessionIdentifier, Assignment)>) {
-		self.unsaved.told.extend(told);
+	pub fn save_told(&mut self, told: &[(SessionIdentifier, Assignment)]) {
+		self.log_told(told);
+		self.unsaved.told.extend_from_slice(told);
 
 		let change = StoreChange { told: &self.unsaved.told, ..StoreChange::default() };
 
 		match self.store.write(&self.details.identifier, &change) {
 			Ok(()) => self.unsaved.told.clear(),
 			Err(error) => self.report(&error),
+		}
+	}
+
+	/// Writes `event` of this session to the log of the host.
+	pub fn write_event(&self, event: &'static str, details: &[(&'static str, Detail<'_>)]) {
+		let session = ("session", Detail::Session(&self.details.identifier));
+
+		self.store.events().write(event, &[&[session], details].concat());
+	}
+
+	/// Writes what `updates` decide, before they are applied: which turn starts or ends,
+	/// and which work of a parent begins or is told. Most updates decide nothing.
+	fn log(&self, updates: &[Update], besides: Besides<'_>) {
+		for update in updates {
+			let Update::SessionTurn(TurnUpdate { state, stop_reason, times: Some(times), .. }) = update else {
+				continue;
+			};
+
+			let turn = ("turn", Detail::Turn(&times.prompt));
+
+			if *state == TurnState::Idle {
+				let reason = stop_reason.as_ref().map_or(Detail::Word("none"), |reason| {
+					return Detail::known(StopReason::KNOWN, reason.as_str());
+				});
+
+				self.write_event("turn-ended", &[turn, ("reason", reason)]);
+			} else if self
+				.facts
+				.last_turn
+				.as_ref()
+				.is_none_or(|last| return last.prompt != times.prompt)
+			{
+				self.write_event("turn-started", &[turn, ("by", writer_of(updates))]);
+			}
+		}
+
+		if let Some(work) = besides.assigned {
+			let event = if work.first_turn == work.last_turn { "work-asked" } else { "work-goes-on" };
+
+			self.write_event(event, &[("work", Detail::Turn(&work.first_turn)), ("resumed", yes_or_no(work.resumed))]);
+		}
+
+		self.log_told(besides.told);
+	}
+
+	fn log_told(&self, told: &[(SessionIdentifier, Assignment)]) {
+		for (started, work) in told {
+			self.write_event(
+				"work-told",
+				&[
+					("from", Detail::Session(started)),
+					("work", Detail::Turn(&work.first_turn)),
+					("stage", Detail::Word(work.stage.as_str())),
+				],
+			);
 		}
 	}
 
@@ -502,7 +580,10 @@ impl SessionCache {
 
 		match self.store.write(&self.details.identifier, &change) {
 			Ok(()) => {
-				self.store_failed = false;
+				if std::mem::take(&mut self.store_failed) {
+					self.write_event("write-works", &[]);
+				}
+
 				self.unsaved.queue = false;
 				self.unsaved.queued_prompts.clear();
 				self.unsaved.dropped_images.clear();
@@ -522,6 +603,10 @@ impl SessionCache {
 		let content = match self.content.take() {
 			Some(content) => content,
 			None => self.read().map_err(|source| {
+				if !std::mem::replace(&mut self.read_failed, true) {
+					self.write_event("read-failed", &[("code", Detail::Number(source.code().into()))]);
+				}
+
 				let Session { identifier, title, .. } = &self.details;
 
 				return StoreError::UnreadSession {
@@ -530,6 +615,8 @@ impl SessionCache {
 				};
 			})?,
 		};
+
+		self.read_failed = false;
 
 		return Ok(self.content.insert(content));
 	}
@@ -585,6 +672,7 @@ impl SessionCache {
 		}
 
 		self.store_failed = true;
+		self.write_event("write-failed", &[("code", Detail::Number(error.code().into()))]);
 
 		let error = SessionError::new(format!("the host could not save the session: {error}"));
 
@@ -593,6 +681,22 @@ impl SessionCache {
 			..SessionDetailsUpdate::new(self.details.identifier.clone())
 		}));
 	}
+}
+
+/// Who wrote the message among `updates`, which starts a turn.
+fn writer_of(updates: &[Update]) -> Detail<'static> {
+	let senders = updates.iter().find_map(|update| {
+		return match update {
+			Update::SessionMessage(message) => Some(&message.senders),
+			_ => None,
+		};
+	});
+
+	return senders
+		.and_then(|senders| return senders.first())
+		.map_or(Detail::Word("person"), |sender| {
+			return Detail::known(SenderPurpose::KNOWN, sender.purpose.as_str());
+		});
 }
 
 /// The asks at `positions` of the asks of the session, each with its position.

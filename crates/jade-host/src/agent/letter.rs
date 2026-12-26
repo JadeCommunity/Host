@@ -148,6 +148,17 @@ pub(super) enum Stopper {
 	Above,
 }
 
+impl Stopper {
+	/// A word for the log of the host.
+	pub(super) const fn as_str(self) -> &'static str {
+		return match self {
+			Self::Person => "person",
+			Self::Parent => "parent",
+			Self::Above => "above",
+		};
+	}
+}
+
 /// What a session reads over the report of one that it started.
 pub(super) struct ReportLine<'a> {
 	pub session: &'a Session,

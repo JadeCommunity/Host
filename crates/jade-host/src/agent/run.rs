@@ -7,6 +7,7 @@ use super::prompt::CheckedPrompt;
 use super::record::SessionRecord;
 use super::sessions::Inner;
 use super::sessions::Sessions;
+use crate::event_log::Detail;
 use crate::plugin::CallError;
 use crate::plugin::DriverAction;
 use crate::plugin::DriverCommand;
@@ -178,6 +179,17 @@ enum Ending {
 
 	/// The host stops.
 	HostStopping,
+}
+
+impl Ending {
+	/// A word for the log of the host.
+	const fn as_str(self) -> &'static str {
+		return match self {
+			Self::Requested => "requested",
+			Self::Failed => "failed",
+			Self::HostStopping => "host-stopping",
+		};
+	}
 }
 
 /// How the agent's process ended.
@@ -763,6 +775,7 @@ impl Run {
 		*leaving = true;
 		drop(leaving);
 
+		self.record.write_event("agent-leaves", &[]);
 		self.end(Ending::Requested);
 	}
 
@@ -776,6 +789,7 @@ impl Run {
 		}
 
 		self.ending = Some(ending);
+		self.record.write_event("agent-ends", &[("why", Detail::Word(ending.as_str()))]);
 
 		if ending == Ending::Failed {
 			self.process.kill();
@@ -795,6 +809,11 @@ impl Run {
 			Some(Exit::Status(status)) => Some(status),
 			_ => None,
 		};
+
+		// A signal gives no code, and so does a process that the host could not wait for.
+		let code = status.and_then(|status| return status.code()).unwrap_or(-1);
+
+		self.record.write_event("agent-ended", &[("code", Detail::Number(code.into()))]);
 
 		if let Some(plugin) = self.plugin() {
 			let result = plugin

@@ -129,6 +129,8 @@ impl Sessions {
 	pub(super) fn wake(&self, parent: Arc<SessionRecord>) {
 		let sessions = self.clone();
 
+		parent.write_event("wake", &[]);
+
 		tokio::spawn(async move {
 			let Ok(_start) = sessions.inner.starts.begin() else {
 				return;
@@ -137,6 +139,7 @@ impl Sessions {
 			if let Err(error) = sessions.deliver_reports(&parent).await
 				&& sessions.inner.knows(&parent)
 			{
+				parent.write_event("wake-failed", &[]);
 				parent.hold_reports(format!(
 					"the reports of other sessions wait, because the agent did not start: {error}"
 				));

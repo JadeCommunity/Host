@@ -13,6 +13,8 @@ use jade_host::agent_status::add_agent_methods;
 use jade_host::configuration::Configuration;
 use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
+use jade_host::event_log::EVENT_LOG_FILE_NAME;
+use jade_host::event_log::EventLog;
 use jade_host::plugin::PLUGIN_LOG_FILE_NAME;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
@@ -102,7 +104,9 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let state = StateDirectory::open(path)?;
 	let listener = UnixSocketListener::bind_in(&state)?;
 	let session_options = SessionOptions::from(&configuration.sessions);
-	let store = Arc::new(SessionStore::open(&state.data().join(DATABASE_FILE_NAME))?);
+	// It only explains what the host did, so the host runs without it too.
+	let events = EventLog::open(&state.logs().join(EVENT_LOG_FILE_NAME)).unwrap_or_default();
+	let store = Arc::new(SessionStore::open(&state.data().join(DATABASE_FILE_NAME))?.with_events(events));
 	let projects = Projects::new(Arc::clone(&store));
 	let stored_settings = store.settings()?;
 	let file_settings = configuration.plugins.clone();

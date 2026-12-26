@@ -81,6 +81,20 @@ pub enum StoreError {
 	InvalidValue(#[from] serde_json::Error),
 }
 
+impl StoreError {
+	/// The number that SQLite gives the failure, or 0 when it is not one of SQLite.
+	#[must_use]
+	pub fn code(&self) -> i32 {
+		return match self {
+			Self::UnreadSession { source, .. } => source.code(),
+			Self::Database(source) | Self::Open { source, .. } | Self::Migration { source, .. } => {
+				source.sqlite_extended_error_code().unwrap_or_default()
+			}
+			_ => 0,
+		};
+	}
+}
+
 /// What a person can do besides installing a newer host.
 fn way_back(copy: Option<&Path>) -> String {
 	return copy.map_or_default(|copy| {
