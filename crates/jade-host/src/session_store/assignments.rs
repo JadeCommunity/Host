@@ -15,8 +15,16 @@ use rusqlite::Transaction;
 use rusqlite::params;
 use std::collections::HashMap;
 
-/// Work that was open under the marks of T-0200 becomes one row, up to the last turn
-/// of the session.
+/// What a parent heard of a session, as T-0200 kept it: the last turn that it asked
+/// for, by its prompt, and the last one that it was told about.
+pub(super) const TURN_MARKS_MIGRATION: &str = "
+ALTER TABLE sessions ADD COLUMN asked_turn TEXT;
+ALTER TABLE sessions ADD COLUMN reported_turn TEXT;
+CREATE INDEX started_sessions ON sessions (parent) WHERE parent IS NOT NULL;
+";
+
+/// Work that is open under those marks becomes one row, up to the last turn of the
+/// session.
 pub(super) const ASSIGNMENTS_SCHEMA: &str = "
 CREATE TABLE assignments (
 	sequence INTEGER PRIMARY KEY,
@@ -34,6 +42,12 @@ FROM sessions
 LEFT JOIN caches ON caches.session = sessions.identifier
 WHERE parent IS NOT NULL AND asked_turn IS NOT NULL AND asked_turn IS NOT reported_turn
 ORDER BY created_at, identifier;
+";
+
+/// The rows say what the marks said.
+pub(super) const TURN_MARKS_REMOVAL: &str = "
+ALTER TABLE sessions DROP COLUMN asked_turn;
+ALTER TABLE sessions DROP COLUMN reported_turn;
 ";
 
 /// Work that a session does because the one that started it asked for it.

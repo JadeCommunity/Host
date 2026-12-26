@@ -40,8 +40,6 @@ pub use self::images::StoredImage;
 pub(crate) use self::index::SessionIndex;
 pub(crate) use self::model::SessionContent;
 pub use self::projects::StoredProject;
-#[cfg(test)]
-pub(crate) use self::reports::ReportMarks;
 pub(crate) use self::requests::Ask;
 pub(crate) use self::requests::Requests;
 pub use self::settings::StoredSettings;
@@ -58,7 +56,6 @@ mod lines;
 mod model;
 mod projects;
 mod queue;
-mod reports;
 mod requests;
 mod settings;
 
