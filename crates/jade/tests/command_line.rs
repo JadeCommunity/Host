@@ -2,9 +2,12 @@
 //! real binary on a state directory of their own.
 
 use client::Client;
+use jade_host::session_store::DATABASE_FILE_NAME;
+use jade_host::session_store::SessionStore;
 use jade_host::socket::Router;
 use jade_host::socket::Server;
 use jade_host::socket::UnixSocketListener;
+use jade_host::state::DEFAULT_PROFILE;
 use jade_host::state::HostLock;
 use jade_host::state::LOCK_FILE_NAME;
 use jade_host::state::StateDirectory;
@@ -32,6 +35,7 @@ use std::fs::File;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
+use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
@@ -316,6 +320,43 @@ fn command_line_second_host_on_the_same_state_directory() {
 
 	assert!(message.contains("already running"), "{message}");
 	assert!(message.contains(&sandbox.socket().display().to_string()), "{message}");
+}
+
+/// A host copies and migrates the database of an older one. The one that has the
+/// lock does it, and no other touches the files meanwhile.
+#[test]
+fn command_line_second_host_leaves_the_database_of_an_older_host_alone() {
+	// Where SQLite keeps `user_version` in the header of a database.
+	const VERSION: Range<usize> = 60..64;
+
+	let sandbox = Sandbox::new();
+	let state = StateDirectory::open(sandbox.state()).expect("the state directory");
+	let profile = state.profile(DEFAULT_PROFILE);
+	let database = profile.join(DATABASE_FILE_NAME);
+
+	drop(SessionStore::open(&database).expect("the store opens"));
+
+	let mut older = fs::read(&database).expect("the database reads");
+	older[VERSION].copy_from_slice(&1_u32.to_be_bytes());
+	fs::write(&database, &older).expect("the database gets an older version");
+
+	let lock = HostLock::acquire(&sandbox.state()).expect("the lock of the state directory");
+	let output = sandbox.run("serve");
+
+	assert!(text(&output.stderr).contains("already running"), "{}", text(&output.stderr));
+	assert_eq!(fs::read(&database).expect("the database reads"), older);
+	assert!(!profile.join("backups").exists());
+
+	// The host that has the lock copies it. The change fails, because the tables are there already.
+	drop(lock);
+
+	let output = sandbox.run("serve");
+	let message = text(&output.stderr);
+
+	assert!(!output.status.success(), "the host ran");
+	assert!(message.contains("stays at version 1"), "{message}");
+	assert!(message.contains("000001-version-1.sqlite"), "{message}");
+	assert!(profile.join("backups/000001-version-1.sqlite").is_file());
 }
 
 #[test]

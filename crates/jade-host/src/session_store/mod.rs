@@ -43,6 +43,7 @@ pub(crate) use self::requests::Ask;
 pub(crate) use self::requests::Requests;
 pub use self::settings::StoredSettings;
 
+mod backup;
 mod cache;
 mod database;
 mod error;
