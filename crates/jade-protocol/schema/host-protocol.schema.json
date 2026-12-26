@@ -6165,7 +6165,7 @@
 					"type": "string"
 				},
 				"problem": {
-					"description": "Why the value of the configuration file, or the one that the profile\nkeeps, is not valid, so the setting has its default.",
+					"description": "Why the value of the configuration file, or the one that the host\nkeeps, is not valid, so the setting has its default.",
 					"type": [
 						"string",
 						"null"
@@ -6504,8 +6504,8 @@
 					"description": "Nothing sets the setting, so it has its default."
 				},
 				{
-					"const": "profile",
-					"description": "The profile keeps a value that a client set."
+					"const": "client",
+					"description": "A client set the value, and the host keeps it."
 				},
 				{
 					"const": "file",
@@ -6516,7 +6516,7 @@
 					"not": {
 						"enum": [
 							"default",
-							"profile",
+							"client",
 							"file"
 						]
 					},

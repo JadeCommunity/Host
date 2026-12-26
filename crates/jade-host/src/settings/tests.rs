@@ -275,7 +275,7 @@ async fn settings_that_a_client_sets_survive_a_restart_and_reach_the_next_start_
 		.await
 		.expect("the value is kept");
 
-	assert_eq!(setting(&returned, "model").source, SettingSource::Profile);
+	assert_eq!(setting(&returned, "model").source, SettingSource::Client);
 	assert_eq!(text(setting(&returned, "model")), "large");
 
 	fixture.restart().await;
@@ -289,7 +289,7 @@ async fn settings_that_a_client_sets_survive_a_restart_and_reach_the_next_start_
 		.driver_launch("test", &launch.arguments, &launch.environment)
 		.expect("the agent");
 
-	assert_eq!(setting(&listed, "model").source, SettingSource::Profile);
+	assert_eq!(setting(&listed, "model").source, SettingSource::Client);
 	assert_eq!(text(setting(&listed, "model")), "large");
 	assert_eq!(launch.environment.get("SETTING_model").map(String::as_str), Some("large"));
 	assert_eq!(agent.environment.get("JADE_PROOF").map(String::as_str), Some("1"));
@@ -413,7 +413,7 @@ async fn settings_topic_tells_subscribers_the_new_settings_of_the_plugin() {
 
 	assert_eq!(text(setting(&snapshot.plugins[0], "model")), "small");
 	assert_eq!(text(setting(&changed, "model")), "large");
-	assert_eq!(setting(&changed, "model").source, SettingSource::Profile);
+	assert_eq!(setting(&changed, "model").source, SettingSource::Client);
 }
 
 #[tokio::test]
@@ -466,7 +466,7 @@ async fn settings_that_the_host_keeps_and_no_longer_pass_their_check_show_the_de
 	let effort_problem = effort.problem.as_deref().unwrap_or_default();
 	let model_problem = model.problem.as_deref().unwrap_or_default();
 
-	assert_eq!((effort.source.clone(), integer(effort)), (SettingSource::Profile, 1));
+	assert_eq!((effort.source.clone(), integer(effort)), (SettingSource::Client, 1));
 	assert!(effort_problem.contains("above the maximum 5"), "{effort_problem}");
 	assert_eq!((model.source.clone(), text(model)), (SettingSource::File, "small"));
 	assert!(model_problem.contains("expected a text"), "{model_problem}");
@@ -511,7 +511,7 @@ async fn the_limit_of_started_sessions_is_a_setting_of_the_host_that_a_client_ch
 	};
 
 	assert_eq!(snapshot.host.as_ref().map(limit), Some((8, SettingSource::Default)));
-	assert_eq!(limit(&changed), (12, SettingSource::Profile));
+	assert_eq!(limit(&changed), (12, SettingSource::Client));
 	assert_eq!(told, changed);
 	assert_eq!(too_many.code, error_code::SETTING_VALUE_INVALID);
 	assert_eq!(fixture.served.host.started_at_once(), 12, "it holds at once");

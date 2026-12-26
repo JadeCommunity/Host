@@ -433,14 +433,14 @@ fn value_from_the_file_that_is_not_valid_keeps_the_file_as_its_source_with_the_d
 }
 
 #[test]
-fn value_that_the_host_keeps_has_the_profile_as_its_source() {
+fn value_that_the_host_keeps_has_the_client_as_its_source() {
 	let settings = resolve_with_stored(&format!("{VERBOSE}{AGENT}"), "", "verbose = true\nprogram = \"/bin/sh\"\n");
 
 	assert_eq!(
 		keys_and_sources(&settings),
 		[
-			("verbose", SettingSource::Profile),
-			("program", SettingSource::Profile),
+			("verbose", SettingSource::Client),
+			("program", SettingSource::Client),
 			("arguments", SettingSource::Default),
 			("environment", SettingSource::Default),
 		]
@@ -465,7 +465,7 @@ fn value_that_the_host_keeps_and_that_is_no_longer_valid_takes_the_default_and_i
 
 	let message = settings.problems()[0].to_string();
 
-	assert_eq!(keys_and_sources(&settings), [("limit", SettingSource::Profile)]);
+	assert_eq!(keys_and_sources(&settings), [("limit", SettingSource::Client)]);
 	assert_eq!(value(&settings, "limit"), Some(&SettingValue::Integer(5)));
 	assert!(
 		matches!(&settings.problems()[0], SettingsProblem::InvalidStoredValue { plugin, key, .. } if plugin == "my-plugin" && key == "limit")

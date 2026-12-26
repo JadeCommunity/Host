@@ -48,7 +48,7 @@ pub struct Setting {
 	pub source: SettingSource,
 	pub control: SettingControl,
 
-	/// Why the value of the configuration file, or the one that the profile
+	/// Why the value of the configuration file, or the one that the host
 	/// keeps, is not valid, so the setting has its default.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub problem: Option<String>,
@@ -60,8 +60,8 @@ open_enum! {
 		/// Nothing sets the setting, so it has its default.
 		Default = "default",
 
-		/// The profile keeps a value that a client set.
-		Profile = "profile",
+		/// A client set the value, and the host keeps it.
+		Client = "client",
 
 		/// The configuration file sets the setting. It wins, and a client shows
 		/// it read only (D-0085).
