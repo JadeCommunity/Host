@@ -3,6 +3,7 @@
 //! plugin of `test-plugins/scripted` drives.
 
 use client::Client;
+use jade_host::event_log::EVENT_LOG_FILE_NAME;
 use jade_protocol::MessageRole;
 use jade_protocol::Project;
 use jade_protocol::SUBSCRIBE_METHOD;
@@ -85,6 +86,26 @@ while read -r line; do
 	echo '{"type":"done","reason":"turnEnded"}'
 done
 "#;
+
+/// Prints what the hosts of a sandbox decided when the test fails.
+struct Events<'a> {
+	sandbox: &'a Sandbox,
+}
+
+impl Drop for Events<'_> {
+	fn drop(&mut self) {
+		if !thread::panicking() {
+			return;
+		}
+
+		let path = self.sandbox.state().join("logs").join(EVENT_LOG_FILE_NAME);
+
+		match fs::read_to_string(&path) {
+			Ok(events) => eprintln!("the events of the hosts:\n{events}"),
+			Err(error) => eprintln!("the events of the hosts cannot be read: {error}"),
+		}
+	}
+}
 
 fn install_agent(sandbox: &Sandbox) {
 	let programs = sandbox.directory.path().join("programs");
@@ -220,6 +241,8 @@ fn a_host_that_is_killed_loses_no_report_and_tells_none_twice() {
 	const ROUNDS: u64 = 14;
 
 	let sandbox = Sandbox::new();
+	let _events = Events { sandbox: &sandbox };
+
 	install_agent(&sandbox);
 
 	let runtime = Runtime::new().expect("a Tokio runtime");
