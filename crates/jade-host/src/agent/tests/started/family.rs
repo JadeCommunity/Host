@@ -2,10 +2,10 @@
 
 use super::support::FamilyHost;
 use super::support::ends_turn_of;
-use jade_protocol::Session;
 use jade_protocol::SessionState;
 use jade_protocol::StopReason;
 use jade_protocol::Update;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 const SETTLED: (SessionState, bool) = (SessionState::Settled, false);
@@ -15,19 +15,23 @@ async fn the_index_says_who_started_a_session() {
 	let host = FamilyHost::new().await;
 	let [first, second] = &host.started;
 
-	let parents = host.fixture.sessions.list().sessions.into_iter().map(|session| {
-		let Session { identifier, parent, .. } = session;
-
-		return (identifier, parent);
-	});
+	// Sessions of the same millisecond are in no certain order.
+	let parents: BTreeMap<_, _> = host
+		.fixture
+		.sessions
+		.list()
+		.sessions
+		.into_iter()
+		.map(|session| return (session.identifier, session.parent))
+		.collect();
 
 	assert_eq!(
-		parents.collect::<Vec<_>>(),
-		[
+		parents,
+		BTreeMap::from([
 			(host.parent.clone(), None),
 			(first.clone(), Some(host.parent.clone())),
 			(second.clone(), Some(host.parent.clone())),
-		]
+		])
 	);
 }
 
