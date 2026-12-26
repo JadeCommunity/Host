@@ -1,4 +1,6 @@
 use super::agent::AgentDeclaration;
+#[cfg(feature = "component-cache")]
+use super::component_cache;
 use super::epoch::EpochTicker;
 use super::error::LoadError;
 use super::error::ManifestError;
@@ -109,6 +111,9 @@ impl PluginHost {
 			.epoch_interruption(true)
 			.max_wasm_stack(STACK_BYTES)
 			.async_stack_size(FIBER_BYTES);
+
+		#[cfg(feature = "component-cache")]
+		configuration.cache(component_cache::from_environment()?);
 
 		let engine = Engine::new(&configuration)
 			.map_err(|error| return PluginHostError::Engine { detail: format!("{error:#}") })?;

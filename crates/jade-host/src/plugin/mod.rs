@@ -53,6 +53,8 @@ pub mod bindings;
 
 mod agent;
 mod agent_files;
+#[cfg(feature = "component-cache")]
+mod component_cache;
 mod driver;
 mod epoch;
 mod error;

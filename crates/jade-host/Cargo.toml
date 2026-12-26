@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+# The hosts of the tests keep the compiled code of their plugins in a folder (T-0214).
+component-cache = ["wasmtime/cache"]
+
 [dependencies]
 base64 = { workspace = true, features = ["std"] }
 humantime.workspace = true
