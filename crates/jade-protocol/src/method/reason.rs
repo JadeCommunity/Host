@@ -485,6 +485,33 @@ impl PluginNotFound {
 	pub const CODE: i64 = error_code::PLUGIN_NOT_FOUND;
 }
 
+/// The plugin has no view of the kind, or it is off or did not load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the plugin {plugin} has no such view now")]
+pub struct ViewNotFound {
+	pub plugin: PluginIdentifier,
+}
+
+impl ViewNotFound {
+	pub const CODE: i64 = error_code::VIEW_NOT_FOUND;
+}
+
+/// The plugin of a view did not give what a client asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the plugin {plugin} could not answer: {problem}")]
+pub struct ViewFailed {
+	pub plugin: PluginIdentifier,
+
+	/// What went wrong, for the person.
+	pub problem: String,
+}
+
+impl ViewFailed {
+	pub const CODE: i64 = error_code::VIEW_FAILED;
+}
+
 /// The plugin has no setting with the key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]

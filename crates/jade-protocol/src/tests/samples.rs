@@ -13,7 +13,12 @@ use crate::BooleanControl;
 use crate::BooleanSettingControl;
 use crate::BooleanSettingValue;
 use crate::BooleanValue;
+use crate::ChangeMarks;
 use crate::ChangeScope;
+use crate::ChangedFile;
+use crate::ChangedFiles;
+use crate::ChangedRepository;
+use crate::ChangesSnapshot;
 use crate::ChoiceAnswer;
 use crate::ChoiceInput;
 use crate::ConfigurationOption;
@@ -34,6 +39,7 @@ use crate::DiffIdentifier;
 use crate::DiffUpdate;
 use crate::DismissedAnswer;
 use crate::EndedTurn;
+use crate::FileChange;
 use crate::Icon;
 use crate::ImageContent;
 use crate::ImageIdentifier;
@@ -95,6 +101,7 @@ use crate::Session;
 use crate::SessionDetailsUpdate;
 use crate::SessionError;
 use crate::SessionIdentifier;
+use crate::SessionMarks;
 use crate::SessionRemoved;
 use crate::SessionSnapshot;
 use crate::SessionState;
@@ -137,6 +144,9 @@ use crate::Usage;
 use crate::UsageUpdate;
 use crate::VariablesSettingControl;
 use crate::VariablesSettingValue;
+use crate::View;
+use crate::ViewKind;
+use crate::ViewsSnapshot;
 use serde_json::Map;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1150,10 +1160,81 @@ pub fn updates() -> Vec<Update> {
 		Update::SettingsPlugin(plugin_settings()),
 		Update::SettingsHost(plugin_settings()),
 		Update::SettingsSnapshot(SettingsSnapshot { plugins: vec![plugin_settings()], host: Some(plugin_settings()) }),
+		Update::ViewsMarks(session_marks()),
+		Update::ViewsMarks(SessionMarks { marks: None, ..session_marks() }),
+		Update::ViewsSnapshot(ViewsSnapshot { views: vec![view()], marks: vec![session_marks()] }),
+		Update::ChangesSnapshot(ChangesSnapshot::default()),
+		Update::ChangesSnapshot(ChangesSnapshot {
+			repositories: Some(changed_repositories().to_vec()),
+			problem: Some("git is not there".to_owned()),
+		}),
 		Update::Unknown(unknown_variant("session/terminal")),
 	]);
 
 	updates.extend(agents().into_iter().map(Update::Agent));
 
 	return updates;
+}
+
+fn view() -> View {
+	return View {
+		plugin: PluginIdentifier::new("git"),
+		kind: ViewKind::Changes,
+		name: "Changes".to_owned(),
+		icon: agents().into_iter().find_map(|agent| return agent.icon),
+	};
+}
+
+fn session_marks() -> SessionMarks {
+	return SessionMarks {
+		plugin: PluginIdentifier::new("git"),
+		session: session_identifier(),
+		marks: Some(ChangeMarks {
+			lines_added: 576,
+			lines_removed: 13,
+			branch: Some("T-0234-copy-before-migration".to_owned()),
+			worktrees: 1,
+		}),
+	};
+}
+
+/// A worktree that a session has for itself, and a folder that it shares.
+pub fn changed_repositories() -> [ChangedRepository; 2] {
+	let file = |path: &str, change: FileChange| {
+		return ChangedFile {
+			path: path.to_owned(),
+			old_path: None,
+			change,
+			lines_added: 23,
+			lines_removed: 1,
+			binary: false,
+		};
+	};
+
+	let renamed = ChangedFile { old_path: Some("old.md".to_owned()), ..file("new.md", FileChange::Renamed) };
+	let binary = ChangedFile { binary: true, lines_added: 0, ..file("icon.png", FileChange::Added) };
+	let files = |files: Vec<ChangedFile>| {
+		return ChangedFiles { files, count: 2000, lines_added: 90_000, lines_removed: 4 };
+	};
+
+	return [
+		ChangedRepository {
+			folder: "/worktrees/Host/T-0234-copy-before-migration".to_owned(),
+			name: "Host".to_owned(),
+			branch: Some("T-0234-copy-before-migration".to_owned()),
+			is_worktree: true,
+			compared_with: "main".to_owned(),
+			edited: files(vec![file("README.md", FileChange::Modified), renamed, binary]),
+			others: None,
+		},
+		ChangedRepository {
+			folder: "/Jade/Database".to_owned(),
+			name: "Database".to_owned(),
+			branch: None,
+			is_worktree: false,
+			compared_with: "HEAD".to_owned(),
+			edited: ChangedFiles::default(),
+			others: Some(files(vec![file("log.md", FileChange::Deleted)])),
+		},
+	];
 }

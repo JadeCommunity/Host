@@ -1,6 +1,7 @@
 //! The payload of `subscription/update` (D-0083).
 
 use crate::Agent;
+use crate::ChangesSnapshot;
 use crate::ConfigurationOptionsUpdate;
 use crate::DiffUpdate;
 use crate::MessageChunk;
@@ -16,6 +17,7 @@ use crate::QueuedPromptUpdate;
 use crate::Session;
 use crate::SessionDetailsUpdate;
 use crate::SessionIdentifier;
+use crate::SessionMarks;
 use crate::SessionSnapshot;
 use crate::SlashCommandsUpdate;
 use crate::StartedEntry;
@@ -24,6 +26,7 @@ use crate::StartedTotal;
 use crate::ToolCallUpdate;
 use crate::TurnUpdate;
 use crate::UsageUpdate;
+use crate::ViewsSnapshot;
 use crate::open::open_union;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -87,8 +90,8 @@ open_union! {
 	/// One type covers every topic, and the member `kind` says what the update
 	/// is. A kind starts with the topic it travels on: `session/` for the
 	/// topic `session/<identifier>`, `started/` for the topic
-	/// `started/<identifier>`, then `index/`, `agents/`, `projects/` and
-	/// `settings/`.
+	/// `started/<identifier>`, `changes/` for a topic that starts so, then
+	/// `index/`, `agents/`, `projects/`, `settings/` and `views/`.
 	///
 	/// An update of a kind that this version does not know decodes to
 	/// `Unknown` and keeps its members (D-0071).
@@ -189,5 +192,14 @@ open_union! {
 
 		/// The settings of every plugin and of the host.
 		SettingsSnapshot(SettingsSnapshot) = "settings/snapshot",
+
+		/// What the list of the sessions shows of the changes of one.
+		ViewsMarks(SessionMarks) = "views/marks",
+
+		/// Every view and every mark.
+		ViewsSnapshot(ViewsSnapshot) = "views/snapshot",
+
+		/// What a plugin says about the changes of a session.
+		ChangesSnapshot(ChangesSnapshot) = "changes/snapshot",
 	}
 }

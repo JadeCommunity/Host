@@ -1,3 +1,6 @@
+use crate::ChangesParameters;
+use crate::Comparison;
+use crate::PluginIdentifier;
 use crate::SessionIdentifier;
 use crate::Topic;
 
@@ -10,9 +13,24 @@ fn topic_names_read_back_as_the_same_topic() {
 		Topic::Agents,
 		Topic::Projects,
 		Topic::Settings,
+		Topic::Views,
+		Topic::Changes(ChangesParameters {
+			plugin: PluginIdentifier::new("git"),
+			session: SessionIdentifier::new("01JADE"),
+			comparison: Comparison::MainBranch,
+		}),
 	];
 
-	let names = ["session/01JADE", "started/01JADE", "index", "agents", "projects", "settings"];
+	let names = [
+		"session/01JADE",
+		"started/01JADE",
+		"index",
+		"agents",
+		"projects",
+		"settings",
+		"views",
+		"changes/git/mainBranch/01JADE",
+	];
 
 	for (topic, name) in topics.into_iter().zip(names) {
 		assert_eq!(topic.to_string(), name);
@@ -22,7 +40,16 @@ fn topic_names_read_back_as_the_same_topic() {
 
 #[test]
 fn a_name_that_is_not_a_topic_is_refused() {
-	for name in ["session/", "started/", "sessions", "", "index/1"] {
+	for name in [
+		"session/",
+		"started/",
+		"sessions",
+		"",
+		"index/1",
+		"changes/git",
+		"changes/git/mainBranch",
+		"changes/git/mainBranch/",
+	] {
 		let error = name.parse::<Topic>().expect_err(name);
 
 		assert_eq!(error.name, name);

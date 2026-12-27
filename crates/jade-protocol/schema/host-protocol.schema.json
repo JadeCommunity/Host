@@ -998,6 +998,40 @@
 			},
 			"type": "object"
 		},
+		"ChangeMarks": {
+			"description": "What the list of the sessions shows of the changes of one, compared with the main\nbranch.",
+			"properties": {
+				"branch": {
+					"description": "The branch on which the session works, when it is one that the row can name.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"linesAdded": {
+					"description": "The lines that the session added and removed. What others changed in a folder\nthat it shares does not count.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"linesRemoved": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"worktrees": {
+					"description": "In how many worktrees the session works. Left out for none.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"linesAdded",
+				"linesRemoved"
+			],
+			"type": "object"
+		},
 		"ChangeScope": {
 			"anyOf": [
 				{
@@ -1025,6 +1059,400 @@
 				}
 			],
 			"description": "How much of a file a proposed change sets."
+		},
+		"ChangedContent": {
+			"description": "The change of one file.",
+			"oneOf": [
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/FilePatch"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "patch"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "The change."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/NoPatch"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "binary"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "The content is no text."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/NoPatch"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "tooLarge"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "The change is longer than 4 MiB."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/NoPatch"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "gone"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "The file does not differ any more, or is gone since the list was made."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"properties": {
+						"type": {
+							"not": {
+								"enum": [
+									"patch",
+									"binary",
+									"tooLarge",
+									"gone"
+								]
+							},
+							"type": "string"
+						}
+					},
+					"required": [
+						"type"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ChangedFile": {
+			"description": "A file that changed, without its content.",
+			"properties": {
+				"binary": {
+					"description": "Whether the content is no text, so that it has no lines.",
+					"type": "boolean"
+				},
+				"change": {
+					"$ref": "#/$defs/FileChange"
+				},
+				"linesAdded": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"linesRemoved": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"oldPath": {
+					"description": "The path that a renamed file had.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"path": {
+					"description": "The path of the file in its repository.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"path",
+				"change",
+				"linesAdded",
+				"linesRemoved"
+			],
+			"type": "object"
+		},
+		"ChangedFiles": {
+			"description": "Files that changed, with their numbers.",
+			"properties": {
+				"count": {
+					"description": "How many files changed, with those that the list leaves out. So do the lines.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"files": {
+					"description": "The files, up to 1000 of them.",
+					"items": {
+						"$ref": "#/$defs/ChangedFile"
+					},
+					"type": "array"
+				},
+				"linesAdded": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"linesRemoved": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"files",
+				"count",
+				"linesAdded",
+				"linesRemoved"
+			],
+			"type": "object"
+		},
+		"ChangedRepository": {
+			"description": "A repository, or a worktree of one, in which a session works.",
+			"properties": {
+				"branch": {
+					"description": "The branch, or nothing when the folder is on none.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"comparedWith": {
+					"description": "What the files are compared with here, such as `main`.",
+					"type": "string"
+				},
+				"edited": {
+					"$ref": "#/$defs/ChangedFiles",
+					"description": "What the session changed: everything in a folder that it has for itself, and in\none that it shares the files that its agent said it edited."
+				},
+				"folder": {
+					"description": "The absolute path of the folder on the host. It tells the repositories of a\nsession apart.",
+					"type": "string"
+				},
+				"isWorktree": {
+					"description": "Whether the folder is a worktree beside the first one of the repository.",
+					"type": "boolean"
+				},
+				"name": {
+					"description": "The name of the repository, for the person.",
+					"type": "string"
+				},
+				"others": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ChangedFiles"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "The other changes in a folder that the session shares. Nobody can say who made\nthem."
+				}
+			},
+			"required": [
+				"folder",
+				"name",
+				"comparedWith",
+				"edited"
+			],
+			"type": "object"
+		},
+		"ChangesParameters": {
+			"description": "Which changes a client means: those that a view shows of a session, compared with\nsomething.",
+			"properties": {
+				"comparison": {
+					"$ref": "#/$defs/Comparison"
+				},
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier",
+					"description": "The plugin of the view."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"plugin",
+				"session",
+				"comparison"
+			],
+			"type": "object"
+		},
+		"ChangesReadFileError": {
+			"description": "The errors of `changes/read_file`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ViewNotFound",
+					"properties": {
+						"reason": {
+							"const": "viewNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ViewFailed",
+					"properties": {
+						"reason": {
+							"const": "viewFailed",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ChangesReadFileParameters": {
+			"description": "The parameters of `changes/read_file`.",
+			"properties": {
+				"comparison": {
+					"$ref": "#/$defs/Comparison"
+				},
+				"oldPath": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"path": {
+					"description": "The `path` of the file, and its `oldPath` when it has one.",
+					"type": "string"
+				},
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier",
+					"description": "The plugin of the view."
+				},
+				"repository": {
+					"description": "The `folder` of the repository.",
+					"type": "string"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"plugin",
+				"session",
+				"comparison",
+				"repository",
+				"path"
+			],
+			"type": "object"
+		},
+		"ChangesReadFileResult": {
+			"description": "The result of `changes/read_file`.",
+			"properties": {
+				"content": {
+					"$ref": "#/$defs/ChangedContent"
+				}
+			},
+			"required": [
+				"content"
+			],
+			"type": "object"
+		},
+		"ChangesRefreshError": {
+			"description": "The errors of `changes/refresh`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ViewNotFound",
+					"properties": {
+						"reason": {
+							"const": "viewNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ChangesSnapshot": {
+			"description": "The update of kind `changes/snapshot`: what a plugin says about the changes of a\nsession. Each one replaces the one before whole, and the sequence number of the topic\nsays which one is newer.",
+			"properties": {
+				"problem": {
+					"description": "Why the plugin could not say it the last time, for the person. The repositories\nare then from the time before.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"repositories": {
+					"description": "Left out until the plugin answered for the first time. Empty when the session\nworks in no repository.",
+					"items": {
+						"$ref": "#/$defs/ChangedRepository"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				}
+			},
+			"type": "object"
 		},
 		"ChoiceAnswer": {
 			"description": "The options that the person picked, and what they wrote.\n\nA question that\ntakes one option has either one option or a text, and a question that takes\nmore has at least one of the two.",
@@ -1084,6 +1512,29 @@
 				"name"
 			],
 			"type": "object"
+		},
+		"Comparison": {
+			"anyOf": [
+				{
+					"const": "mainBranch",
+					"description": "Everything that a branch has more than the main one, committed or not. On the main branch itself, what is not committed or not pushed."
+				},
+				{
+					"const": "uncommitted",
+					"description": "What is not committed."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"mainBranch",
+							"uncommitted"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "What the files on the disk are compared with."
 		},
 		"ConfigurationOption": {
 			"description": "A setting of a session that the agent lets the person change, such as the\nmodel or the mode (D-0040).",
@@ -1753,6 +2204,52 @@
 			"required": [
 				"plugin",
 				"reason"
+			],
+			"type": "object"
+		},
+		"FileChange": {
+			"anyOf": [
+				{
+					"const": "added",
+					"description": "The file is new, also when nobody added it to a commit yet."
+				},
+				{
+					"const": "modified",
+					"description": "The content or the mode of the file changed."
+				},
+				{
+					"const": "deleted",
+					"description": "The file is gone."
+				},
+				{
+					"const": "renamed",
+					"description": "The file has another path, and maybe another content."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"added",
+							"modified",
+							"deleted",
+							"renamed"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "How a file changed."
+		},
+		"FilePatch": {
+			"description": "The change of a file as git writes it.",
+			"properties": {
+				"patch": {
+					"description": "The patch in the unified format. Bytes that are not UTF-8 are replaced.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"patch"
 			],
 			"type": "object"
 		},
@@ -2480,6 +2977,10 @@
 		"NoError": {
 			"description": "The method has no errors of its own, so no data matches.",
 			"not": {}
+		},
+		"NoPatch": {
+			"description": "The change of a file that has no text to show.",
+			"type": "object"
 		},
 		"Notification": {
 			"description": "A JSON-RPC 2.0 notification: a request that has no identifier and gets no\nresponse.",
@@ -5633,6 +6134,33 @@
 			],
 			"type": "object"
 		},
+		"SessionMarks": {
+			"description": "The update of kind `views/marks`: what the list of the sessions shows of one\nreplaces what it showed before from the same plugin.",
+			"properties": {
+				"marks": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ChangeMarks"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Left out when the plugin says nothing of the session any more."
+				},
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"plugin",
+				"session"
+			],
+			"type": "object"
+		},
 		"SessionNotFound": {
 			"description": "No session of the index has the identifier.",
 			"properties": {
@@ -8076,7 +8604,7 @@
 			"type": "object"
 		},
 		"Update": {
-			"description": "One update of a topic, the payload of `subscription/update` (D-0083).\n\nOne type covers every topic, and the member `kind` says what the update is. A kind starts with the topic it travels on: `session/` for the topic `session/<identifier>`, `started/` for the topic `started/<identifier>`, then `index/`, `agents/`, `projects/` and `settings/`.\n\nAn update of a kind that this version does not know decodes to `Unknown` and keeps its members (D-0071).",
+			"description": "One update of a topic, the payload of `subscription/update` (D-0083).\n\nOne type covers every topic, and the member `kind` says what the update is. A kind starts with the topic it travels on: `session/` for the topic `session/<identifier>`, `started/` for the topic `started/<identifier>`, `changes/` for a topic that starts so, then `index/`, `agents/`, `projects/`, `settings/` and `views/`.\n\nAn update of a kind that this version does not know decodes to `Unknown` and keeps its members (D-0071).",
 			"oneOf": [
 				{
 					"allOf": [
@@ -8649,6 +9177,63 @@
 					"description": "The settings of every plugin and of the host."
 				},
 				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/SessionMarks"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "views/marks"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "What the list of the sessions shows of the changes of one."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ViewsSnapshot"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "views/snapshot"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "Every view and every mark."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ChangesSnapshot"
+						},
+						{
+							"properties": {
+								"kind": {
+									"const": "changes/snapshot"
+								}
+							},
+							"required": [
+								"kind"
+							],
+							"type": "object"
+						}
+					],
+					"description": "What a plugin says about the changes of a session."
+				},
+				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
 					"properties": {
 						"kind": {
@@ -8683,7 +9268,10 @@
 									"projects/snapshot",
 									"settings/plugin",
 									"settings/host",
-									"settings/snapshot"
+									"settings/snapshot",
+									"views/marks",
+									"views/snapshot",
+									"changes/snapshot"
 								]
 							},
 							"type": "string"
@@ -8799,6 +9387,107 @@
 				"maximum"
 			],
 			"type": "object"
+		},
+		"View": {
+			"description": "A view that a plugin declares, which a client can open beside a session. A plugin\nhas at most one of each kind.",
+			"properties": {
+				"icon": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Icon"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"kind": {
+					"$ref": "#/$defs/ViewKind"
+				},
+				"name": {
+					"description": "The name of the view, for the person.",
+					"type": "string"
+				},
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier"
+				}
+			},
+			"required": [
+				"plugin",
+				"kind",
+				"name"
+			],
+			"type": "object"
+		},
+		"ViewFailed": {
+			"description": "The plugin of a view did not give what a client asked for.",
+			"properties": {
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier"
+				},
+				"problem": {
+					"description": "What went wrong, for the person.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"plugin",
+				"problem"
+			],
+			"type": "object"
+		},
+		"ViewKind": {
+			"anyOf": [
+				{
+					"const": "changes",
+					"description": "What changed on the disk where a session works. Its data comes on the topics `changes/<plugin>/<comparison>/<session>`."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"changes"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "What a view shows. The plugin gives the data and the client draws it, so a client shows only the kinds that it knows (D-0175)."
+		},
+		"ViewNotFound": {
+			"description": "The plugin has no view of the kind, or it is off or did not load.",
+			"properties": {
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier"
+				}
+			},
+			"required": [
+				"plugin"
+			],
+			"type": "object"
+		},
+		"ViewsSnapshot": {
+			"description": "The update of kind `views/snapshot`: every view and every mark, which replace those\nthat the client had. It comes when a view comes or goes. One whose plugin is off or\ndid not load is not there.",
+			"properties": {
+				"marks": {
+					"description": "The sessions that have marks.",
+					"items": {
+						"$ref": "#/$defs/SessionMarks"
+					},
+					"type": "array"
+				},
+				"views": {
+					"items": {
+						"$ref": "#/$defs/View"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"views",
+				"marks"
+			],
+			"type": "object"
 		}
 	},
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -8903,6 +9592,30 @@
 			},
 			"result": {
 				"$ref": "#/$defs/AgentToolStopResult"
+			}
+		},
+		"changes/read_file": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/ChangesReadFileError"
+			},
+			"params": {
+				"$ref": "#/$defs/ChangesReadFileParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/ChangesReadFileResult"
+			}
+		},
+		"changes/refresh": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/ChangesRefreshError"
+			},
+			"params": {
+				"$ref": "#/$defs/ChangesParameters"
+			},
+			"result": {
+				"type": "null"
 			}
 		},
 		"host/status": {
