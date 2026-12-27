@@ -658,6 +658,30 @@ impl SessionStore {
 		});
 	}
 
+	/// The paths of the files that the agent of a session said it edited, as it wrote
+	/// them. Each comes once, the one that it edited last first, and at most `limit`.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read.
+	pub fn edited_paths(&self, session: &SessionIdentifier, limit: u32) -> Result<Vec<String>, StoreError> {
+		let connection = self.lock();
+
+		// The type comes first in what the host writes, so the texts of the other entries are not read as JSON.
+		let paths = connection
+			.prepare_cached(
+				"SELECT json_extract(entry, '$.path') AS path FROM transcript_entries
+				WHERE session = ?1 AND substr(entry, 1, 14) = '{\"type\":\"diff\"'
+				GROUP BY path ORDER BY max(position) DESC LIMIT ?2",
+			)?
+			.query_map(params![session.as_str(), limit], |row| return row.get(0))?
+			.collect::<Result<_, _>>()?;
+
+		drop(connection);
+
+		return Ok(paths);
+	}
+
 	/// The content of the first message of the person in the transcript of a
 	/// session. It reads the entries up to that message and no further.
 	///

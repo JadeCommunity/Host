@@ -30,6 +30,7 @@ pub use self::methods::add_session_methods;
 pub use self::options::SessionOptions;
 pub use self::sessions::AgentRuntime;
 pub use self::sessions::Sessions;
+pub(crate) use self::signs::SessionSign;
 
 mod effort;
 pub(crate) mod identifier;
@@ -44,6 +45,7 @@ mod prompt;
 mod record;
 mod run;
 mod sessions;
+mod signs;
 mod standard_error;
 mod started;
 mod starts;

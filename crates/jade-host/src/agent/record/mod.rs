@@ -5,6 +5,7 @@ use self::report::ReportNotes;
 use super::identifier::now;
 use super::identifier::random_identifier;
 use super::prompt::CheckedPrompt;
+use super::signs::SessionSigns;
 use super::thought::keep_times;
 use super::thought::time_piece;
 use super::title::is_blank;
@@ -203,6 +204,9 @@ pub(super) struct Storage {
 
 	/// The settings of the host, which say when an agent was woken too often.
 	pub settings: Arc<HostSettings>,
+
+	/// Who hears what happens to the sessions.
+	pub signs: Arc<SessionSigns>,
 }
 
 impl SessionRecord {
@@ -227,7 +231,7 @@ impl SessionRecord {
 				Arc::clone(&storage.store),
 				Arc::clone(&storage.index),
 			)
-			.watched_by(watcher(record));
+			.watched_by(watcher(record, storage));
 
 			return Self::from_cache(cache, plugin, folder, topic, pick, Vec::new(), storage);
 		});
@@ -246,7 +250,7 @@ impl SessionRecord {
 				Arc::clone(&storage.store),
 				Arc::clone(&storage.index),
 			)
-			.watched_by(watcher(record));
+			.watched_by(watcher(record, storage));
 
 			let StoredSession { plugin, folder, pick, assignments, .. } = stored;
 
@@ -949,14 +953,20 @@ impl SessionRecord {
 	}
 }
 
-/// Tells the sessions above `record` what an update of it means for them.
-fn watcher(record: &Weak<SessionRecord>) -> Watcher {
+/// Tells the sessions above `record` what an update of it means for them, and whoever
+/// follows what happens to the sessions.
+fn watcher(record: &Weak<SessionRecord>, storage: &Storage) -> Watcher {
 	let record = record.clone();
+	let signs = Arc::clone(&storage.signs);
 
 	return Box::new(move |update| {
-		if let Some(sign) = Sign::of(update)
-			&& let Some(record) = record.upgrade()
-		{
+		let Some(record) = record.upgrade() else {
+			return;
+		};
+
+		signs.tell_update(&record.identifier, update);
+
+		if let Some(sign) = Sign::of(update) {
 			record.tell_overviews(sign);
 		}
 	});

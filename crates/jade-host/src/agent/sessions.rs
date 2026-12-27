@@ -13,6 +13,7 @@ use super::run::PromptNotTaken;
 use super::run::Request;
 use super::run::Run;
 use super::run::RunHandle;
+use super::signs::SessionSign;
 use super::starts::Starts;
 use super::title::is_untitled;
 use super::title::title_for;
@@ -108,6 +109,7 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 use std::time::Duration;
 use tokio::sync::SetOnce;
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
@@ -266,7 +268,7 @@ impl Sessions {
 			.write("host-started", &[("sessions", Detail::Number(i64::try_from(stored.len()).unwrap_or(i64::MAX)))]);
 
 		let index = SessionIndex::new(stored.iter().map(|session| return session.details.clone()).collect());
-		let storage = Storage { store, index, settings: Arc::clone(&settings) };
+		let storage = Storage { store, index, settings: Arc::clone(&settings), signs: Arc::default() };
 
 		// Oldest first, as the store gives them.
 		let started: Vec<(SessionIdentifier, SessionIdentifier)> = stored
@@ -896,6 +898,7 @@ impl Sessions {
 
 		for record in &records {
 			self.inner.storage.index.remove(record.identifier());
+			self.inner.storage.signs.tell(record.identifier(), SessionSign::Removed);
 		}
 
 		return Ok(count);
@@ -906,6 +909,20 @@ impl Sessions {
 	#[must_use]
 	pub fn list(&self) -> SessionListResult {
 		return self.inner.storage.index.list();
+	}
+
+	/// What happens to the sessions from now on. Only the first call gets it.
+	pub(crate) fn follow_signs(&self) -> UnboundedReceiver<(SessionIdentifier, SessionSign)> {
+		return self.inner.storage.signs.follow();
+	}
+
+	/// The folder where the agent of a session runs.
+	pub(crate) fn folder(&self, session: &SessionIdentifier) -> Option<PathBuf> {
+		return self
+			.inner
+			.record(session)
+			.ok()
+			.map(|record| return record.folder().to_path_buf());
 	}
 
 	/// The topic `index`, which starts with a snapshot of the sessions
