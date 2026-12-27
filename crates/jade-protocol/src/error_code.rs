@@ -171,3 +171,9 @@ pub const MARK_NAME_INVALID: i64 = -32050;
 
 /// The session does not run with the effort that was picked with its model.
 pub const EFFORT_NOT_SET: i64 = -32051;
+
+/// No plugin that is on has the view.
+pub const VIEW_NOT_FOUND: i64 = -32052;
+
+/// The plugin of a view did not give what a client asked for.
+pub const VIEW_FAILED: i64 = -32053;

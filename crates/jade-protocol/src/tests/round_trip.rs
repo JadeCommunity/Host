@@ -86,7 +86,7 @@ use std::fmt::Debug;
 
 /// Checks that the samples hold every variant that this version knows, and
 /// one that it does not.
-fn assert_covers<'a>(tags: impl IntoIterator<Item = &'a str>, known: &[&str]) {
+pub fn assert_covers<'a>(tags: impl IntoIterator<Item = &'a str>, known: &[&str]) {
 	let tags: BTreeSet<&str> = tags.into_iter().collect();
 	let missing: Vec<&&str> = known.iter().filter(|tag| !tags.contains(**tag)).collect();
 

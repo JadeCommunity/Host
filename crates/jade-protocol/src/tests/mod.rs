@@ -4,6 +4,7 @@ use std::error::Error;
 use std::fmt::Debug;
 
 mod agent_tool;
+mod changes;
 #[cfg(feature = "framing")]
 mod framing;
 mod image;

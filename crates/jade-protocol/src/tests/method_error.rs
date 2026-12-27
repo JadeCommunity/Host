@@ -4,6 +4,8 @@ use super::TestResult;
 use super::samples;
 use crate::AgentIdentifier;
 use crate::AgentState;
+use crate::ChangesReadFileError;
+use crate::ChangesRefreshError;
 use crate::ConfigurationOptionIdentifier;
 use crate::ErrorObject;
 use crate::HostSessions;
@@ -458,6 +460,24 @@ fn every_error_of_the_switch_of_a_plugin_comes_back_the_same() -> TestResult {
 		(PluginSwitchError::from(plugin_not_found), error_code::PLUGIN_NOT_FOUND, "pluginNotFound"),
 		(PluginSwitchError::from(set_in_file), error_code::SETTING_SET_IN_FILE, "settingSetInFile"),
 		(PluginSwitchError::from(working), error_code::SESSIONS_WORKING, "sessionsWorking"),
+	]);
+}
+
+#[test]
+fn every_error_of_the_changes_comes_back_the_same() -> TestResult {
+	let plugin = || return PluginIdentifier::new("git");
+	let view_not_found = || return reason::ViewNotFound { plugin: plugin() };
+	let failed = reason::ViewFailed { plugin: plugin(), problem: "git is not there".to_owned() };
+
+	assert_errors_round_trip(vec![
+		(ChangesRefreshError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(ChangesRefreshError::from(view_not_found()), error_code::VIEW_NOT_FOUND, "viewNotFound"),
+	])?;
+
+	return assert_errors_round_trip(vec![
+		(ChangesReadFileError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(ChangesReadFileError::from(view_not_found()), error_code::VIEW_NOT_FOUND, "viewNotFound"),
+		(ChangesReadFileError::from(failed), error_code::VIEW_FAILED, "viewFailed"),
 	]);
 }
 

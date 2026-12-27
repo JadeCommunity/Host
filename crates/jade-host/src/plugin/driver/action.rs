@@ -243,6 +243,9 @@ fn updated_session(update: &Update) -> Result<&SessionIdentifier, String> {
 		| Update::ProjectsSnapshot(_)
 		| Update::SettingsPlugin(_)
 		| Update::SettingsHost(_)
-		| Update::SettingsSnapshot(_) => Err(format!("the kind {} is not an update of a session", update.tag())),
+		| Update::SettingsSnapshot(_)
+		| Update::ViewsMarks(_)
+		| Update::ViewsSnapshot(_)
+		| Update::ChangesSnapshot(_) => Err(format!("the kind {} is not an update of a session", update.tag())),
 	};
 }
