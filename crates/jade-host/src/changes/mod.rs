@@ -8,10 +8,14 @@
 //! the client comes, when a turn ended, a moment after the agent edited files, and when
 //! the person asks.
 //!
+//! A session that the person deleted or whose project is gone gets a last look without a
+//! folder, so that a plugin forgets it (T-0247).
+//!
 //! There is one look at a time for each topic, and what is known lives in memory alone.
 
 pub use self::methods::add_changes_methods;
 
+use self::schedule::Next;
 use self::schedule::Reason;
 use self::schedule::Schedule;
 use crate::agent::SessionSign;
@@ -336,13 +340,7 @@ impl Changes {
 
 	fn look_for_marks(&self, state: &mut State, session: &SessionIdentifier) {
 		for plugin in self.inner.views() {
-			let parameters = ChangesParameters {
-				plugin: identifier_of(plugin),
-				session: session.clone(),
-				comparison: COMPARISON_OF_MARKS,
-			};
-
-			self.watch(state, parameters).schedule.ask(Reason::Changed);
+			self.watch(state, marks_of(plugin, session)).schedule.ask(Reason::Changed);
 		}
 	}
 
@@ -368,6 +366,8 @@ impl Changes {
 	}
 
 	fn on_sign(&self, session: &SessionIdentifier, sign: SessionSign) {
+		// Before the lock, because it reads the session.
+		let is_gone = self.inner.sessions.is_gone(session);
 		let mut state = self.inner.lock();
 
 		match sign {
@@ -390,19 +390,40 @@ impl Changes {
 
 				self.look_for_marks(&mut state, session);
 			}
-			SessionSign::Settled => {
+			// It settles once its turn ended.
+			SessionSign::Deleted if !is_gone => {}
+			SessionSign::Settled | SessionSign::Deleted => {
 				state.settled.insert(session.clone());
+
+				// One that only settled can have left changes, which are not of whoever works there next.
+				if is_gone {
+					self.look_last(&mut state, session);
+				}
+
 				state.keep_watched(session, |_, watched| return watched.is_followed());
 				self.inner.forget_marks(&mut state, session);
 			}
 			SessionSign::Removed => {
 				state.settled.remove(session);
+				self.look_last(&mut state, session);
 				state.keep_watched(session, |_, _| return false);
 				self.inner.forget_marks(&mut state, session);
 			}
 		}
 
 		drop(state);
+	}
+
+	/// Lets each plugin forget `session`, which is gone. Every task that looks at it says so,
+	/// after the look that it can be in the middle of.
+	fn look_last(&self, state: &mut State, session: &SessionIdentifier) {
+		for plugin in self.inner.views() {
+			self.watch(state, marks_of(plugin, session));
+		}
+
+		for watched in state.of(session) {
+			watched.schedule.ask_last();
+		}
 	}
 }
 
@@ -473,6 +494,20 @@ impl Inner {
 		};
 
 		self.keep(parameters, schedule, files, answer);
+	}
+
+	/// Asks the plugin about a session that is gone, with no folder and no files. It has
+	/// nothing to answer.
+	async fn look_last(&self, ChangesParameters { plugin, session, comparison }: &ChangesParameters) {
+		let Some(plugin) = self.plugin(plugin) else {
+			return;
+		};
+
+		let _marking = self.marking.acquire().await;
+		let look = LookRequest { session, folder: Path::new(""), comparison, edited: &[], files: false };
+
+		// The log of the plugin has a call that failed.
+		let _ = plugin.look(&look, self.options.answer_limit).await;
 	}
 
 	/// Whether somebody needs a look, and then whether they need the files too.
@@ -637,6 +672,15 @@ fn has_view(plugin: &Plugin) -> bool {
 	return plugin.is_on() && plugin.manifest().view(DeclaredViewKind::Changes).is_some();
 }
 
+/// The changes of `session` that its marks come from.
+fn marks_of(plugin: &Plugin, session: &SessionIdentifier) -> ChangesParameters {
+	return ChangesParameters {
+		plugin: identifier_of(plugin),
+		session: session.clone(),
+		comparison: COMPARISON_OF_MARKS,
+	};
+}
+
 fn identifier_of(plugin: &Plugin) -> PluginIdentifier {
 	return PluginIdentifier::new(&plugin.manifest().identifier);
 }
@@ -654,12 +698,18 @@ async fn follow(changes: Weak<Inner>, mut signs: UnboundedReceiver<(SessionIdent
 
 /// Looks at the changes that `parameters` name whenever `schedule` says so.
 async fn look_after(changes: Weak<Inner>, parameters: ChangesParameters, schedule: Arc<Schedule>) {
-	while schedule.next().await {
+	loop {
+		let next = schedule.next().await;
+
 		let Some(inner) = changes.upgrade() else {
 			return;
 		};
 
-		inner.look(&parameters, &schedule).await;
+		match next {
+			Next::Look => inner.look(&parameters, &schedule).await,
+			Next::LastLook => inner.look_last(&parameters).await,
+			Next::End => return,
+		}
 	}
 }
 

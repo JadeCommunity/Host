@@ -19,6 +19,7 @@ use std::time::Duration;
 use std::time::Instant;
 use support::LIMIT;
 use support::Sandbox;
+use tokio::time::timeout;
 
 mod client;
 mod support;
@@ -380,4 +381,105 @@ done"#;
 			.any(|line| return line.starts_with("  git ") && line.ends_with(" (off)")),
 		"{report}"
 	);
+}
+
+/// Two sessions work in one worktree, so its changes are "others" for the first one. Once
+/// the second one is deleted, they are its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn default_plugin_git_forgets_a_session_that_is_deleted() {
+	/// For a prompt it edits the file of the worktree, and says so.
+	const AGENT: &str = r#"cd ../topic
+while read -r line; do
+	case "$line" in
+	*'"type":"prompt"'*)
+		echo two > file
+		echo '{"type":"update","update":{"kind":"session/diff","session":"","diff":"1","path":"'"$(pwd -P)"'/file","newText":"two"}}'
+		echo '{"type":"done","reason":"turnEnded"}'
+		;;
+	esac
+done"#;
+
+	let sandbox = Sandbox::new();
+	let project = install_project(&sandbox);
+	let worktree = sandbox.directory.path().join("topic");
+
+	install_agent(&sandbox, AGENT);
+	fs::write(project.join("file"), "one\n").expect("the file");
+	commit(&project);
+
+	let made = Command::new("git")
+		.arg("-C")
+		.arg(&project)
+		.args(["worktree", "add", "--quiet", "-b", "topic"])
+		.arg(&worktree)
+		.env_remove("GIT_DIR")
+		.env_remove("GIT_INDEX_FILE")
+		.status()
+		.expect("git runs");
+
+	assert!(made.success());
+
+	let _host = sandbox.start_host();
+	let mut client = Client::connect(&sandbox.socket(), "test").await;
+	let mut sessions = Vec::new();
+
+	client.call(SUBSCRIBE_METHOD, json!({ "topic": "views" })).await;
+
+	for folder in [&worktree, &project] {
+		let added = client.call("project/add", json!({ "folder": folder })).await;
+		let session = client
+			.call("session/create", json!({ "project": added["identifier"], "agent": "shell" }))
+			.await;
+
+		sessions.push(session["identifier"].clone());
+	}
+
+	let [first, second] = sessions.as_slice() else {
+		panic!("there are two sessions");
+	};
+
+	let prompt = json!([{ "type": "text", "text": "Work" }]);
+
+	client
+		.call("session/prompt", json!({ "session": second, "prompt": prompt }))
+		.await;
+	next_marks(&mut client).await.expect("the second session has marks");
+
+	let first = first.as_str().expect("an identifier");
+	let changes = json!({ "plugin": "git", "session": first, "comparison": "mainBranch" });
+
+	client
+		.call(SUBSCRIBE_METHOD, json!({ "topic": format!("changes/git/mainBranch/{first}") }))
+		.await;
+
+	assert_eq!(next_counts(&mut client).await, (0, Some(1)), "the second session edited the file");
+
+	client.call("session/delete", json!({ "session": second })).await;
+
+	// The plugin hears of it beside the answer to the client, so an early look can still see both.
+	let started = Instant::now();
+
+	loop {
+		client.call("changes/refresh", changes.clone()).await;
+
+		let counts = timeout(Duration::from_millis(500), next_counts(&mut client)).await;
+
+		if counts == Ok((1, None)) {
+			return;
+		}
+
+		assert!(started.elapsed() < LIMIT, "{counts:?}");
+	}
+}
+
+/// How many files of the first repository the session edited, and how many others changed.
+async fn next_counts(client: &mut Client) -> (u64, Option<u64>) {
+	loop {
+		if let Update::ChangesSnapshot(ChangesSnapshot { repositories: Some(repositories), .. }) =
+			client.next_update().await
+			&& let Some(repository) = repositories.first()
+		{
+			return (repository.edited.count, repository.others.as_ref().map(|others| return others.count));
+		}
+	}
 }

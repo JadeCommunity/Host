@@ -50,6 +50,7 @@ export const agents = { detect: () => { throw new Error("there is no agent"); } 
 const limits = { timeoutMilliseconds: 20_000, outputBytes: 16 * 1024 * 1024 };
 const looks = new Map();
 const files = new Map();
+const folders = new Map();
 const late = [];
 
 const marks = { linesAdded: 3, linesRemoved: 1, branch: "topic", worktrees: 1 };
@@ -79,6 +80,14 @@ const finish = (look, mode) => {
 
 export const changeEvents = {
 	onLook: (look) => {
+		// A session that is gone leaves a line where it worked, which the test reads.
+		if (look.folder === "") {
+			start("sh", ["-c", 'echo "gone $0" >> looks', look.session], folders.get(look.session), limits);
+			return answerLook(look.number, "{}");
+		}
+
+		folders.set(look.session, look.folder);
+
 		const script = 'echo "$0" >> looks; cat mode';
 
 		looks.set(start("sh", ["-c", script, look.comparison + " " + look.files], look.folder, limits), look);
@@ -101,6 +110,8 @@ export const programEvents = { onEnded: ({ program, outcome, outputBytes }) => {
 		release(program);
 		return finish(look, mode);
 	}
+
+	if (!files.has(program)) return;
 
 	const { number } = files.get(program);
 
@@ -575,4 +586,96 @@ async fn sessions_go_on_while_the_plugin_is_silent() {
 	host.client.updates_until(crate::agent::tests::script::ends_turn).await;
 
 	assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+/// Waits until the plugin heard that the session is gone, as often as `times` says.
+async fn until_gone(host: &Host, times: usize) {
+	let line = format!("gone {}", host.session);
+	let started = Instant::now();
+
+	loop {
+		let looks = host.looks();
+
+		if looks.iter().filter(|look| return **look == line).count() >= times {
+			return;
+		}
+
+		assert!(started.elapsed() < Duration::from_secs(20), "{looks:?}");
+		sleep(Duration::from_millis(20)).await;
+	}
+}
+
+#[tokio::test]
+async fn a_plugin_forgets_a_session_that_is_deleted_and_not_one_that_settles() {
+	let mut host = Host::new().await;
+	host.prompt().await;
+	until_marks(&mut host.client).await;
+
+	let session = json!({ "session": host.session });
+	host.client.call("session/settle", &session).await.expect("the session settles");
+	assert_eq!(until_marks(&mut host.client).await.marks, None);
+	sleep(QUIET).await;
+	assert!(!host.looks().iter().any(|look| return look.starts_with("gone")), "{:?}", host.looks());
+
+	// It is settled already, so nothing else of it changes.
+	host.client
+		.call("session/delete", &session)
+		.await
+		.expect("the session is deleted");
+	until_gone(&host, 1).await;
+
+	// One that comes back is known again, and gone again when it is deleted again.
+	host.client
+		.call("session/bring_back", &session)
+		.await
+		.expect("the session comes back");
+	assert_eq!(until_marks(&mut host.client).await.marks, Some(usual_marks()));
+	host.client
+		.call("session/delete", &session)
+		.await
+		.expect("the session is deleted");
+	until_gone(&host, 2).await;
+}
+
+#[tokio::test]
+async fn a_session_that_is_deleted_while_it_works_is_gone_once_its_turn_ended() {
+	let mut host = Host::new().await;
+	let steps = [json!({ "sleep": 1500 }), done("turnEnded")];
+
+	// The plugin knows it from a first turn.
+	host.prompt().await;
+	until_marks(&mut host.client).await;
+
+	host.fixture.write_script(&json!({ "prompt": steps }));
+	host.client
+		.call("session/close", &json!({ "session": host.session }))
+		.await
+		.expect("the agent ends");
+
+	host.prompt().await;
+	host.client
+		.call("session/delete", &json!({ "session": host.session }))
+		.await
+		.expect("the session is deleted");
+
+	sleep(Duration::from_millis(500)).await;
+	assert!(!host.looks().iter().any(|look| return look.starts_with("gone")), "{:?}", host.looks());
+
+	until_gone(&host, 1).await;
+	sleep(QUIET).await;
+	assert!(host.looks().last().is_some_and(|look| return look.starts_with("gone")), "{:?}", host.looks());
+}
+
+#[tokio::test]
+async fn a_plugin_forgets_the_sessions_of_a_project_that_is_removed() {
+	let mut host = Host::new().await;
+	host.prompt().await;
+	until_marks(&mut host.client).await;
+
+	host.client
+		.call("project/remove", &json!({ "project": "first" }))
+		.await
+		.expect("the project goes");
+
+	until_gone(&host, 1).await;
 }

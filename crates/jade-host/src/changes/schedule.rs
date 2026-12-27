@@ -20,6 +20,18 @@ pub(super) enum Reason {
 	Edited,
 }
 
+/// What comes next for the changes of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Next {
+	Look,
+
+	/// The session is gone, and the plugin has to forget it.
+	LastLook,
+
+	/// Nothing more.
+	End,
+}
+
 /// When the host looks at the changes of one session again. Many reasons at once are one
 /// look.
 pub(super) struct Schedule {
@@ -37,6 +49,7 @@ pub(super) struct Schedule {
 struct Times {
 	due: Option<Instant>,
 	last: Option<Instant>,
+	is_gone: bool,
 	closed: bool,
 }
 
@@ -63,20 +76,36 @@ impl Schedule {
 		self.changed.notify_one();
 	}
 
+	/// Looks a last time, in place of a look that waits, because the session is gone. It
+	/// also comes when the schedule closes right after.
+	pub(super) fn ask_last(&self) {
+		let mut times = self.lock();
+
+		times.due = None;
+		times.is_gone = true;
+		drop(times);
+
+		self.changed.notify_one();
+	}
+
 	/// Looks no more.
 	pub(super) fn close(&self) {
 		self.lock().closed = true;
 		self.changed.notify_one();
 	}
 
-	/// Waits for the next look. Returns whether there is one.
-	pub(super) async fn next(&self) -> bool {
+	/// Waits for what comes next.
+	pub(super) async fn next(&self) -> Next {
 		loop {
 			let due = {
 				let mut times = self.lock();
 
+				if std::mem::take(&mut times.is_gone) {
+					return Next::LastLook;
+				}
+
 				if times.closed {
-					return false;
+					return Next::End;
 				}
 
 				let now = Instant::now();
@@ -85,7 +114,7 @@ impl Schedule {
 					times.due = None;
 					times.last = Some(now);
 
-					return true;
+					return Next::Look;
 				}
 
 				times.due
