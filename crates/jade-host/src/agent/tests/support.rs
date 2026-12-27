@@ -46,6 +46,7 @@ use jade_protocol::INITIALIZE_METHOD;
 use jade_protocol::InitializeParameters;
 use jade_protocol::Message;
 use jade_protocol::ProjectIdentifier;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::PromptContent;
 use jade_protocol::Request;
 use jade_protocol::RequestIdentifier;
@@ -437,6 +438,7 @@ fn serve(
 					created_at: Timestamp(1),
 					icon: None,
 					color: None,
+					worktrees: ProjectWorktrees::default(),
 				})
 				.expect("the project is added");
 		}

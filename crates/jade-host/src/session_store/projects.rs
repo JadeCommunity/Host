@@ -1,6 +1,7 @@
 use super::database::SessionStore;
 use super::error::StoreError;
 use jade_protocol::ProjectIdentifier;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::Timestamp;
 use rusqlite::OptionalExtension;
 use rusqlite::Row;
@@ -24,15 +25,26 @@ pub struct StoredProject {
 	/// The names of the icon and of the color that a person chose, if any.
 	pub icon: Option<String>,
 	pub color: Option<String>,
+
+	pub worktrees: ProjectWorktrees,
 }
 
-const COLUMNS: &str = "identifier, name, folder, created_at, icon, color";
+const COLUMNS: &str = "identifier, name, folder, created_at, icon, color, new_worktree, create_worktree_command, \
+	remove_worktree_command";
 
 /// The icon and the color that a person chose for a project (T-0208). A project
 /// of before has neither.
 pub(super) const MARKS_MIGRATION: &str = "
 ALTER TABLE projects ADD COLUMN icon TEXT;
 ALTER TABLE projects ADD COLUMN color TEXT;
+";
+
+/// How the sessions of a project get their worktrees (T-0248). Those of a project of
+/// before work in its folder, and no command is set.
+pub(super) const PROJECT_WORKTREES_MIGRATION: &str = "
+ALTER TABLE projects ADD COLUMN new_worktree INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN create_worktree_command TEXT;
+ALTER TABLE projects ADD COLUMN remove_worktree_command TEXT;
 ";
 
 impl SessionStore {
@@ -121,7 +133,7 @@ impl SessionStore {
 	/// identifier or the folder already.
 	pub fn insert_project(&self, project: &StoredProject) -> Result<(), StoreError> {
 		self.execute(
-			"INSERT INTO projects (identifier, name, folder, created_at, icon, color) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+			&format!("INSERT INTO projects ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
 			params![
 				project.identifier.as_str(),
 				project.name,
@@ -129,6 +141,9 @@ impl SessionStore {
 				project.created_at.0,
 				project.icon,
 				project.color,
+				project.worktrees.new_worktree,
+				project.worktrees.create_command,
+				project.worktrees.remove_command,
 			],
 		)?;
 
@@ -163,6 +178,26 @@ impl SessionStore {
 		let changed = self.execute(
 			"UPDATE projects SET icon = ?2, color = ?3 WHERE identifier = ?1",
 			params![identifier.as_str(), icon, color],
+		)?;
+
+		return Ok(changed > 0);
+	}
+
+	/// Replaces how the sessions of a project get their worktrees. Returns whether a
+	/// project has the identifier.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be written.
+	pub fn set_project_worktrees(
+		&self,
+		identifier: &ProjectIdentifier,
+		worktrees: &ProjectWorktrees,
+	) -> Result<bool, StoreError> {
+		let changed = self.execute(
+			"UPDATE projects SET new_worktree = ?2, create_worktree_command = ?3, remove_worktree_command = ?4 \
+				WHERE identifier = ?1",
+			params![identifier.as_str(), worktrees.new_worktree, worktrees.create_command, worktrees.remove_command,],
 		)?;
 
 		return Ok(changed > 0);
@@ -205,5 +240,10 @@ fn read_project(row: &Row<'_>) -> rusqlite::Result<StoredProject> {
 		created_at: Timestamp(row.get(3)?),
 		icon: row.get(4)?,
 		color: row.get(5)?,
+		worktrees: ProjectWorktrees {
+			new_worktree: row.get(6)?,
+			create_command: row.get(7)?,
+			remove_command: row.get(8)?,
+		},
 	});
 }

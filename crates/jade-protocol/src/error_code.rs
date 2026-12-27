@@ -177,3 +177,6 @@ pub const VIEW_NOT_FOUND: i64 = -32052;
 
 /// The plugin of a view did not give what a client asked for.
 pub const VIEW_FAILED: i64 = -32053;
+
+/// A command of a project is one that no shell can get.
+pub const COMMAND_INVALID: i64 = -32055;

@@ -145,6 +145,16 @@ impl MarkNameInvalid {
 	pub const CODE: i64 = error_code::MARK_NAME_INVALID;
 }
 
+/// A command of a project is too long, or has a zero byte, which no argument can hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("a command of a project has at most {} bytes, and no zero byte", crate::PROJECT_COMMAND_LIMIT)]
+pub struct CommandInvalid {}
+
+impl CommandInvalid {
+	pub const CODE: i64 = error_code::COMMAND_INVALID;
+}
+
 /// No plugin declares an agent with the identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]

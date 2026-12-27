@@ -57,6 +57,7 @@ use jade_protocol::PermissionRequestUpdate;
 use jade_protocol::PlanEntry;
 use jade_protocol::PlanEntryStatus;
 use jade_protocol::ProjectIdentifier;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::SUBSCRIBE_METHOD;
 use jade_protocol::Session;
 use jade_protocol::StopReason;
@@ -806,6 +807,7 @@ impl Host {
 				created_at: Timestamp(1),
 				icon: None,
 				color: None,
+				worktrees: ProjectWorktrees::default(),
 			};
 
 			store.insert_project(&project).expect("the project is added");

@@ -1513,6 +1513,10 @@
 			],
 			"type": "object"
 		},
+		"CommandInvalid": {
+			"description": "A command of a project is too long, or has a zero byte, which no argument can hold.",
+			"type": "object"
+		},
 		"Comparison": {
 			"anyOf": [
 				{
@@ -3809,6 +3813,13 @@
 				"name": {
 					"description": "The name of the project, for the person. It starts as the name of the\nfolder.",
 					"type": "string"
+				},
+				"worktrees": {
+					"$ref": "#/$defs/ProjectWorktrees",
+					"default": {
+						"newWorktree": false
+					},
+					"description": "How the sessions of the project get their worktrees."
 				}
 			},
 			"required": [
@@ -4067,6 +4078,97 @@
 			},
 			"required": [
 				"project"
+			],
+			"type": "object"
+		},
+		"ProjectSetWorktreesError": {
+			"description": "The errors of `project/set_worktrees`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/ProjectNotFound",
+					"properties": {
+						"reason": {
+							"const": "projectNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/CommandInvalid",
+					"properties": {
+						"reason": {
+							"const": "commandInvalid",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ProjectSetWorktreesParameters": {
+			"description": "The parameters of `project/set_worktrees`. What is left out stays as it is. `null`\ntakes a command back, and so does one of white space alone.",
+			"properties": {
+				"createCommand": {
+					"description": "The command that makes a worktree, with at most\n[`PROJECT_COMMAND_LIMIT`](crate::PROJECT_COMMAND_LIMIT) bytes and no zero byte.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"newWorktree": {
+					"description": "Whether a client offers a new worktree first when a person starts a session.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"project": {
+					"$ref": "#/$defs/ProjectIdentifier"
+				},
+				"removeCommand": {
+					"description": "The command that takes a worktree away, written as the one that makes it.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"project"
+			],
+			"type": "object"
+		},
+		"ProjectWorktrees": {
+			"description": "What a person chose for the worktrees of the sessions of a project (D-0175).\n\nThe host keeps the choice of [`new_worktree`](Self::new_worktree) and does not\nfollow it by itself: `session/create` says where a session works.",
+			"properties": {
+				"createCommand": {
+					"description": "The command that makes a worktree, for a shell. Left out, it is `git worktree`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"newWorktree": {
+					"description": "Whether a client offers a new worktree first when a person starts a session.\nOtherwise it offers the folder of the project. In a folder with several\nrepositories the person still marks which ones.",
+					"type": "boolean"
+				},
+				"removeCommand": {
+					"description": "The command that takes a worktree away, for a shell. Left out, it is\n`git worktree`.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"newWorktree"
 			],
 			"type": "object"
 		},
@@ -9733,6 +9835,18 @@
 			},
 			"params": {
 				"$ref": "#/$defs/ProjectSetMarkParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/Project"
+			}
+		},
+		"project/set_worktrees": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/ProjectSetWorktreesError"
+			},
+			"params": {
+				"$ref": "#/$defs/ProjectSetWorktreesParameters"
 			},
 			"result": {
 				"$ref": "#/$defs/Project"

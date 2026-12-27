@@ -2,6 +2,7 @@ use crate::session_store::SessionStore;
 use crate::session_store::StoredProject;
 use crate::session_store::tests::support::create_older_database;
 use jade_protocol::ProjectIdentifier;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::Timestamp;
 use std::path::PathBuf;
 
@@ -13,6 +14,7 @@ fn project(identifier: &str, folder: &str) -> StoredProject {
 		created_at: Timestamp(1),
 		icon: None,
 		color: None,
+		worktrees: ProjectWorktrees::default(),
 	};
 }
 
@@ -34,7 +36,7 @@ fn a_database_from_before_the_projects_gets_their_table() {
 		.pragma_query_value(None, "user_version", |row| return row.get(0))
 		.expect("the version reads");
 
-	assert_eq!(version, 15);
+	assert_eq!(version, 16);
 }
 
 #[test]
@@ -55,6 +57,27 @@ fn a_project_from_before_the_marks_keeps_everything_and_has_none() {
 	let store = SessionStore::open(&path).expect("the store migrates");
 
 	assert_eq!(store.projects().expect("the projects read"), [project("a", "/a")]);
+}
+
+#[test]
+fn a_project_from_before_the_worktrees_keeps_its_mark_and_works_in_its_folder() {
+	let directory = tempfile::tempdir().expect("a temporary folder");
+	let path = directory.path().join("sessions.sqlite");
+
+	create_older_database(&path, 15);
+
+	rusqlite::Connection::open(&path)
+		.expect("the file opens")
+		.execute(
+			"INSERT INTO projects (identifier, name, folder, created_at, icon) VALUES ('a', 'a', ?1, 1, 'bug')",
+			[b"/a".as_slice()],
+		)
+		.expect("the project of the older host is written");
+
+	let store = SessionStore::open(&path).expect("the store migrates");
+	let expected = StoredProject { icon: Some("bug".to_owned()), ..project("a", "/a") };
+
+	assert_eq!(store.projects().expect("the projects read"), [expected]);
 }
 
 #[test]

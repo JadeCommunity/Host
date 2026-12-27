@@ -136,6 +136,55 @@ method_error! {
 	}
 }
 
+/// `project/set_worktrees`: chooses how the sessions of a project get their worktrees,
+/// and returns the project (T-0248).
+///
+/// The host runs the commands with a shell, as the user it runs as. So only a person
+/// sets them, on a client that the host trusts with that.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectSetWorktrees;
+
+impl Method for ProjectSetWorktrees {
+	const NAME: &'static str = "project/set_worktrees";
+	const CHANGES_STATE: bool = true;
+
+	type Parameters = ProjectSetWorktreesParameters;
+	type Result = Project;
+	type Error = ProjectSetWorktreesError;
+}
+
+/// The parameters of `project/set_worktrees`. What is left out stays as it is. `null`
+/// takes a command back, and so does one of white space alone.
+// Left out, `null` and a value are three cases, so both commands need the two layers
+// of options.
+#[allow(clippy::option_option)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSetWorktreesParameters {
+	pub project: ProjectIdentifier,
+
+	/// Whether a client offers a new worktree first when a person starts a session.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub new_worktree: Option<bool>,
+
+	/// The command that makes a worktree, with at most
+	/// [`PROJECT_COMMAND_LIMIT`](crate::PROJECT_COMMAND_LIMIT) bytes and no zero byte.
+	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::nullable::deserialize")]
+	pub create_command: Option<Option<String>>,
+
+	/// The command that takes a worktree away, written as the one that makes it.
+	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::nullable::deserialize")]
+	pub remove_command: Option<Option<String>>,
+}
+
+method_error! {
+	/// The errors of `project/set_worktrees`.
+	pub enum ProjectSetWorktreesError {
+		ProjectNotFound,
+		CommandInvalid,
+	}
+}
+
 /// `project/remove`: removes a project. Its folder and the agents' histories
 /// stay as they are (D-0045).
 #[derive(Debug, Clone, Copy)]

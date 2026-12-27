@@ -8,6 +8,7 @@ use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
 use crate::socket::Topic;
+use jade_protocol::PROJECT_COMMAND_LIMIT;
 use jade_protocol::Project;
 use jade_protocol::ProjectAddError;
 use jade_protocol::ProjectAddParameters;
@@ -18,10 +19,14 @@ use jade_protocol::ProjectRemoved;
 use jade_protocol::ProjectRenameError;
 use jade_protocol::ProjectSetMarkError;
 use jade_protocol::ProjectSetMarkParameters;
+use jade_protocol::ProjectSetWorktreesError;
+use jade_protocol::ProjectSetWorktreesParameters;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::ProjectsSnapshot;
 use jade_protocol::Update;
 use jade_protocol::is_mark_name;
 use jade_protocol::method::MethodError;
+use jade_protocol::method::reason::CommandInvalid;
 use jade_protocol::method::reason::FolderNotFound;
 use jade_protocol::method::reason::MarkNameInvalid;
 use jade_protocol::method::reason::NameEmpty;
@@ -140,6 +145,7 @@ impl Projects {
 			created_at: now(),
 			icon: None,
 			color: None,
+			worktrees: ProjectWorktrees::default(),
 		};
 
 		self.store.insert_project(&project)?;
@@ -220,6 +226,53 @@ impl Projects {
 		return Ok(project);
 	}
 
+	/// Chooses how the sessions of a project get their worktrees. What the parameters
+	/// leave out stays, and `null` or only white space takes a command back.
+	///
+	/// # Errors
+	///
+	/// Fails when a command is one that no shell can get, when no project has the
+	/// identifier, and when the database cannot be written.
+	pub fn set_worktrees(
+		&self,
+		parameters: &ProjectSetWorktreesParameters,
+	) -> Result<Project, RequestFailure<ProjectSetWorktreesError>> {
+		let ProjectSetWorktreesParameters { project: identifier, new_worktree, create_command, remove_command } =
+			parameters;
+
+		let [create_command, remove_command] = [create_command, remove_command].map(|command| {
+			return command
+				.as_ref()
+				.map(|command| return clean_command(command.as_deref()))
+				.transpose();
+		});
+		let (create_command, remove_command) = (create_command?, remove_command?);
+
+		let changes = self.lock();
+		let mut project = self.get::<ProjectSetWorktreesError>(identifier)?;
+
+		if let Some(new_worktree) = new_worktree {
+			project.worktrees.new_worktree = *new_worktree;
+		}
+
+		if let Some(command) = create_command {
+			project.worktrees.create_command = command;
+		}
+
+		if let Some(command) = remove_command {
+			project.worktrees.remove_command = command;
+		}
+
+		if !self.store.set_project_worktrees(identifier, &project.worktrees)? {
+			return Err(RequestFailure::rejected(ProjectNotFound { project: identifier.clone() }));
+		}
+
+		self.topic.publish(&Update::Project(project.clone()));
+		drop(changes);
+
+		return Ok(project);
+	}
+
 	/// Removes a project from the list. Its folder is not touched, and
 	/// neither are the histories that agents keep. Its sessions are the
 	/// caller's to remove first.
@@ -264,6 +317,7 @@ fn to_project(project: &StoredProject) -> Project {
 		folder_exists: project.folder.is_dir(),
 		icon: project.icon.clone(),
 		color: project.color.clone(),
+		worktrees: project.worktrees.clone(),
 	};
 }
 
@@ -279,6 +333,19 @@ where
 	}
 
 	return Ok(name.to_owned());
+}
+
+/// The command as the person wrote it, or none when it has only white space.
+fn clean_command(command: Option<&str>) -> Result<Option<String>, RequestFailure<ProjectSetWorktreesError>> {
+	let Some(command) = command.filter(|command| return !command.trim().is_empty()) else {
+		return Ok(None);
+	};
+
+	if command.len() > PROJECT_COMMAND_LIMIT || command.contains('\0') {
+		return Err(RequestFailure::rejected(CommandInvalid {}));
+	}
+
+	return Ok(Some(command.to_owned()));
 }
 
 /// The folder as the host reaches it, with symbolic links followed.

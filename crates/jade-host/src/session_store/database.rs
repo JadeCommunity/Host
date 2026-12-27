@@ -13,6 +13,7 @@ use super::images::IMAGES_SCHEMA;
 use super::images::StoredImage;
 use super::model::Extras;
 use super::projects::MARKS_MIGRATION;
+use super::projects::PROJECT_WORKTREES_MIGRATION;
 use super::queue::QUEUE_SCHEMA;
 use super::queue::SENDERS_MIGRATION;
 use super::queue::SavedQueue;
@@ -71,7 +72,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
 /// all of them. They are one transaction, so a database has the version of the
 /// host before or that of this one, and none in between.
-const MIGRATIONS: [&str; 15] = [
+const MIGRATIONS: [&str; 16] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -87,6 +88,7 @@ const MIGRATIONS: [&str; 15] = [
 	ASSIGNMENTS_SCHEMA,
 	TURN_MARKS_REMOVAL,
 	PICK_MIGRATION,
+	PROJECT_WORKTREES_MIGRATION,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
