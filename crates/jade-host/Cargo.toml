@@ -11,11 +11,14 @@ component-cache = ["wasmtime/cache"]
 [dependencies]
 base64 = { workspace = true, features = ["std"] }
 humantime.workspace = true
+# Walks a folder as git sees it (T-0168).
+ignore.workspace = true
 # What the header of an image says about its format and its size. The features are the formats of `ImageMediaType`.
 imagesize = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jade-protocol = { workspace = true, features = ["framing"] }
 kamadak-exif.workspace = true
 nix = { workspace = true, features = ["user"] }
+nucleo-matcher.workspace = true
 rusqlite = { workspace = true, features = ["backup", "bundled", "cache", "fallible_uint"] }
 rustix = { workspace = true, features = ["process"] }
 semver = { workspace = true, features = ["serde"] }

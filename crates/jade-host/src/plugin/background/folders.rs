@@ -21,8 +21,9 @@ pub(super) async fn allowed_folder(folders: ProgramFolders, folder: PathBuf) -> 
 		.flatten();
 }
 
-/// [`allowed_folder`] for the folders `known`, in which the person works.
-pub(in crate::plugin) fn find_allowed(known: &[PathBuf], folder: &Path) -> Option<PathBuf> {
+/// [`allowed_folder`] for the folders `known`, in which the person works. The search of
+/// files and the mentions of a prompt ask the same (T-0168).
+pub fn find_allowed(known: &[PathBuf], folder: &Path) -> Option<PathBuf> {
 	if !folder.is_absolute() {
 		return None;
 	}

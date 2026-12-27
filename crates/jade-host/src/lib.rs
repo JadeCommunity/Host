@@ -6,6 +6,7 @@ pub mod changes;
 pub mod configuration;
 pub mod environment;
 pub mod event_log;
+pub mod files;
 mod line_diff;
 pub mod plugin;
 pub mod plugin_switch;
