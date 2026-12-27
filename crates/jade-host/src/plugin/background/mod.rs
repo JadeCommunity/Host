@@ -194,7 +194,8 @@ struct KeptOutput {
 
 impl Drop for KeptOutput {
 	fn drop(&mut self) {
-		self.kept.fetch_sub(self.bytes.len(), Ordering::Relaxed);
+		// The bytes can be gone already, to whoever took them.
+		self.kept.fetch_sub(self.length as usize, Ordering::Relaxed);
 	}
 }
 
@@ -268,6 +269,19 @@ impl BackgroundPrograms {
 		let length = rest.len().min(length as usize).min(READ_BYTES);
 
 		return Some(rest[..length].to_vec());
+	}
+
+	/// Takes the output of `program`, which the host then forgets, when it keeps one.
+	pub(super) fn take(&mut self, program: u32) -> Option<Vec<u8>> {
+		if !matches!(self.programs.get(&program)?, Program::Ended(_)) {
+			return None;
+		}
+
+		let Some(Program::Ended(mut output)) = self.programs.remove(&program) else {
+			return None;
+		};
+
+		return Some(std::mem::take(&mut output.bytes));
 	}
 
 	/// Forgets `program`, and ends it when it is not over.

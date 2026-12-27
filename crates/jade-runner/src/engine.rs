@@ -2,6 +2,7 @@
 //! call of the host.
 
 use crate::background_programs;
+use crate::changes;
 use crate::component::bindings::jade::runner::reports::Failure;
 use crate::console;
 use crate::failure;
@@ -43,6 +44,7 @@ pub enum Interface {
 	Agents,
 	Driver,
 	ProgramEvents,
+	ChangeEvents,
 }
 
 impl Interface {
@@ -52,6 +54,7 @@ impl Interface {
 			Self::Agents => "agents",
 			Self::Driver => "driver",
 			Self::ProgramEvents => "programEvents",
+			Self::ChangeEvents => "changeEvents",
 		};
 	}
 }
@@ -186,7 +189,9 @@ impl Engine {
 
 		programs::declare(context)?;
 
-		return background_programs::declare(context);
+		background_programs::declare(context)?;
+
+		return changes::declare(context);
 	}
 
 	/// Calls `function`. The promise settles as what the function returned does,

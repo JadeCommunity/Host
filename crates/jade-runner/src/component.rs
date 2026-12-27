@@ -7,6 +7,7 @@ use crate::engine::Interface;
 use crate::failure;
 use crate::values::FromPlugin;
 use bindings::exports::jade::host::agents;
+use bindings::exports::jade::host::change_events;
 use bindings::exports::jade::host::driver;
 use bindings::exports::jade::host::program_events;
 use bindings::exports::jade::runner::script;
@@ -38,6 +39,8 @@ const ON_EXIT: Function = Function { interface: Interface::Driver, name: "onExit
 const LIST_MODELS: Function = Function { interface: Interface::Driver, name: "listModels" };
 const ON_LISTING_OUTPUT: Function = Function { interface: Interface::Driver, name: "onListingOutput" };
 const ON_ENDED: Function = Function { interface: Interface::ProgramEvents, name: "onEnded" };
+const ON_LOOK: Function = Function { interface: Interface::ChangeEvents, name: "onLook" };
+const ON_FILE: Function = Function { interface: Interface::ChangeEvents, name: "onFile" };
 
 thread_local! {
 	/// The plugin that this instance runs.
@@ -47,7 +50,7 @@ thread_local! {
 struct Runner;
 
 impl script::Guest for Runner {
-	fn load(source: String, driver: bool, program_events: bool) -> Result<(), Failure> {
+	fn load(source: String, driver: bool, program_events: bool, change_events: bool) -> Result<(), Failure> {
 		let mut functions = vec![DETECT];
 
 		if driver {
@@ -56,6 +59,10 @@ impl script::Guest for Runner {
 
 		if program_events {
 			functions.push(ON_ENDED);
+		}
+
+		if change_events {
+			functions.extend([ON_LOOK, ON_FILE]);
 		}
 
 		let engine = Engine::load(&source, &functions)?;
@@ -111,6 +118,16 @@ impl driver::Guest for Runner {
 impl program_events::Guest for Runner {
 	fn on_ended(ended: program_events::EndedProgram) {
 		answer(ON_ENDED, (ended,), || return);
+	}
+}
+
+impl change_events::Guest for Runner {
+	fn on_look(look: change_events::Look) {
+		answer(ON_LOOK, (look,), || return);
+	}
+
+	fn on_file(request: change_events::FileRequest) {
+		answer(ON_FILE, (request,), || return);
 	}
 }
 

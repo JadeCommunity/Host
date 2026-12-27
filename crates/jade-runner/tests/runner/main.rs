@@ -5,6 +5,7 @@
 
 mod answers;
 mod background_programs;
+mod changes;
 mod errors;
 mod loading;
 mod log;

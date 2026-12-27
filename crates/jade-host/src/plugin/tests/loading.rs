@@ -65,7 +65,7 @@ fn host_api_version_out_of_range_does_not_load() {
 #[tokio::test]
 async fn component_that_was_built_for_the_first_version_of_the_series_works() {
 	const FIRST: &[u8] = b"@0.7.0";
-	const CURRENT: &[u8] = b"@0.7.1";
+	const CURRENT: &[u8] = b"@0.7.2";
 
 	let mut component = fs::read(behavior_component()).expect("the component");
 
@@ -106,6 +106,22 @@ fn component_without_the_events_of_its_programs_does_not_load() {
 
 	assert!(
 		matches!(&failure.error, LoadError::MissingExport { interface, .. } if interface == "program-events"),
+		"{failure}"
+	);
+}
+
+#[test]
+fn component_without_the_questions_of_its_view_does_not_load() {
+	let plugins = Plugins::new();
+	let view = "[[views]]\nkind = \"changes\"\nname = \"Changes\"\n";
+	let manifest = behavior_manifest("behavior", "0.7.2", "\"programs\"", "") + view;
+	plugins.add_with_component("behavior", &manifest);
+
+	let host = plugins.load();
+	let failure = host.failures().first().expect("the plugin failed to load");
+
+	assert!(
+		matches!(&failure.error, LoadError::MissingExport { interface, .. } if interface == "change-events"),
 		"{failure}"
 	);
 }

@@ -25,6 +25,16 @@ pub mod background {
 	});
 }
 
+/// What a plugin with a view of changes has, for the same reason.
+pub mod changes {
+	wasmtime::component::bindgen!({
+		path: "../../wit",
+		world: "changes-entry",
+		imports: { default: async },
+		exports: { default: async },
+	});
+}
+
 /// What the runner of the plugins in JavaScript has besides those interfaces.
 pub mod runner {
 	wasmtime::component::bindgen!({
