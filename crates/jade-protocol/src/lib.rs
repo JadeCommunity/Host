@@ -65,6 +65,8 @@ pub use self::method::LoadedPlugin;
 pub use self::method::ModelChoice;
 pub use self::method::PermissionAnswerError;
 pub use self::method::PermissionAnswerParameters;
+pub use self::method::PluginSwitchError;
+pub use self::method::PluginSwitchParameters;
 pub use self::method::ProjectAddError;
 pub use self::method::ProjectAddParameters;
 pub use self::method::ProjectListResult;

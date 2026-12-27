@@ -111,6 +111,7 @@ use crate::StartedSnapshot;
 use crate::StartedTotal;
 use crate::StopReason;
 use crate::SvgIcon;
+use crate::SwitchState;
 use crate::TextAnswer;
 use crate::TextContent;
 use crate::TextInput;
@@ -741,7 +742,8 @@ pub fn agents() -> Vec<Agent> {
 		AgentState::Missing,
 		AgentState::SignInRequired,
 		AgentState::VersionUnsupported,
-		AgentState::Unknown("disabled".to_owned()),
+		AgentState::PluginOff,
+		AgentState::Unknown("paused".to_owned()),
 	];
 
 	let icons =
@@ -897,6 +899,7 @@ pub fn plugin_settings() -> PluginSettings {
 		version: "0.1.0".to_owned(),
 		built_in: true,
 		settings,
+		switch: Some(SwitchState { enabled: false, source: SettingSource::Client }),
 	};
 }
 

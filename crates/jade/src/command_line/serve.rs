@@ -20,6 +20,8 @@ use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
 use jade_host::plugin::PluginLog;
 use jade_host::plugin::PluginOptions;
+use jade_host::plugin_switch::PluginSwitches;
+use jade_host::plugin_switch::add_plugin_methods;
 use jade_host::project::Projects;
 use jade_host::project::add_project_methods;
 use jade_host::session_store::DATABASE_FILE_NAME;
@@ -53,6 +55,7 @@ use tokio::select;
 use tokio::signal::unix::Signal;
 use tokio::signal::unix::SignalKind;
 use tokio::signal::unix::signal;
+use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 
 /// The signals that end the host.
@@ -147,9 +150,19 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		let settings = AllSettings::new(Arc::clone(&plugins), file_settings, host_settings, store, statuses.clone());
 
 		let work = sessions.clone();
-		let router = add_host_status(Router::new(), status, move || return work.work());
+		let router = add_host_status(Router::new(), status, Arc::clone(&plugins), move || return work.work());
 
-		later.serve(add_setting_methods(add_agent_methods(router, &statuses), &settings));
+		let switches = Arc::new(PluginSwitches {
+			plugins: Arc::clone(&plugins),
+			settings: Arc::clone(&settings),
+			sessions: sessions.clone(),
+			statuses: statuses.clone(),
+			changing: Mutex::default(),
+		});
+
+		let router = add_plugin_methods(add_agent_methods(router, &statuses), &switches);
+
+		later.serve(add_setting_methods(router, &settings));
 		// Without it the host runs, and no agent starts another.
 		let access = agent_access(&socket).ok();
 

@@ -60,17 +60,23 @@ impl SessionIndex {
 	/// sessions are read at one time, so one that changes meanwhile counts.
 	#[must_use]
 	pub fn work(&self, starting: u64) -> HostSessions {
-		return self
-			.lock()
-			.iter()
-			.fold(HostSessions { starting, ..HostSessions::default() }, |mut work, session| {
+		return self.work_among(starting, |_| return true);
+	}
+
+	/// The same for the sessions that `chosen` takes.
+	#[must_use]
+	pub fn work_among(&self, starting: u64, chosen: impl Fn(&Session) -> bool) -> HostSessions {
+		return self.lock().iter().filter(|session| return chosen(session)).fold(
+			HostSessions { starting, ..HostSessions::default() },
+			|mut work, session| {
 				let works = session.state == SessionState::Working && !session.waiting_for_person;
 
 				work.waiting_for_person += u64::from(session.waiting_for_person);
 				work.working += u64::from(works);
 
 				return work;
-			});
+			},
+		);
 	}
 
 	/// How many sessions that agents started have a turn. Those that wait for the

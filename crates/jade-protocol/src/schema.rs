@@ -75,6 +75,7 @@ pub fn generate() -> String {
 	describe::<method::QuestionAnswer>(&mut generator, &mut methods);
 	describe::<method::SettingList>(&mut generator, &mut methods);
 	describe::<method::SettingSet>(&mut generator, &mut methods);
+	describe::<method::PluginSwitch>(&mut generator, &mut methods);
 
 	let notifications = json!({
 		SUBSCRIPTION_UPDATE_METHOD: { "params": generator.subschema_for::<SubscriptionUpdate>() },

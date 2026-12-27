@@ -211,13 +211,18 @@
 					"description": "The plugin does not support the installed version of the agent, so the agent starts no session until it is updated."
 				},
 				{
+					"const": "pluginOff",
+					"description": "The person turned the plugin of the agent off, so the agent starts no session and the host does not look for its program (T-0246)."
+				},
+				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
 					"not": {
 						"enum": [
 							"installed",
 							"missing",
 							"signInRequired",
-							"versionUnsupported"
+							"versionUnsupported",
+							"pluginOff"
 						]
 					},
 					"type": "string"
@@ -2246,6 +2251,10 @@
 				"identifier": {
 					"$ref": "#/$defs/PluginIdentifier"
 				},
+				"off": {
+					"description": "Whether the person or the configuration file turned the plugin off, at the time\nof the answer (T-0246).",
+					"type": "boolean"
+				},
 				"version": {
 					"type": "string"
 				}
@@ -3180,6 +3189,17 @@
 					},
 					"type": "array"
 				},
+				"switch": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SwitchState"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Whether the plugin is on. Absent for the host itself, and from a host that\nis older than the field, where every plugin is on (T-0246)."
+				},
 				"version": {
 					"description": "The version of the plugin.",
 					"type": "string"
@@ -3190,6 +3210,70 @@
 				"version",
 				"builtIn",
 				"settings"
+			],
+			"type": "object"
+		},
+		"PluginSwitchError": {
+			"description": "The errors of `plugin/switch`. With `settingSetInFile`, the key is `enabled`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/PluginNotFound",
+					"properties": {
+						"reason": {
+							"const": "pluginNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SettingSetInFile",
+					"properties": {
+						"reason": {
+							"const": "settingSetInFile",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/SessionsWorking",
+					"properties": {
+						"reason": {
+							"const": "sessionsWorking",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"PluginSwitchParameters": {
+			"description": "The parameters of `plugin/switch`.",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"endsWork": {
+					"description": "Whether the person agreed to end the work of the sessions of the plugin.\nWithout it, the method fails with `sessionsWorking` while there is some, and\nchanges nothing.",
+					"type": "boolean"
+				},
+				"plugin": {
+					"$ref": "#/$defs/PluginIdentifier"
+				}
+			},
+			"required": [
+				"plugin",
+				"enabled"
 			],
 			"type": "object"
 		},
@@ -7260,6 +7344,23 @@
 			],
 			"type": "object"
 		},
+		"SwitchState": {
+			"description": "Whether a plugin is on (D-0027). One that is off runs nothing, and the host\nkeeps its settings and its sessions. `plugin/switch` changes it.",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"source": {
+					"$ref": "#/$defs/SettingSource",
+					"description": "Where the choice comes from. The configuration file sets it with `enabled`\nunder `[plugins.<identifier>]`, and a client shows it read only then."
+				}
+			},
+			"required": [
+				"enabled",
+				"source"
+			],
+			"type": "object"
+		},
 		"TextAnswer": {
 			"description": "The text that the person wrote.",
 			"properties": {
@@ -8850,6 +8951,18 @@
 			},
 			"result": {
 				"type": "null"
+			}
+		},
+		"plugin/switch": {
+			"changesState": true,
+			"error": {
+				"$ref": "#/$defs/PluginSwitchError"
+			},
+			"params": {
+				"$ref": "#/$defs/PluginSwitchParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/PluginSettings"
 			}
 		},
 		"project/add": {

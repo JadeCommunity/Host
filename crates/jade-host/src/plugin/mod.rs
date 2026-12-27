@@ -41,6 +41,7 @@ pub use self::setting::SettingKind;
 pub use self::setting::SettingValue;
 pub use self::settings::AgentLaunch;
 pub use self::settings::Availability;
+pub(crate) use self::settings::ENABLED_KEY;
 pub use self::settings::PluginSettings;
 pub use self::settings::SettingEntry;
 pub use self::settings::SettingsProblem;

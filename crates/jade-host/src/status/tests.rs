@@ -29,6 +29,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
@@ -69,12 +70,22 @@ fn plugin_folder(directory: &Path) -> PathBuf {
 	return plugins;
 }
 
+/// The plugins of [`plugin_folder`], with what `configuration` says about them.
+fn plugins_of(
+	directory: &Path,
+	configuration: &str,
+	environment: &HostEnvironment,
+) -> Result<PluginHost, Box<dyn Error>> {
+	let mut plugins = PluginHost::load(&plugin_folder(directory), PluginLimits::default(), environment.clone())?;
+	plugins.configure(&Configuration::parse(configuration)?, &BTreeMap::new());
+
+	return Ok(plugins);
+}
+
 fn status_of(directory: &Path, configuration: &str, shell: &str) -> Result<HostStatusResult, Box<dyn Error>> {
 	let state = StateDirectory::open(directory.join("state"))?;
 	let environment = environment(shell);
-
-	let mut plugins = PluginHost::load(&plugin_folder(directory), PluginLimits::default(), environment.clone())?;
-	plugins.configure(&Configuration::parse(configuration)?, &BTreeMap::new());
+	let plugins = plugins_of(directory, configuration, &environment)?;
 
 	let socket = UnixSocketListener::path_in(&state);
 
@@ -184,7 +195,11 @@ async fn status_is_a_method_of_the_socket() -> TestResult {
 	let state = StateDirectory::open(directory.path().join("state"))?;
 	let listener = UnixSocketListener::bind_in(&state)?;
 	let sessions = HostSessions { working: 2, waiting_for_person: 1, starting: 0 };
-	let server = Server::new(add_host_status(Router::new(), expected.clone(), move || return sessions));
+	// Off since the host started, so the answer cannot be the one of the start.
+	let off = plugins_of(directory.path(), "[plugins.agents]\nenabled = false\n", &environment("/nonexistent/shell"))?;
+
+	let router = add_host_status(Router::new(), expected.clone(), Arc::new(off), move || return sessions);
+	let server = Server::new(router);
 	let task = tokio::spawn(async move {
 		let _ = server.serve(listener).await;
 	});
@@ -221,7 +236,8 @@ async fn status_is_a_method_of_the_socket() -> TestResult {
 		return Err("the status request failed".into());
 	};
 
-	let expected = HostStatusResult { sessions: Some(sessions), ..expected };
+	let mut expected = HostStatusResult { sessions: Some(sessions), ..expected };
+	expected.loaded_plugins[0].off = true;
 
 	assert_eq!(serde_json::from_value::<HostStatusResult>(result)?, expected);
 

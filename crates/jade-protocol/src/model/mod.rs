@@ -110,6 +110,7 @@ pub use self::setting::SettingChoice;
 pub use self::setting::SettingControl;
 pub use self::setting::SettingSource;
 pub use self::setting::SettingValue;
+pub use self::setting::SwitchState;
 pub use self::setting::TextSettingControl;
 pub use self::setting::TextSettingValue;
 pub use self::setting::VariablesSettingControl;

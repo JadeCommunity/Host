@@ -114,6 +114,10 @@ pub enum CallError {
 	#[error("the plugin {identifier} has no code")]
 	NoCode { identifier: String },
 
+	/// Somebody turned the plugin off, so it runs nothing (T-0246).
+	#[error("the plugin {identifier} is off")]
+	Off { identifier: String },
+
 	/// The plugin's manifest does not declare a driver (`exports`).
 	#[error("the plugin {identifier} has no driver")]
 	NoDriver { identifier: String },

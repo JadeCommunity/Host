@@ -138,6 +138,16 @@ impl Sessions {
 
 			let _waking = parent.waking.lock().await;
 
+			// No agent can take them, and that is no fault that the person has to see.
+			sessions.inner.runtime.wait().await;
+
+			if sessions.inner.is_off(&parent) {
+				parent.pause_for_reports(Stopper::Person);
+				sessions.tell_above(&parent);
+
+				return;
+			}
+
 			if let Err(error) = sessions.deliver_reports(&parent).await
 				&& sessions.inner.knows(&parent)
 			{

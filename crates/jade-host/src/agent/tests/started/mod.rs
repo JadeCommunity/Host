@@ -14,6 +14,6 @@ mod resting;
 mod secret;
 mod silence;
 mod stopping;
-mod support;
+pub mod support;
 mod tools;
 mod unreadable;
