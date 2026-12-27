@@ -1,9 +1,12 @@
+use super::detection::describe;
 use super::detection::detect_agent;
+use super::detection::show_off;
 use crate::agent::ListingOptions;
 use crate::agent::listing::ListingError;
 use crate::agent::listing::list_models;
 use crate::environment::HostEnvironment;
 use crate::plugin::AgentDeclaration;
+use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Payload;
@@ -84,8 +87,8 @@ struct Listing {
 	turn: Arc<tokio::sync::Mutex<()>>,
 
 	/// Ends the listing when it is dropped, which happens when another one takes
-	/// its place.
-	_replaced: oneshot::Sender<()>,
+	/// its place and when its plugin goes off.
+	running: Option<oneshot::Sender<()>>,
 }
 
 impl AgentStatuses {
@@ -154,12 +157,51 @@ impl AgentStatuses {
 
 		self.inner.lock().taught.clear();
 
-		let detected = self.inner.detect(|_| return true).await;
+		let detected = self.inner.detect(|_, _| return true).await;
 		let list = self.inner.store(detected);
 
 		self.list_models(&list.agents);
 
 		return list;
+	}
+
+	/// Detects the agents of `plugin` again, which somebody turned on, and lists their
+	/// models in the background.
+	pub(crate) async fn refresh_plugin(&self, plugin: &str) {
+		let _detecting = self.inner.detecting.lock().await;
+
+		let detected = self.inner.detect(|declaring, _| return is_plugin(declaring, plugin)).await;
+		let list = self.inner.store(detected);
+
+		self.list_models(list.agents.iter().filter(|agent| return agent.plugin.as_str() == plugin));
+	}
+
+	/// Shows the agents of `plugin`, which somebody turned off, as that, and ends the
+	/// listings of their models. A detection that runs changes nothing of it.
+	pub(crate) fn plugin_off(&self, plugin: &str) {
+		let of_plugin = self
+			.inner
+			.plugins
+			.agents()
+			.filter(|(declaring, _)| return is_plugin(declaring, plugin));
+
+		let agents: Vec<Agent> = of_plugin
+			.map(|(plugin, declaration)| return describe(plugin, declaration))
+			.collect();
+
+		let mut state = self.inner.lock();
+
+		for agent in &agents {
+			state.taught.remove(&agent.identifier);
+
+			if let Some(listing) = state.listings.get_mut(&agent.identifier) {
+				listing.running = None;
+			}
+		}
+
+		drop(state);
+
+		self.inner.store(agents);
 	}
 
 	/// The models that `agent` offers, as the host last listed them. Empty for
@@ -231,7 +273,7 @@ impl AgentStatuses {
 
 		let detected = self
 			.inner
-			.detect(|declaration| return declaration.identifier == agent.as_str())
+			.detect(|_, declaration| return declaration.identifier == agent.as_str())
 			.await;
 		let stored = self.inner.store(detected);
 
@@ -289,11 +331,11 @@ impl AgentStatuses {
 impl Inner {
 	/// Detects the agents that `chosen` takes, in the order the plugins declare
 	/// them.
-	async fn detect(&self, chosen: impl Fn(&AgentDeclaration) -> bool) -> Vec<Agent> {
+	async fn detect(&self, chosen: impl Fn(&Plugin, &AgentDeclaration) -> bool) -> Vec<Agent> {
 		let mut detected = Vec::new();
 
 		for (plugin, declaration) in self.plugins.agents() {
-			if chosen(declaration) {
+			if chosen(plugin, declaration) {
 				detected.push(detect_agent(plugin, declaration, &self.environment).await);
 			}
 		}
@@ -304,11 +346,18 @@ impl Inner {
 	/// Puts `detected` into the list, with what sessions taught the host on
 	/// top, and tells the subscribers of each agent that changed. An agent that
 	/// the list does not have yet is added at the end. An agent that is still
-	/// installed keeps the models and the modes it had, and any other has none.
+	/// installed keeps the models and the modes it had, and any other has none. One
+	/// whose plugin went off since the detection looked at it shows as that.
 	fn store(&self, detected: Vec<Agent>) -> AgentListResult {
 		let mut state = self.lock();
 
 		for mut agent in detected {
+			let plugin = self.plugins.plugin(agent.plugin.as_str());
+
+			if plugin.is_some_and(|plugin| return !plugin.is_on()) {
+				show_off(&mut agent);
+			}
+
 			if let Some(hint) = state.taught.get(&agent.identifier) {
 				teach(&mut agent, hint);
 			}
@@ -352,7 +401,7 @@ impl Inner {
 
 		state
 			.listings
-			.insert(agent.clone(), Listing { turn: Arc::clone(&turn), _replaced: sender });
+			.insert(agent.clone(), Listing { turn: Arc::clone(&turn), running: Some(sender) });
 		drop(state);
 
 		return (turn, replaced);
@@ -402,6 +451,10 @@ impl Inner {
 		// publication, so a panic leaves the list usable.
 		return self.state.lock().unwrap_or_else(PoisonError::into_inner);
 	}
+}
+
+fn is_plugin(plugin: &Plugin, identifier: &str) -> bool {
+	return plugin.manifest().identifier == identifier;
 }
 
 /// Shows `agent` as needing a sign-in with `hint`, when it is installed. An

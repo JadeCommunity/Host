@@ -39,6 +39,7 @@ use std::sync::RwLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
+use tokio::sync::MutexGuard;
 use wasmtime::Store;
 
 /// A plugin that loaded: its manifest, and its code when it has any, which is a
@@ -141,6 +142,20 @@ impl Plugin {
 		*self.settings.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(settings);
 	}
 
+	/// Whether the plugin is on (T-0246).
+	#[must_use]
+	pub fn is_on(&self) -> bool {
+		return self.settings().switch().enabled;
+	}
+
+	/// Ends what runs of a plugin that is off: its two instances, with all that they
+	/// keep. The caller ended its sessions first, because their last calls still need the
+	/// instance. It waits for a detection that runs.
+	pub(crate) async fn unload(&self) {
+		*self.sessions.lock().await = None;
+		*self.detection.lock().await = None;
+	}
+
 	/// What starts the agent with this identifier, with the standard settings of
 	/// the plugin applied. Nothing when the plugin does not declare the agent.
 	#[must_use]
@@ -221,7 +236,7 @@ impl Plugin {
 		let agent_program = current.agent_program(&self.manifest);
 		drop(current);
 
-		let mut slot = self.detection.lock().await;
+		let mut slot = self.detection().await?;
 		let mut running = self.take_instance(&mut slot).await?;
 
 		let status = running.detect(agent, &settings, agent_program, &self.limits).await;
@@ -250,7 +265,7 @@ impl Plugin {
 
 		return self
 			.call_driver(
-				&self.sessions,
+				self.sessions.lock().await,
 				"driver.start",
 				async |driver, store| return driver.call_start(store, &session).await,
 				|launch| return SessionLaunch::decode(launch, &self.manifest.identifier, &start.session),
@@ -268,7 +283,7 @@ impl Plugin {
 	pub async fn on_output(&self, session: &SessionIdentifier, line: &str) -> Result<Vec<DriverAction>, CallError> {
 		return self
 			.call_driver(
-				&self.sessions,
+				self.sessions.lock().await,
 				"driver.on-output",
 				async |driver, store| return driver.call_on_output(store, session.as_str(), line).await,
 				|actions| return decode_actions(actions, &self.manifest.identifier, session),
@@ -291,7 +306,7 @@ impl Plugin {
 
 		return self
 			.call_driver(
-				&self.sessions,
+				self.sessions.lock().await,
 				"driver.on-command",
 				async |driver, store| return driver.call_on_command(store, session.as_str(), &command).await,
 				|actions| return decode_actions(actions, &self.manifest.identifier, session),
@@ -313,7 +328,7 @@ impl Plugin {
 	) -> Result<Vec<DriverAction>, CallError> {
 		return self
 			.call_driver(
-				&self.sessions,
+				self.sessions.lock().await,
 				"driver.on-exit",
 				async |driver, store| return driver.call_on_exit(store, session.as_str(), code).await,
 				|actions| return decode_actions(actions, &self.manifest.identifier, session),
@@ -342,7 +357,7 @@ impl Plugin {
 
 		return self
 			.call_driver(
-				&self.detection,
+				self.detection().await?,
 				"driver.list-models",
 				async |driver, store| return driver.call_list_models(store, agent, &settings).await,
 				|listing| return ModelListing::decode(listing, &self.manifest.identifier),
@@ -361,7 +376,7 @@ impl Plugin {
 	pub async fn on_listing_output(&self, agent: &str, line: &str) -> Result<Option<ListingAnswer>, CallError> {
 		return self
 			.call_driver(
-				&self.detection,
+				self.detection().await?,
 				"driver.on-listing-output",
 				async |driver, store| return driver.call_on_listing_output(store, agent, line).await,
 				|answer| {
@@ -373,17 +388,28 @@ impl Plugin {
 			.await;
 	}
 
+	/// The place of the instance for detection, unless the plugin is off. Whoever turns it
+	/// off then takes the place too, so no instance comes after that.
+	async fn detection(&self) -> Result<MutexGuard<'_, Option<Running>>, CallError> {
+		let slot = self.detection.lock().await;
+
+		if !self.is_on() {
+			return Err(CallError::Off { identifier: self.manifest.identifier.clone() });
+		}
+
+		return Ok(slot);
+	}
+
 	/// Runs `call`, a call of `function` of the driver, in the instance of `slot`,
 	/// and reads what it returned with `decode`. The instance can take the next
 	/// call while it reads.
 	async fn call_driver<Answer, Decoded>(
 		&self,
-		slot: &Mutex<Option<Running>>,
+		mut slot: MutexGuard<'_, Option<Running>>,
 		function: &str,
 		call: impl AsyncFnOnce(&driver::Guest, &mut Store<PluginState>) -> wasmtime::Result<Answer>,
 		decode: impl FnOnce(Answer) -> Result<Decoded, CallError>,
 	) -> Result<Decoded, CallError> {
-		let mut slot = slot.lock().await;
 		let (mut running, driver) = self.take_driver(&mut slot).await?;
 
 		let answer = running.call_driver(&driver, call, &self.limits).await;

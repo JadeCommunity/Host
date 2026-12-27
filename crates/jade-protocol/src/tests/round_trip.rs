@@ -35,6 +35,7 @@ use crate::PermissionRequestStatus;
 use crate::PlanEntryPriority;
 use crate::PlanEntryStatus;
 use crate::PluginIdentifier;
+use crate::PluginSwitchParameters;
 use crate::ProjectAddParameters;
 use crate::ProjectListResult;
 use crate::ProjectRemoveParameters;
@@ -261,6 +262,7 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 		loaded_plugins: vec![LoadedPlugin {
 			identifier: PluginIdentifier::new("claude-code"),
 			version: "0.1.0".to_owned(),
+			off: true,
 		}],
 		failed_plugins: vec![FailedPlugin { plugin: "pi".to_owned(), reason: "the manifest has no name".to_owned() }],
 		configuration_problems: vec!["plugins.pi.settings.model is not a setting".to_owned()],
@@ -358,6 +360,17 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 		let plugin = PluginIdentifier::new("pi");
 
 		assert_round_trip(&SettingSetParameters { plugin, key: "arguments".to_owned(), value })?;
+	}
+
+	return Ok(());
+}
+
+#[test]
+fn the_parameters_of_the_switch_of_a_plugin_come_back_the_same() -> TestResult {
+	for ends_work in [false, true] {
+		let plugin = PluginIdentifier::new("pi");
+
+		assert_round_trip(&PluginSwitchParameters { plugin, enabled: false, ends_work })?;
 	}
 
 	return Ok(());

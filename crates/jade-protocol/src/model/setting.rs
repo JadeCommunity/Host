@@ -28,6 +28,23 @@ pub struct PluginSettings {
 	/// `environment` (D-0085). A plugin that does not declare exactly one
 	/// agent has no standard settings.
 	pub settings: Vec<Setting>,
+
+	/// Whether the plugin is on. Absent for the host itself, and from a host that
+	/// is older than the field, where every plugin is on (T-0246).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub switch: Option<SwitchState>,
+}
+
+/// Whether a plugin is on (D-0027). One that is off runs nothing, and the host
+/// keeps its settings and its sessions. `plugin/switch` changes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchState {
+	pub enabled: bool,
+
+	/// Where the choice comes from. The configuration file sets it with `enabled`
+	/// under `[plugins.<identifier>]`, and a client shows it read only then.
+	pub source: SettingSource,
 }
 
 /// A setting of a plugin, with its value.

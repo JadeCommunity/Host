@@ -12,7 +12,8 @@ use jade_protocol::Icon;
 use jade_protocol::PluginIdentifier;
 use jade_protocol::SvgIcon;
 
-/// Works out the status of one agent of `plugin`.
+/// Works out the status of one agent of `plugin`. Nothing of one that is off runs, and
+/// the host does not look for its programs.
 ///
 /// The host looks for the agent's program on its PATH first (D-0043). A missing
 /// program gets the install hint of the manifest and the folders that were
@@ -32,6 +33,12 @@ pub(super) async fn detect_agent(
 	environment: &HostEnvironment,
 ) -> Agent {
 	let mut agent = describe(plugin, declaration);
+
+	if !plugin.is_on() {
+		show_off(&mut agent);
+
+		return agent;
+	}
 
 	let availability = plugin
 		.launch(&declaration.identifier)
@@ -53,7 +60,7 @@ pub(super) async fn detect_agent(
 }
 
 /// An agent that is installed, from what its manifest says.
-fn describe(plugin: &Plugin, declaration: &AgentDeclaration) -> Agent {
+pub(super) fn describe(plugin: &Plugin, declaration: &AgentDeclaration) -> Agent {
 	let icon = plugin
 		.agent_icon(&declaration.identifier)
 		.map(|document| return Icon::Svg(SvgIcon { document: document.to_owned() }));
@@ -71,6 +78,14 @@ fn describe(plugin: &Plugin, declaration: &AgentDeclaration) -> Agent {
 		modes: Vec::new(),
 		default_mode: None,
 	};
+}
+
+/// Shows `agent` as one whose plugin is off, of which nothing else is known.
+pub(super) fn show_off(agent: &mut Agent) {
+	agent.state = AgentState::PluginOff;
+	agent.version = None;
+	agent.hint = None;
+	agent.searched_path.clear();
 }
 
 fn apply(agent: &mut Agent, status: AgentStatus) {

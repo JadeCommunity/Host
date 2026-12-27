@@ -7,6 +7,7 @@ pub mod environment;
 pub mod event_log;
 mod line_diff;
 pub mod plugin;
+pub mod plugin_switch;
 mod process;
 pub mod project;
 pub mod session_store;

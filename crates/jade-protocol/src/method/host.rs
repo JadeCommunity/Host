@@ -113,6 +113,11 @@ impl fmt::Display for HostSessions {
 pub struct LoadedPlugin {
 	pub identifier: PluginIdentifier,
 	pub version: String,
+
+	/// Whether the person or the configuration file turned the plugin off, at the time
+	/// of the answer (T-0246).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub off: bool,
 }
 
 /// A plugin that the host did not load (T-0008).

@@ -937,6 +937,61 @@ impl Sessions {
 		return self.inner.storage.index.work(self.inner.starts.running());
 	}
 
+	/// The work that ends with the plugin `plugin`, when somebody turns it off (T-0246).
+	/// A session whose agent starts counts, because a prompt can be on its way to it.
+	#[must_use]
+	pub(crate) fn work_of(&self, plugin: &str) -> HostSessions {
+		let records = self.inner.records_of(plugin);
+		let sessions: HashSet<_> = records.iter().map(|record| return record.identifier()).collect();
+		let starting = records
+			.iter()
+			.filter(|record| return record.starting.try_lock().is_err())
+			.count();
+
+		return self
+			.inner
+			.storage
+			.index
+			.work_among(u64::try_from(starting).unwrap_or(u64::MAX), |session| {
+				return sessions.contains(&session.identifier);
+			});
+	}
+
+	/// Ends every agent of the plugin `plugin`, which somebody turned off, and returns once
+	/// they ended. A turn that runs ends as one that the person stopped. What waits in a
+	/// queue stays there, paused, and so do the reports that a session waits for, because no
+	/// agent could take them.
+	///
+	/// The plugin is off already, so no agent of it starts after this.
+	pub(crate) async fn end_plugin(&self, plugin: &str) {
+		let records = self.inner.records_of(plugin);
+
+		// Before the first turn ends, so that its report finds the pause.
+		for record in &records {
+			if !record.started().is_empty() {
+				record.pause_for_reports(Stopper::Person);
+			}
+		}
+
+		let mut runs = Vec::new();
+
+		for record in &records {
+			// A start that is under way did not see that the plugin is off, and its agent runs once it is over.
+			let starting = record.starting.lock().await;
+
+			if let Some(run) = self.inner.run(record.identifier()) {
+				let _ = run.send(Request::PluginOff);
+				runs.push(run);
+			}
+
+			drop(starting);
+		}
+
+		for mut run in runs {
+			run.wait().await;
+		}
+	}
+
 	/// Closes the host to new work, unless a session has some. No turn starts
 	/// between the look at the sessions and the closing: a prompt that comes
 	/// before it makes this fail, and one that comes after it fails itself.
@@ -1035,6 +1090,8 @@ impl Sessions {
 
 		let guard = record.starting.lock().await;
 
+		self.inner.check_on(&record).map_err(RequestFailure::rejected)?;
+
 		if let Some(mut run) = self.inner.run(session) {
 			if !run.is_leaving() {
 				return Ok(run);
@@ -1085,7 +1142,8 @@ impl Sessions {
 		let session = record.identifier();
 		let details = record.details();
 
-		let Some(plugin) = runtime.plugins.plugin(record.plugin()) else {
+		// Somebody can have turned the plugin off since the caller looked.
+		let Some(plugin) = runtime.plugins.plugin(record.plugin()).filter(|plugin| return plugin.is_on()) else {
 			return;
 		};
 
@@ -1199,14 +1257,18 @@ impl AgentRuntime {
 		return Ok(plugin.manifest().identifier.clone());
 	}
 
-	/// Checks that the agent's program is on the host's PATH (D-0043) and that
-	/// its plugin supports the installed version (D-0080).
+	/// Checks that the plugin is on, that the agent's program is on the host's
+	/// PATH (D-0043) and that its plugin supports the installed version (D-0080).
 	async fn check_ready(
 		&self,
 		plugin: &Plugin,
 		declaration: &AgentDeclaration,
 		agent: &AgentIdentifier,
 	) -> Result<(), AgentNotReady> {
+		if !plugin.is_on() {
+			return Err(not_ready(agent, AgentState::PluginOff, None));
+		}
+
 		let launch = plugin
 			.launch(agent.as_str())
 			.ok_or_else(|| return not_ready(agent, AgentState::Missing, None))?;
@@ -1238,6 +1300,36 @@ impl Inner {
 				let _ = run.send(Request::PluginFailed { error: error.clone() });
 			}
 		}
+	}
+
+	/// Whether somebody turned the plugin of the session of `record` off.
+	pub(super) fn is_off(&self, record: &SessionRecord) -> bool {
+		return self
+			.runtime
+			.get()
+			.and_then(|runtime| return runtime.plugins.plugin(record.plugin()))
+			.is_some_and(|plugin| return !plugin.is_on());
+	}
+
+	/// Checks that the plugin of the session of `record` is on, also while an agent of it
+	/// still ends.
+	fn check_on(&self, record: &SessionRecord) -> Result<(), AgentNotReady> {
+		if self.is_off(record) {
+			return Err(not_ready(&record.details().agent, AgentState::PluginOff, None));
+		}
+
+		return Ok(());
+	}
+
+	/// The sessions that the plugin `plugin` drives.
+	fn records_of(&self, plugin: &str) -> Vec<Arc<SessionRecord>> {
+		let records = self.lock_records();
+
+		return records
+			.values()
+			.filter(|record| return record.plugin() == plugin)
+			.cloned()
+			.collect();
 	}
 
 	/// The models in the list of `agent`.

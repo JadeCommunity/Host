@@ -33,7 +33,9 @@ impl fmt::Display for StatusReport<'_> {
 		}
 
 		for plugin in &status.loaded_plugins {
-			writeln!(formatter, "  {} {}", plugin.identifier, plugin.version)?;
+			let off = if plugin.off { " (off)" } else { "" };
+
+			writeln!(formatter, "  {} {}{off}", plugin.identifier, plugin.version)?;
 		}
 
 		writeln!(formatter, "Plugins not loaded:")?;

@@ -11,9 +11,14 @@ use super::setting::SettingValue;
 use crate::configuration::PluginConfiguration;
 use crate::environment::HostEnvironment;
 use jade_protocol::SettingSource;
+use jade_protocol::SwitchState;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use thiserror::Error;
+
+/// The key under which the host keeps that a client turned a plugin off, beside its
+/// settings. No setting of a plugin has a dot in its key.
+pub const ENABLED_KEY: &str = "plugin.enabled";
 
 /// Something in the configuration file, or in the values that
 /// clients set, that the host cannot use.
@@ -85,6 +90,9 @@ pub struct SettingEntry {
 /// set, or else it is the default.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginSettings {
+	/// Whether the plugin is on, and who says so (T-0246).
+	switch: SwitchState,
+
 	entries: Vec<SettingEntry>,
 	problems: Vec<SettingsProblem>,
 }
@@ -123,7 +131,15 @@ impl PluginSettings {
 
 		let settings: Vec<Setting> = manifest.settings.iter().cloned().chain(standard).collect();
 
-		return Self::resolve_all(&manifest.identifier, manifest.agents.len(), settings, file, stored);
+		let settings = Self::resolve_all(&manifest.identifier, manifest.agents.len(), settings, file, stored);
+
+		return Self { switch: switch(configuration, stored), ..settings };
+	}
+
+	/// Whether the plugin is on, and where that comes from.
+	#[must_use]
+	pub const fn switch(&self) -> &SwitchState {
+		return &self.switch;
 	}
 
 	/// Gives each one of `settings` its value, as [`resolve`](Self::resolve) does
@@ -182,7 +198,7 @@ impl PluginSettings {
 			problems.push(SettingsProblem::UnknownSetting { plugin: plugin.to_owned(), key: key.clone() });
 		}
 
-		return Self { entries, problems };
+		return Self { switch: SwitchState { enabled: true, source: SettingSource::Default }, entries, problems };
 	}
 
 	/// The declared settings, in the order of the manifest, each with its
@@ -251,6 +267,20 @@ impl PluginSettings {
 
 		return Some(AgentProgram { name: agent.program.clone(), program, environment });
 	}
+}
+
+/// Whether a plugin is on: as the file says, or else as a client chose. Every plugin
+/// is on until somebody turns it off.
+fn switch(configuration: Option<&PluginConfiguration>, stored: &BTreeMap<String, toml::Value>) -> SwitchState {
+	if let Some(enabled) = configuration.and_then(|configuration| return configuration.enabled) {
+		return SwitchState { enabled, source: SettingSource::File };
+	}
+
+	let Some(enabled) = stored.get(ENABLED_KEY).and_then(toml::Value::as_bool) else {
+		return SwitchState { enabled: true, source: SettingSource::Default };
+	};
+
+	return SwitchState { enabled, source: SettingSource::Client };
 }
 
 /// The standard settings of `agent`, with their defaults: the program of the

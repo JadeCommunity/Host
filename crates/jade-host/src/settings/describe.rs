@@ -27,6 +27,7 @@ pub(super) fn describe(plugin: &Plugin) -> jade_protocol::PluginSettings {
 		version: manifest.version.to_string(),
 		built_in: matches!(plugin.origin(), PluginOrigin::Embedded(_)),
 		settings: describe_all(&plugin.settings()),
+		switch: Some(plugin.settings().switch().clone()),
 	};
 }
 
@@ -37,6 +38,7 @@ pub(super) fn describe_host(host: &HostSettings) -> jade_protocol::PluginSetting
 		version: env!("CARGO_PKG_VERSION").to_owned(),
 		built_in: true,
 		settings: describe_all(&host.current()),
+		switch: None,
 	};
 }
 

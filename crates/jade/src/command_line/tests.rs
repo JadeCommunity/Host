@@ -23,6 +23,7 @@ fn status() -> HostStatusResult {
 		loaded_plugins: vec![LoadedPlugin {
 			identifier: PluginIdentifier::new("claude-code"),
 			version: "0.4.0".to_owned(),
+			off: false,
 		}],
 		failed_plugins: Vec::new(),
 		configuration_problems: Vec::new(),
@@ -41,6 +42,21 @@ fn report_prints_the_version_the_directory_the_socket_and_the_plugins() {
 	assert!(report.contains("Socket: /state/host.sock"), "{report}");
 	assert!(report.contains("  claude-code 0.4.0"), "{report}");
 	assert!(report.contains("Environment: captured from the login shell"), "{report}");
+}
+
+#[test]
+fn report_says_which_plugins_are_off() {
+	let mut status = status();
+
+	status.loaded_plugins.push(LoadedPlugin {
+		identifier: PluginIdentifier::new("pi"),
+		version: "0.4.0".to_owned(),
+		off: true,
+	});
+
+	let report = StatusReport(&status).to_string();
+
+	assert!(report.contains("  claude-code 0.4.0\n  pi 0.4.0 (off)\n"), "{report}");
 }
 
 #[test]

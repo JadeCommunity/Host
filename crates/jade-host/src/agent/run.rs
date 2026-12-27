@@ -105,6 +105,9 @@ pub(super) enum Request {
 	/// Ends the agent because the host stops (D-0042).
 	HostStopping,
 
+	/// Ends the agent because the person turned its plugin off (T-0246).
+	PluginOff,
+
 	/// Ends the agent because its plugin lost the state of the session.
 	PluginFailed { error: SessionError },
 }
@@ -200,6 +203,9 @@ enum Ending {
 
 	/// The host stops.
 	HostStopping,
+
+	/// The person turned the plugin off.
+	PluginOff,
 }
 
 impl Ending {
@@ -209,6 +215,7 @@ impl Ending {
 			Self::Requested => "requested",
 			Self::Failed => "failed",
 			Self::HostStopping => "host-stopping",
+			Self::PluginOff => "plugin-off",
 		};
 	}
 }
@@ -517,6 +524,12 @@ impl Run {
 			Request::HostStopping => {
 				self.record.end_turn(Some(StopReason::HostStopped));
 				self.end(Ending::HostStopping);
+			}
+			Request::PluginOff => {
+				self.record.note_stop(Stopper::Person);
+				self.record.forget_sent_now();
+				self.record.end_turn(Some(StopReason::Cancelled));
+				self.end(Ending::PluginOff);
 			}
 			Request::PluginFailed { error } => {
 				self.plugin_usable = false;

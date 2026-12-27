@@ -25,6 +25,10 @@ open_enum! {
 		/// The plugin does not support the installed version of the agent, so
 		/// the agent starts no session until it is updated.
 		VersionUnsupported = "versionUnsupported",
+
+		/// The person turned the plugin of the agent off, so the agent starts no
+		/// session and the host does not look for its program (T-0246).
+		PluginOff = "pluginOff",
 	}
 }
 

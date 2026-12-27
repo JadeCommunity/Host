@@ -4,11 +4,13 @@ use super::describe::to_toml;
 use super::host::HostSettings;
 use crate::agent_status::AgentStatuses;
 use crate::configuration::PluginConfiguration;
+use crate::plugin::ENABLED_KEY;
 use crate::plugin::Plugin;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginSettings;
 use crate::session_store::RequestFailure;
 use crate::session_store::SessionStore;
+use crate::session_store::StoreError;
 use crate::socket::DEFAULT_RETENTION;
 use crate::socket::Payload;
 use crate::socket::Snapshot;
@@ -186,12 +188,7 @@ impl AllSettings {
 			}
 		};
 
-		let file = self.file.get(identifier.as_str());
-
-		plugin.set_settings(PluginSettings::resolve(plugin.manifest(), file, Some(&stored)));
-
-		let described = describe(plugin);
-		self.topic.publish(&Update::SettingsPlugin(described.clone()));
+		let described = self.update(plugin, &stored);
 		drop(changes);
 
 		// Detection follows the program and the settings, so the agents may show another state.
@@ -202,6 +199,47 @@ impl AllSettings {
 		});
 
 		return Ok(described);
+	}
+
+	/// Turns `plugin` on or off, and keeps that. It is so for every call that starts from
+	/// now on, and what runs of it goes on, which `PluginSwitches` ends. Nothing changes
+	/// for a plugin that is so already.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be written.
+	pub(crate) fn switch(&self, plugin: &Plugin, enabled: bool) -> Result<jade_protocol::PluginSettings, StoreError> {
+		let identifier = plugin.manifest().identifier.as_str();
+		let changes = self.lock();
+
+		if plugin.is_on() == enabled {
+			return Ok(describe(plugin));
+		}
+
+		// A plugin is on when nobody says anything.
+		if enabled {
+			self.store.remove_setting(identifier, ENABLED_KEY)?;
+		} else {
+			self.store.set_setting(identifier, ENABLED_KEY, &toml::Value::Boolean(false))?;
+		}
+
+		let described = self.update(plugin, &self.store.plugin_settings(identifier)?);
+		drop(changes);
+
+		return Ok(described);
+	}
+
+	/// Gives `plugin` its settings, with those that the host keeps in `stored`, and tells
+	/// the subscribers.
+	fn update(&self, plugin: &Plugin, stored: &BTreeMap<String, toml::Value>) -> jade_protocol::PluginSettings {
+		let file = self.file.get(&plugin.manifest().identifier);
+
+		plugin.set_settings(PluginSettings::resolve(plugin.manifest(), file, Some(stored)));
+
+		let described = describe(plugin);
+		self.topic.publish(&Update::SettingsPlugin(described.clone()));
+
+		return described;
 	}
 
 	/// Whose settings `identifier` names.

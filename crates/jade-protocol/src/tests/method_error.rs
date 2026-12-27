@@ -17,6 +17,7 @@ use crate::PermissionOptionIdentifier;
 use crate::PermissionRequestIdentifier;
 use crate::PermissionRequestStatus;
 use crate::PluginIdentifier;
+use crate::PluginSwitchError;
 use crate::ProjectAddError;
 use crate::ProjectIdentifier;
 use crate::ProjectRemoveError;
@@ -442,6 +443,22 @@ fn every_error_of_the_setting_methods_comes_back_the_same() -> TestResult {
 	])?;
 
 	return Ok(());
+}
+
+#[test]
+fn every_error_of_the_switch_of_a_plugin_comes_back_the_same() -> TestResult {
+	let plugin = || return PluginIdentifier::new("pi");
+	let sessions = HostSessions { working: 2, waiting_for_person: 1, starting: 0 };
+
+	let plugin_not_found = reason::PluginNotFound { plugin: plugin() };
+	let set_in_file = reason::SettingSetInFile { plugin: plugin(), key: "enabled".to_owned() };
+	let working = reason::SessionsWorking { sessions };
+
+	return assert_errors_round_trip(vec![
+		(PluginSwitchError::from(plugin_not_found), error_code::PLUGIN_NOT_FOUND, "pluginNotFound"),
+		(PluginSwitchError::from(set_in_file), error_code::SETTING_SET_IN_FILE, "settingSetInFile"),
+		(PluginSwitchError::from(working), error_code::SESSIONS_WORKING, "sessionsWorking"),
+	]);
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! `host/status`: what the host is doing (T-0045).
 //!
 //! The host starts once and does not reload, so it builds the answer when it
-//! has loaded its plugins, and only looks at its sessions for each request.
+//! has loaded its plugins, and only looks at its sessions and at which plugins are off
+//! for each request.
 
 use crate::environment::HostEnvironment;
 use crate::plugin::PluginHost;
@@ -16,6 +17,7 @@ use jade_protocol::PluginIdentifier;
 use jade_protocol::method::HostStatus;
 use jade_protocol::method::Method;
 use std::path::Path;
+use std::sync::Arc;
 
 /// What the answer of `host/status` is made from.
 #[derive(Clone, Copy)]
@@ -45,19 +47,6 @@ pub struct StatusSources<'a> {
 /// configuration are the ones that [`PluginHost::configure`] found.
 #[must_use]
 pub fn host_status(sources: &StatusSources<'_>) -> HostStatusResult {
-	let loaded_plugins = sources
-		.plugins
-		.plugins()
-		.map(|plugin| {
-			let manifest = plugin.manifest();
-
-			return LoadedPlugin {
-				identifier: PluginIdentifier::new(manifest.identifier.as_str()),
-				version: manifest.version.to_string(),
-			};
-		})
-		.collect();
-
 	let failed_plugins = sources
 		.plugins
 		.failures()
@@ -78,7 +67,7 @@ pub fn host_status(sources: &StatusSources<'_>) -> HostStatusResult {
 		version: sources.version.to_owned(),
 		state_directory: sources.state_directory.path().display().to_string(),
 		socket: sources.socket.display().to_string(),
-		loaded_plugins,
+		loaded_plugins: loaded_plugins(sources.plugins),
 		failed_plugins,
 		configuration_problems,
 		environment_captured: environment_problem.is_none(),
@@ -87,16 +76,34 @@ pub fn host_status(sources: &StatusSources<'_>) -> HostStatusResult {
 	};
 }
 
-/// Adds `host/status` to `router`, answering with `status` and with what
-/// `sessions` returns at the time of the request.
+/// The plugins that loaded, and which of them are off now.
+fn loaded_plugins(plugins: &PluginHost) -> Vec<LoadedPlugin> {
+	return plugins
+		.plugins()
+		.map(|plugin| {
+			let manifest = plugin.manifest();
+
+			return LoadedPlugin {
+				identifier: PluginIdentifier::new(manifest.identifier.as_str()),
+				version: manifest.version.to_string(),
+				off: !plugin.is_on(),
+			};
+		})
+		.collect();
+}
+
+/// Adds `host/status` to `router`, answering with `status`, and with which of
+/// `plugins` are off and what `sessions` returns at the time of the request.
 #[must_use]
 pub fn add_host_status(
 	router: Router,
 	status: HostStatusResult,
+	plugins: Arc<PluginHost>,
 	sessions: impl Fn() -> HostSessions + Send + Sync + 'static,
 ) -> Router {
 	return router.query(HostStatus::NAME, move |_parameters| {
-		let status = HostStatusResult { sessions: Some(sessions()), ..status.clone() };
+		let status =
+			HostStatusResult { sessions: Some(sessions()), loaded_plugins: loaded_plugins(&plugins), ..status.clone() };
 
 		return async move { return encode(&status) };
 	});

@@ -7,6 +7,7 @@ use crate::agent::Sessions;
 use crate::agent::add_session_methods;
 use crate::agent_status::AgentStatuses;
 use crate::agent_status::add_agent_methods;
+use crate::configuration::Configuration;
 use crate::configuration::SessionsConfiguration;
 use crate::environment::HostEnvironment;
 use crate::event_log::EVENT_LOG_FILE_NAME;
@@ -14,12 +15,16 @@ use crate::event_log::EventLog;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
 use crate::plugin::PluginOptions;
+use crate::plugin_switch::PluginSwitches;
+use crate::plugin_switch::add_plugin_methods;
 use crate::project::Projects;
 use crate::project::add_project_methods;
 use crate::session_store::DATABASE_FILE_NAME;
 use crate::session_store::SessionStore;
 use crate::session_store::StoredProject;
+use crate::settings::AllSettings;
 use crate::settings::HostSettings;
+use crate::settings::add_setting_methods;
 use crate::socket::Router;
 use crate::socket::Server;
 use crate::socket::UnixSocketListener;
@@ -72,6 +77,7 @@ use tempfile::TempDir;
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedReadHalf;
 use tokio::net::unix::OwnedWriteHalf;
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 /// The next idempotency key. The host keeps the keys of every client, so the
@@ -118,14 +124,20 @@ pub struct Fixture {
 	listing: ListingOptions,
 	limits: PluginLimits,
 	socket: PathBuf,
+	pub plugins: Arc<PluginHost>,
 	pub sessions: Sessions,
 	pub statuses: AgentStatuses,
 	settings: Arc<HostSettings>,
+
+	/// The configuration file of the host.
+	configuration: Configuration,
+
 	server: JoinHandle<()>,
 }
 
 /// What [`serve`] starts.
 struct Served {
+	plugins: Arc<PluginHost>,
 	sessions: Sessions,
 	statuses: AgentStatuses,
 	settings: Arc<HostSettings>,
@@ -220,6 +232,12 @@ impl Fixture {
 		self.serve_again().await;
 	}
 
+	/// Restarts the host with `file` as its configuration file.
+	pub async fn restart_with(&mut self, file: &str) {
+		self.configuration = Configuration::parse(file).expect("a valid configuration");
+		self.restart().await;
+	}
+
 	/// Starts another host on the same state directory, as one that crashed
 	/// leaves it: this host stops serving, and its sessions neither end their
 	/// turns nor save anything more. Returns those sessions, whose agents run
@@ -236,8 +254,9 @@ impl Fixture {
 		self.server.abort();
 		let _ = (&mut self.server).await;
 
-		let served = serve(self.directory.path(), self.options, self.listing.clone(), self.limits);
+		let served = serve(self.directory.path(), self.options, self.listing.clone(), self.limits, &self.configuration);
 
+		self.plugins = served.plugins;
 		self.statuses = served.statuses;
 		self.settings = served.settings;
 		self.socket = served.socket;
@@ -340,22 +359,42 @@ fn build_fixture(
 	fs::create_dir_all(root.join(BIN)).expect("the folder of programs");
 
 	let listing = ListingOptions { folder: root.join("listing"), limit: listing_limit };
-	let Served { sessions, statuses, settings, socket, server } = serve(root, options, listing.clone(), limits);
+	let configuration = Configuration::default();
+	let Served { plugins, sessions, statuses, settings, socket, server } =
+		serve(root, options, listing.clone(), limits, &configuration);
 
-	return Fixture { directory, options, listing, limits, socket, sessions, statuses, settings, server };
+	return Fixture {
+		directory,
+		options,
+		listing,
+		limits,
+		socket,
+		plugins,
+		sessions,
+		statuses,
+		settings,
+		configuration,
+		server,
+	};
 }
 
 /// The projects of a fixture, each with a folder of its name.
 const PROJECTS: [&str; 2] = ["first", "second"];
 
 /// Loads the plugins of `root`, opens its state directory and session store,
-/// and serves the sessions on its socket.
-fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: PluginLimits) -> Served {
+/// and serves the sessions on its socket, with what `configuration` says about the plugins.
+fn serve(
+	root: &Path,
+	options: SessionOptions,
+	listing: ListingOptions,
+	limits: PluginLimits,
+	configuration: &Configuration,
+) -> Served {
 	let environment = environment_with_folder(&root.join(BIN));
 
 	let plugin_options = PluginOptions::new(limits, environment.clone()).with_runner(runner_component());
 
-	let plugins = PluginHost::load_with_defaults(&[], Some(&root.join("plugins")), plugin_options)
+	let mut plugins = PluginHost::load_with_defaults(&[], Some(&root.join("plugins")), plugin_options)
 		.expect("the plugin host loads");
 
 	assert!(plugins.failures().is_empty(), "{:?}", plugins.failures());
@@ -364,6 +403,8 @@ fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: 
 	let events = EventLog::open(&state.logs().join(EVENT_LOG_FILE_NAME)).expect("the log of the events");
 	let store = SessionStore::open(&state.data().join(DATABASE_FILE_NAME)).expect("the store");
 	let store = Arc::new(store.with_events(events));
+
+	plugins.configure(configuration, &store.settings().expect("the stored settings read"));
 
 	// The projects are named after their folders, and the host that restarts
 	// finds them in the database.
@@ -401,22 +442,39 @@ fn serve(root: &Path, options: SessionOptions, listing: ListingOptions, limits: 
 	let access = AgentAccess { program: PathBuf::from("/nonexistent/jade"), socket: socket.clone() };
 
 	let sessions = Sessions::new(
-		AgentRuntime { plugins, environment, statuses: statuses.clone(), access: Some(access) },
+		AgentRuntime { plugins: Arc::clone(&plugins), environment, statuses: statuses.clone(), access: Some(access) },
 		state.session_folders().expect("the folder of the data"),
 		options,
 		Arc::clone(&settings),
-		store,
+		Arc::clone(&store),
 	)
 	.expect("the sessions load");
 
-	let router = add_session_methods(add_agent_methods(Router::new(), &statuses), &sessions);
+	let all_settings = AllSettings::new(
+		Arc::clone(&plugins),
+		configuration.plugins.clone(),
+		Arc::clone(&settings),
+		store,
+		statuses.clone(),
+	);
+
+	let switches = Arc::new(PluginSwitches {
+		plugins: Arc::clone(&plugins),
+		settings: Arc::clone(&all_settings),
+		sessions: sessions.clone(),
+		statuses: statuses.clone(),
+		changing: Mutex::default(),
+	});
+
+	let router = add_setting_methods(add_plugin_methods(Router::new(), &switches), &all_settings);
+	let router = add_session_methods(add_agent_methods(router, &statuses), &sessions);
 	let server = Server::new(add_project_methods(router, &projects, &sessions));
 
 	let server = tokio::spawn(async move {
 		let _ = server.serve(listener).await;
 	});
 
-	return Served { sessions, statuses, settings, socket, server };
+	return Served { plugins, sessions, statuses, settings, socket, server };
 }
 
 fn manifest(agent: &Path, script: &Path, extra_agent: Option<&str>) -> String {
