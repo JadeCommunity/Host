@@ -12,6 +12,7 @@ use super::record::SessionRecord;
 use super::run::Request;
 use super::sessions::Inner;
 use super::sessions::Sessions;
+use super::signs::SessionSign;
 use crate::session_store::RequestFailure;
 use jade_protocol::AgentToolMessageError;
 use jade_protocol::MessageSender;
@@ -223,6 +224,8 @@ impl Inner {
 	pub(super) fn settle_deleted(&self, record: &SessionRecord) {
 		// First, so that the agent starts nothing that the loop does not see.
 		record.settle_deleted();
+		// One that was settled before says nothing by itself.
+		self.storage.signs.tell(record.identifier(), SessionSign::Deleted);
 
 		for started in record.started() {
 			record.forget_reports_of(&started);

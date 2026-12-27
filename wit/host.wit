@@ -220,7 +220,9 @@ interface change-events {
         number: u32,
         /// Jade's identifier of the session.
         session: string,
-        /// The absolute path of the folder where the agent of the session runs.
+        /// The absolute path of the folder where the agent of the session runs. Empty
+        /// when the session is gone: the plugin forgets it, and what it answers has no
+        /// meaning.
         folder: string,
         /// What to compare with, a value of `Comparison` of `jade-protocol`.
         comparison: string,

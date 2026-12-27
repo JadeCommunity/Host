@@ -916,6 +916,14 @@ impl Sessions {
 		return self.inner.storage.signs.follow();
 	}
 
+	/// Whether the person deleted a session and nothing goes on in it.
+	pub(crate) fn is_gone(&self, session: &SessionIdentifier) -> bool {
+		return self
+			.inner
+			.record(session)
+			.is_ok_and(|record| return record.is_deleted() && record.is_settled());
+	}
+
 	/// The folder where the agent of a session runs.
 	pub(crate) fn folder(&self, session: &SessionIdentifier) -> Option<PathBuf> {
 		return self
