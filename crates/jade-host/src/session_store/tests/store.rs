@@ -13,6 +13,7 @@ use crate::session_store::Stage;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredProject;
 use crate::session_store::StoredSession;
+use crate::session_store::StoredWorktree;
 use crate::session_store::database::StoreChange;
 use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::ImageIdentifier;
@@ -23,9 +24,11 @@ use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
+use jade_protocol::SessionWorktree;
 use jade_protocol::StopReason;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
+use jade_protocol::WorktreeState;
 use rusqlite::Connection;
 use rusqlite::params;
 use serde_json::json;
@@ -76,6 +79,43 @@ async fn folders_of_the_projects_and_of_the_sessions_come_once_each() {
 	expected.sort();
 
 	assert_eq!(host.store.folders().expect("the folders"), expected);
+}
+
+/// What Jade made stays known, because only the row says so.
+#[tokio::test]
+async fn worktrees_are_folders_of_their_session_and_outlive_it() {
+	let host = TestHost::new(DEFAULT_RETENTION);
+	let session = SessionIdentifier::new("one");
+
+	let worktree = SessionWorktree {
+		repository: "/work/host".to_owned(),
+		folder: "/work/Worktrees/host/fix".to_owned(),
+		branch: Some("fix".to_owned()),
+		made_by_jade: true,
+		state: WorktreeState::Making,
+		incomplete: false,
+	};
+	let place = PathBuf::from(&worktree.folder);
+	let created = Session { worktrees: vec![worktree.clone()], ..details("one") };
+
+	let _session = TestSession::create(&host.store, &host.index, created.clone());
+
+	let stored = host.store.worktrees(&session).expect("the worktrees read");
+	let listed = host.store.sessions().expect("the sessions read");
+	let expected = StoredWorktree { position: 0, worktree, begun: false, told: false };
+
+	assert_eq!(stored, std::slice::from_ref(&expected));
+	assert_eq!(listed[0].details, created);
+	assert!(host.store.folders().expect("the folders").contains(&place));
+
+	let begun = StoredWorktree { begun: true, ..expected };
+	assert!(host.store.save_worktree(&session, &begun).expect("the worktree is saved"));
+
+	let project = created.project.expect("the session has a project");
+	host.store.delete_project_sessions(&project).expect("the sessions are deleted");
+
+	assert_eq!(host.store.worktrees(&session).expect("the worktrees read"), [begun]);
+	assert!(!host.store.folders().expect("the folders").contains(&place));
 }
 
 #[tokio::test]
@@ -359,6 +399,7 @@ async fn the_index_keeps_the_details_of_a_session() {
 		updated_at: Some(jade_protocol::Timestamp(5)),
 		lines_added: None,
 		lines_removed: None,
+		worktrees: None,
 	}));
 
 	let stored = host.store.sessions().expect("the sessions read");

@@ -10,6 +10,7 @@ use super::thought::keep_times;
 use super::thought::time_piece;
 use super::title::is_blank;
 use super::title::title_for;
+use super::worktrees::Making;
 use crate::event_log::Detail;
 use crate::session_store::Ask;
 use crate::session_store::Assignment;
@@ -22,6 +23,7 @@ use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
 use crate::session_store::StoredImage;
 use crate::session_store::StoredSession;
+use crate::session_store::StoredWorktree;
 use crate::session_store::Watcher;
 use crate::settings::HostSettings;
 use crate::socket::Snapshot;
@@ -98,6 +100,9 @@ pub(super) struct SessionRecord {
 
 	/// Held while the agent gets the reports that wait, also while it starts for them.
 	pub waking: tokio::sync::Mutex<()>,
+
+	/// The worktree that is being made.
+	pub making: Making,
 }
 
 struct RecordState {
@@ -525,6 +530,19 @@ impl SessionRecord {
 		self.show_error(&mut self.lock(), error);
 	}
 
+	/// Shows the worktrees of the session. Publishes nothing when they do not change.
+	pub(super) fn set_worktrees(&self, worktrees: &[StoredWorktree]) {
+		let worktrees: Vec<_> = worktrees.iter().map(|stored| return stored.worktree.clone()).collect();
+		let mut state = self.lock();
+
+		if state.cache.details().worktrees != worktrees {
+			state.cache.publish(&Update::SessionDetails(SessionDetailsUpdate {
+				worktrees: Some(worktrees),
+				..self.changed_details()
+			}));
+		}
+	}
+
 	/// Checks that `value` fits the configuration option `option` that the
 	/// driver gave last.
 	pub(super) fn check_configuration(
@@ -733,6 +751,7 @@ impl SessionRecord {
 			}),
 			starting: tokio::sync::Mutex::new(()),
 			waking: tokio::sync::Mutex::new(()),
+			making: Making::default(),
 		};
 	}
 

@@ -66,8 +66,8 @@ impl SessionStore {
 		return Ok(projects);
 	}
 
-	/// The folders in which a person works with agents: those of the projects and
-	/// those of the sessions, each once.
+	/// The folders in which a person works with agents: those of the projects, those of the
+	/// sessions and those of their worktrees, each once.
 	///
 	/// # Errors
 	///
@@ -76,7 +76,10 @@ impl SessionStore {
 		let connection = self.lock();
 
 		let folders = connection
-			.prepare_cached("SELECT folder FROM projects UNION SELECT folder FROM sessions")?
+			.prepare_cached(
+				"SELECT folder FROM projects UNION SELECT folder FROM sessions
+				UNION SELECT CAST(folder AS BLOB) FROM worktrees WHERE session IN (SELECT identifier FROM sessions)",
+			)?
 			.query_map([], |row| {
 				let folder: Vec<u8> = row.get("folder")?;
 

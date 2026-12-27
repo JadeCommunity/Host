@@ -47,6 +47,11 @@ impl Starts {
 		return Ok(Start { starts: self });
 	}
 
+	/// Whether the host takes no more requests, because it stops.
+	pub(super) fn is_closed(&self) -> bool {
+		return self.lock().closed;
+	}
+
 	/// How many requests run.
 	pub(super) fn running(&self) -> u64 {
 		return self.lock().running;

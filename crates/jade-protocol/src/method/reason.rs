@@ -17,6 +17,7 @@ use crate::ProjectIdentifier;
 use crate::QuestionIdentifier;
 use crate::QuestionStatus;
 use crate::SessionIdentifier;
+use crate::WorktreeProblem;
 use crate::error_code;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -153,6 +154,35 @@ pub struct CommandInvalid {}
 
 impl CommandInvalid {
 	pub const CODE: i64 = error_code::COMMAND_INVALID;
+}
+
+/// A new session cannot have a worktree that a client chose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the session cannot have the worktree for {folder}: {problem}")]
+pub struct WorktreeNotPossible {
+	/// The `repository` or the `folder` of the choice, as the client wrote it. Empty for a
+	/// choice that the host does not know.
+	pub folder: String,
+
+	pub problem: WorktreeProblem,
+}
+
+impl WorktreeNotPossible {
+	pub const CODE: i64 = error_code::WORKTREE_NOT_POSSIBLE;
+}
+
+/// The session has no worktree in the folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the session {session} has no worktree in {folder}")]
+pub struct WorktreeNotFound {
+	pub session: SessionIdentifier,
+	pub folder: String,
+}
+
+impl WorktreeNotFound {
+	pub const CODE: i64 = error_code::WORKTREE_NOT_FOUND;
 }
 
 /// No plugin declares an agent with the identifier.

@@ -60,6 +60,7 @@ fn the_schema_names_every_method_and_every_type() -> Result<(), serde_json::Erro
 		"session/close",
 		"session/prompt",
 		"session/read_image",
+		"session/read_worktree_output",
 		"session/cancel",
 		"session/cancel_started",
 		"session/set_config_option",

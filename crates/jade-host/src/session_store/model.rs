@@ -470,6 +470,10 @@ pub fn apply_details(details: &mut Session, update: &SessionDetailsUpdate) {
 		details.woken_too_often = woken_too_often;
 	}
 
+	if let Some(worktrees) = &update.worktrees {
+		details.worktrees.clone_from(worktrees);
+	}
+
 	if let Some(error) = &update.error {
 		details.error.clone_from(error);
 	}

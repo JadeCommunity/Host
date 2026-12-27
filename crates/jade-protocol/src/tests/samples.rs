@@ -39,6 +39,7 @@ use crate::DiffIdentifier;
 use crate::DiffUpdate;
 use crate::DismissedAnswer;
 use crate::EndedTurn;
+use crate::ExistingWorktree;
 use crate::FileChange;
 use crate::Icon;
 use crate::ImageContent;
@@ -53,6 +54,7 @@ use crate::MessageIdentifier;
 use crate::MessageRole;
 use crate::MessageSender;
 use crate::MessageUpdate;
+use crate::NewWorktree;
 use crate::NumberSettingControl;
 use crate::NumberSettingValue;
 use crate::PermissionContent;
@@ -106,6 +108,7 @@ use crate::SessionMarks;
 use crate::SessionRemoved;
 use crate::SessionSnapshot;
 use crate::SessionState;
+use crate::SessionWorktree;
 use crate::Setting;
 use crate::SettingChoice;
 use crate::SettingControl;
@@ -148,6 +151,8 @@ use crate::VariablesSettingValue;
 use crate::View;
 use crate::ViewKind;
 use crate::ViewsSnapshot;
+use crate::WorktreeChoice;
+use crate::WorktreeState;
 use serde_json::Map;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -317,7 +322,38 @@ pub fn session() -> Session {
 		updated_at: Timestamp(1_797_552_060_000),
 		lines_added: 86,
 		lines_removed: 40,
+		worktrees: session_worktrees(),
 	};
+}
+
+/// A worktree of each state, and one that Jade did not make.
+pub fn session_worktrees() -> Vec<SessionWorktree> {
+	let worktree = |repository: &str, state: WorktreeState| {
+		return SessionWorktree {
+			repository: format!("/work/{repository}"),
+			folder: format!("/work/Worktrees/{repository}/fix"),
+			branch: Some("fix".to_owned()),
+			made_by_jade: true,
+			state,
+			incomplete: false,
+		};
+	};
+
+	return vec![
+		worktree("host", WorktreeState::Making),
+		SessionWorktree { incomplete: true, ..worktree("plugins", WorktreeState::Ready) },
+		worktree("application", WorktreeState::Failed),
+		SessionWorktree { branch: None, made_by_jade: false, ..worktree("nix", WorktreeState::Ready) },
+		worktree("database", WorktreeState::Unknown("leaving".to_owned())),
+	];
+}
+
+pub fn worktree_choices() -> Vec<WorktreeChoice> {
+	return vec![
+		WorktreeChoice::New(NewWorktree { repository: "/work/host".to_owned(), branch: "fix".to_owned() }),
+		WorktreeChoice::Existing(ExistingWorktree { folder: "/work/Worktrees/nix/fix".to_owned() }),
+		WorktreeChoice::Unknown(unknown_variant("copy")),
+	];
 }
 
 pub fn session_error() -> SessionError {
@@ -350,6 +386,7 @@ pub fn sessions() -> Vec<Session> {
 				queue_paused: false,
 				woken_too_often: false,
 				error: None,
+				worktrees: Vec::new(),
 				..session()
 			};
 		})
@@ -974,6 +1011,7 @@ fn session_details_updates() -> Vec<Update> {
 			updated_at: Some(Timestamp(1_797_552_120_000)),
 			lines_added: Some(90),
 			lines_removed: Some(41),
+			worktrees: Some(session_worktrees()),
 		}),
 		Update::SessionDetails(SessionDetailsUpdate {
 			session: session(),
@@ -988,6 +1026,7 @@ fn session_details_updates() -> Vec<Update> {
 			updated_at: None,
 			lines_added: None,
 			lines_removed: None,
+			worktrees: None,
 		}),
 		Update::SessionDetails(SessionDetailsUpdate {
 			session: session(),
@@ -1002,6 +1041,7 @@ fn session_details_updates() -> Vec<Update> {
 			updated_at: None,
 			lines_added: None,
 			lines_removed: None,
+			worktrees: None,
 		}),
 	];
 }

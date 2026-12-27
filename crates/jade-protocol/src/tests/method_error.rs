@@ -44,11 +44,13 @@ use crate::SessionDeleteError;
 use crate::SessionOpenError;
 use crate::SessionPromptError;
 use crate::SessionReadImageError;
+use crate::SessionReadWorktreeOutputError;
 use crate::SessionSetConfigurationOptionError;
 use crate::SessionSettleError;
 use crate::SettingSetError;
 use crate::SubscribeError;
 use crate::VersionRange;
+use crate::WorktreeProblem;
 use crate::error_code;
 use crate::method::MethodError;
 use crate::method::reason;
@@ -185,6 +187,9 @@ fn every_error_of_the_project_methods_comes_back_the_same() -> TestResult {
 fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() -> TestResult {
 	let agent_not_found = reason::AgentNotFound { agent: AgentIdentifier::new("pi") };
 
+	let worktree_not_possible =
+		reason::WorktreeNotPossible { folder: "/work/jade".to_owned(), problem: WorktreeProblem::BranchInUse };
+
 	assert_errors_round_trip(vec![
 		(SessionCreateError::from(project_not_found()), error_code::PROJECT_NOT_FOUND, "projectNotFound"),
 		(SessionCreateError::from(folder_missing()), error_code::PROJECT_FOLDER_MISSING, "projectFolderMissing"),
@@ -192,6 +197,7 @@ fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() 
 		(SessionCreateError::from(not_ready()), error_code::AGENT_NOT_READY, "agentNotReady"),
 		(SessionCreateError::from(model_not_offered()), error_code::MODEL_NOT_OFFERED, "modelNotOffered"),
 		(SessionCreateError::from(mode_not_offered()), error_code::MODE_NOT_OFFERED, "modeNotOffered"),
+		(SessionCreateError::from(worktree_not_possible), error_code::WORKTREE_NOT_POSSIBLE, "worktreeNotPossible"),
 		(SessionCreateError::from(reason::HostStopping {}), error_code::HOST_STOPPING, "hostStopping"),
 	])?;
 
@@ -315,6 +321,16 @@ fn every_error_of_an_image_comes_back_the_same() -> TestResult {
 	assert_errors_round_trip(vec![
 		(SessionReadImageError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
 		(SessionReadImageError::from(not_found), error_code::IMAGE_NOT_FOUND, "imageNotFound"),
+	])?;
+
+	let no_worktree = reason::WorktreeNotFound {
+		session: samples::session_identifier(),
+		folder: "/work/Worktrees/jade/x".to_owned(),
+	};
+
+	assert_errors_round_trip(vec![
+		(SessionReadWorktreeOutputError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(SessionReadWorktreeOutputError::from(no_worktree), error_code::WORKTREE_NOT_FOUND, "worktreeNotFound"),
 	])?;
 
 	return Ok(());

@@ -26,4 +26,5 @@ mod turn_time;
 mod turns;
 mod unreadable;
 mod without_project;
+mod worktrees;
 mod write_ahead_log;

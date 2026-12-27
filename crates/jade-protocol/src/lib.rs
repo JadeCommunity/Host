@@ -113,6 +113,8 @@ pub use self::method::SessionPromptParameters;
 pub use self::method::SessionPromptResult;
 pub use self::method::SessionReadImageError;
 pub use self::method::SessionReadImageParameters;
+pub use self::method::SessionReadWorktreeOutputError;
+pub use self::method::SessionReadWorktreeOutputParameters;
 pub use self::method::SessionSecret;
 pub use self::method::SessionSetConfigurationOptionError;
 pub use self::method::SessionSetConfigurationOptionParameters;

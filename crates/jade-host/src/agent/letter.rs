@@ -347,6 +347,7 @@ mod tests {
 			updated_at: Timestamp(0),
 			lines_added: 0,
 			lines_removed: 0,
+			worktrees: Vec::new(),
 		};
 	}
 

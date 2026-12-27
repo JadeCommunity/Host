@@ -44,6 +44,7 @@ pub use self::projects::StoredProject;
 pub(crate) use self::requests::Ask;
 pub(crate) use self::requests::Requests;
 pub use self::settings::StoredSettings;
+pub use self::worktrees::StoredWorktree;
 
 mod assignments;
 mod backup;
@@ -59,6 +60,7 @@ mod projects;
 mod queue;
 mod requests;
 mod settings;
+mod worktrees;
 mod writes;
 
 #[cfg(test)]

@@ -129,6 +129,7 @@ impl Sessions {
 			plugin,
 			folder: Some(caller.folder().to_path_buf()),
 			pick,
+			worktrees: Vec::new(),
 		};
 
 		let record = self.add_session(session, Some(&caller)).await;

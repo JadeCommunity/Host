@@ -65,6 +65,7 @@ use crate::SessionParameters;
 use crate::SessionPromptParameters;
 use crate::SessionPromptResult;
 use crate::SessionReadImageParameters;
+use crate::SessionReadWorktreeOutputParameters;
 use crate::SessionSetConfigurationOptionParameters;
 use crate::SessionState;
 use crate::SettingControl;
@@ -80,6 +81,10 @@ use crate::ToolCallStatus;
 use crate::TranscriptEntry;
 use crate::TurnState;
 use crate::Update;
+use crate::WorktreeChoice;
+use crate::WorktreeOutput;
+use crate::WorktreeProblem;
+use crate::WorktreeState;
 use crate::method::Empty;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -173,6 +178,7 @@ fn the_samples_hold_every_variant_of_every_union() {
 
 	assert_covers(settings.iter().map(|setting| setting.control.tag()), SettingControl::KNOWN);
 	assert_covers(samples::setting_values().iter().map(SettingValue::tag), SettingValue::KNOWN);
+	assert_covers(samples::worktree_choices().iter().map(WorktreeChoice::tag), WorktreeChoice::KNOWN);
 }
 
 #[test]
@@ -215,6 +221,10 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 	let settings = samples::plugin_settings().settings;
 
 	assert_covers(settings.iter().map(|setting| setting.source.as_str()), SettingSource::KNOWN);
+
+	let worktrees = samples::session_worktrees();
+
+	assert_covers(worktrees.iter().map(|worktree| worktree.state.as_str()), WorktreeState::KNOWN);
 }
 
 #[test]
@@ -238,6 +248,8 @@ fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 	assert_string_enum_round_trip::<ToolCallCategory>(ToolCallCategory::KNOWN)?;
 	assert_string_enum_round_trip::<ToolCallStatus>(ToolCallStatus::KNOWN)?;
 	assert_string_enum_round_trip::<TurnState>(TurnState::KNOWN)?;
+	assert_string_enum_round_trip::<WorktreeProblem>(WorktreeProblem::KNOWN)?;
+	assert_string_enum_round_trip::<WorktreeState>(WorktreeState::KNOWN)?;
 
 	return Ok(());
 }
@@ -289,6 +301,7 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 				agent: AgentIdentifier::new("pi"),
 				model: model.clone(),
 				mode: model.as_ref().map(|_| return "plan".to_owned()),
+				worktrees: Vec::new(),
 			})?;
 		}
 	}
@@ -380,6 +393,30 @@ fn the_parameters_and_results_of_the_project_methods_come_back_the_same() -> Tes
 
 	assert_round_trip(&ProjectRemoveParameters { project })?;
 	assert_round_trip(&samples::project())?;
+
+	return Ok(());
+}
+
+#[test]
+fn the_parameters_and_results_about_worktrees_come_back_the_same() -> TestResult {
+	for worktrees in [Vec::new(), samples::worktree_choices()] {
+		assert_round_trip(&SessionCreateParameters {
+			project: Some(samples::project().identifier),
+			agent: AgentIdentifier::new("pi"),
+			model: None,
+			mode: None,
+			worktrees,
+		})?;
+	}
+
+	assert_round_trip(&SessionReadWorktreeOutputParameters {
+		session: samples::session_identifier(),
+		folder: "/work/Worktrees/host/fix".to_owned(),
+	})?;
+
+	for truncated in [false, true] {
+		assert_round_trip(&WorktreeOutput { text: "Preparing worktree\n".to_owned(), truncated })?;
+	}
 
 	return Ok(());
 }

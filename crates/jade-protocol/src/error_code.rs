@@ -180,3 +180,9 @@ pub const VIEW_FAILED: i64 = -32053;
 
 /// A command of a project is one that no shell can get.
 pub const COMMAND_INVALID: i64 = -32055;
+
+/// A new session cannot have a worktree that a client chose.
+pub const WORKTREE_NOT_POSSIBLE: i64 = -32056;
+
+/// The session has no worktree in the folder.
+pub const WORKTREE_NOT_FOUND: i64 = -32057;

@@ -32,6 +32,7 @@ use jade_protocol::method::SessionList;
 use jade_protocol::method::SessionOpen;
 use jade_protocol::method::SessionPrompt;
 use jade_protocol::method::SessionReadImage;
+use jade_protocol::method::SessionReadWorktreeOutput;
 use jade_protocol::method::SessionSetConfigurationOption;
 use jade_protocol::method::SessionSettle;
 
@@ -76,6 +77,10 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 
 	let router = add_method::<SessionReadImage, _, _, _, _>(router, sessions, |sessions, parameters| {
 		return async move { return sessions.read_image(&parameters) };
+	});
+
+	let router = add_method::<SessionReadWorktreeOutput, _, _, _, _>(router, sessions, |sessions, parameters| {
+		return async move { return sessions.read_worktree_output(&parameters) };
 	});
 
 	let router = add_method::<SessionCancel, _, _, _, _>(router, sessions, |sessions, parameters| {
