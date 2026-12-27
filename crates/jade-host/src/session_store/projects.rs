@@ -54,6 +54,29 @@ impl SessionStore {
 		return Ok(projects);
 	}
 
+	/// The folders in which a person works with agents: those of the projects and
+	/// those of the sessions, each once.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be read.
+	pub fn folders(&self) -> Result<Vec<PathBuf>, StoreError> {
+		let connection = self.lock();
+
+		let folders = connection
+			.prepare_cached("SELECT folder FROM projects UNION SELECT folder FROM sessions")?
+			.query_map([], |row| {
+				let folder: Vec<u8> = row.get("folder")?;
+
+				return Ok(PathBuf::from(OsStr::from_bytes(&folder)));
+			})?
+			.collect::<Result<_, _>>()?;
+
+		drop(connection);
+
+		return Ok(folders);
+	}
+
 	/// The project with this identifier.
 	///
 	/// # Errors
