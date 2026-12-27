@@ -7,6 +7,9 @@ use crate::agent::Sessions;
 use crate::agent::add_session_methods;
 use crate::agent_status::AgentStatuses;
 use crate::agent_status::add_agent_methods;
+use crate::changes::Changes;
+use crate::changes::ChangesOptions;
+use crate::changes::add_changes_methods;
 use crate::configuration::Configuration;
 use crate::configuration::SessionsConfiguration;
 use crate::environment::HostEnvironment;
@@ -152,6 +155,16 @@ impl Fixture {
 
 	pub fn with_options(script: &Value, options: SessionOptions) -> Self {
 		return build_fixture(script, options, DEFAULT_LISTING_LIMIT, PluginLimits::default(), None, &Code::Component);
+	}
+
+	/// Adds a plugin with a `server.js` to the host, which starts again with it.
+	pub async fn add_plugin(&mut self, identifier: &str, manifest: &str, server: &str) {
+		let folder = self.directory.path().join("plugins").join(identifier);
+
+		fs::create_dir_all(&folder).expect("the plugin folder");
+		fs::write(folder.join("plugin.toml"), manifest).expect("the manifest");
+		fs::write(folder.join("server.js"), server).expect("the server");
+		self.restart().await;
 	}
 
 	/// A fixture whose listings of the models stop after `limit`.
@@ -392,7 +405,11 @@ fn serve(
 ) -> Served {
 	let environment = environment_with_folder(&root.join(BIN));
 
-	let plugin_options = PluginOptions::new(limits, environment.clone()).with_runner(runner_component());
+	let folders = PROJECTS.map(|project| return root.join(project));
+
+	let plugin_options = PluginOptions::new(limits, environment.clone())
+		.with_runner(runner_component())
+		.with_program_folders(move || return folders.to_vec());
 
 	let mut plugins = PluginHost::load_with_defaults(&[], Some(&root.join("plugins")), plugin_options)
 		.expect("the plugin host loads");
@@ -454,19 +471,23 @@ fn serve(
 		Arc::clone(&plugins),
 		configuration.plugins.clone(),
 		Arc::clone(&settings),
-		store,
+		Arc::clone(&store),
 		statuses.clone(),
 	);
+
+	let changes = Changes::new(Arc::clone(&plugins), sessions.clone(), store, changes_options());
 
 	let switches = Arc::new(PluginSwitches {
 		plugins: Arc::clone(&plugins),
 		settings: Arc::clone(&all_settings),
 		sessions: sessions.clone(),
 		statuses: statuses.clone(),
+		changes: changes.clone(),
 		changing: Mutex::default(),
 	});
 
-	let router = add_setting_methods(add_plugin_methods(Router::new(), &switches), &all_settings);
+	let router = add_changes_methods(Router::new(), &changes);
+	let router = add_setting_methods(add_plugin_methods(router, &switches), &all_settings);
 	let router = add_session_methods(add_agent_methods(router, &statuses), &sessions);
 	let server = Server::new(add_project_methods(router, &projects, &sessions));
 
@@ -475,6 +496,15 @@ fn serve(
 	});
 
 	return Served { plugins, sessions, statuses, settings, socket, server };
+}
+
+/// Short times, so that no test waits for seconds.
+fn changes_options() -> ChangesOptions {
+	return ChangesOptions {
+		answer_limit: Duration::from_secs(3),
+		edit_moment: Duration::from_millis(200),
+		look_interval: Duration::from_millis(400),
+	};
 }
 
 fn manifest(agent: &Path, script: &Path, extra_agent: Option<&str>) -> String {

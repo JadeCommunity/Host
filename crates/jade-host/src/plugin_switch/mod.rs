@@ -8,6 +8,7 @@
 
 use crate::agent::Sessions;
 use crate::agent_status::AgentStatuses;
+use crate::changes::Changes;
 use crate::plugin::PluginHost;
 use crate::session_store::RequestFailure;
 use crate::settings::AllSettings;
@@ -33,6 +34,7 @@ pub struct PluginSwitches {
 	pub settings: Arc<AllSettings>,
 	pub sessions: Sessions,
 	pub statuses: AgentStatuses,
+	pub changes: Changes,
 
 	/// Held until a plugin is as somebody asked, so that turning it on waits until all of
 	/// it ended, and of two clients the second finds what the first one did.
@@ -80,6 +82,7 @@ impl PluginSwitches {
 		}
 
 		if enabled {
+			self.changes.plugin_on(identifier.as_str());
 			self.statuses.refresh_plugin(identifier.as_str()).await;
 
 			return Ok(settings);
@@ -87,6 +90,7 @@ impl PluginSwitches {
 
 		// First, so that every client sees at once that the sessions take nothing more.
 		self.statuses.plugin_off(identifier.as_str());
+		self.changes.plugin_off(identifier.as_str());
 		self.sessions.end_plugin(identifier.as_str()).await;
 		plugin.unload().await;
 

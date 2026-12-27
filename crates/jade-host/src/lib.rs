@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod agent_status;
+pub mod changes;
 pub mod configuration;
 pub mod environment;
 pub mod event_log;

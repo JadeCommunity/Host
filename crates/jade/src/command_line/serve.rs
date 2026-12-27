@@ -10,6 +10,9 @@ use jade_host::agent::Sessions;
 use jade_host::agent::add_session_methods;
 use jade_host::agent_status::AgentStatuses;
 use jade_host::agent_status::add_agent_methods;
+use jade_host::changes::Changes;
+use jade_host::changes::ChangesOptions;
+use jade_host::changes::add_changes_methods;
 use jade_host::configuration::Configuration;
 use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
@@ -151,6 +154,9 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 		// The listings of the models go on in the background.
 		let listing = ListingOptions::new(state.listing());
 		let statuses = AgentStatuses::detect(Arc::clone(&plugins), Arc::clone(&environment), listing).await;
+		let changes =
+			Changes::new(Arc::clone(&plugins), sessions.clone(), Arc::clone(&store), ChangesOptions::default());
+
 		let settings = AllSettings::new(Arc::clone(&plugins), file_settings, host_settings, store, statuses.clone());
 
 		let work = sessions.clone();
@@ -161,10 +167,12 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 			settings: Arc::clone(&settings),
 			sessions: sessions.clone(),
 			statuses: statuses.clone(),
+			changes: changes.clone(),
 			changing: Mutex::default(),
 		});
 
 		let router = add_plugin_methods(add_agent_methods(router, &statuses), &switches);
+		let router = add_changes_methods(router, &changes);
 
 		later.serve(add_setting_methods(router, &settings));
 		// Without it the host runs, and no agent starts another.
