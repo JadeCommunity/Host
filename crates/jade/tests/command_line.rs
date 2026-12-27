@@ -665,6 +665,51 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 	assert_eq!(snapshot.turn, Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) });
 }
 
+/// Both default plugins go off while an agent of one works, and stay so in the next
+/// host.
+#[test]
+fn command_line_default_plugins_that_are_off_run_nothing_also_after_a_restart() {
+	let sandbox = Sandbox::new();
+	let process_file = install_fake_pi(&sandbox);
+	let folder = sandbox.directory.path().join("project");
+	let runtime = Runtime::new().expect("a Tokio runtime");
+
+	fs::create_dir_all(&folder).expect("the folder of the project");
+
+	let host = sandbox.start_host();
+
+	runtime.block_on(async {
+		timeout(LIMIT, start_a_turn(&sandbox, &folder))
+			.await
+			.expect("the turn starts in time");
+	});
+
+	let agent = agent_process(&process_file);
+
+	runtime.block_on(async {
+		let mut client = Client::connect(&sandbox.socket(), "test").await;
+
+		for plugin in ["claude-code", "pi"] {
+			let parameters = json!({ "plugin": plugin, "enabled": false, "endsWork": true });
+
+			timeout(LIMIT, client.call("plugin/switch", parameters))
+				.await
+				.expect("the plugin goes off in time");
+		}
+	});
+
+	assert_gone(agent);
+	drop(host);
+
+	let _host = sandbox.start_host();
+	let output = sandbox.run("status");
+	let report = text(&output.stdout);
+	let off = report.lines().filter(|line| return line.ends_with(" (off)")).count();
+
+	assert_eq!(off, 2, "{report}");
+	assert!(report.contains("Plugins not loaded:\n  none"), "one that is off did not fail: {report}");
+}
+
 /// The host is killed while the agent works through a queue, at another moment
 /// in each round. In the end the agent got every prompt once, except at most one
 /// for each kill: a prompt whose turn had started is in the transcript, and the
