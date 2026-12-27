@@ -2193,6 +2193,19 @@
 			],
 			"type": "object"
 		},
+		"ExistingWorktree": {
+			"description": "A worktree that is there already.",
+			"properties": {
+				"folder": {
+					"description": "The absolute path of the worktree, which is not the first folder of its repository.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"folder"
+			],
+			"type": "object"
+		},
 		"FailedPlugin": {
 			"description": "A plugin that the host did not load (T-0008).",
 			"properties": {
@@ -2960,6 +2973,24 @@
 		},
 		"NameEmpty": {
 			"description": "A name was empty, or only white space.",
+			"type": "object"
+		},
+		"NewWorktree": {
+			"description": "A worktree that Jade makes, at `Worktrees/<repository>/<branch>` beside the first\nfolder of the repository.",
+			"properties": {
+				"branch": {
+					"description": "The name of the branch. One that exists goes on in the worktree. Otherwise it\nstarts where the first folder of the repository is now.",
+					"type": "string"
+				},
+				"repository": {
+					"description": "The absolute path of the repository: the folder of the project or one around it, or\na repository inside of it.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"repository",
+				"branch"
+			],
 			"type": "object"
 		},
 		"NoCommonVersion": {
@@ -5804,6 +5835,13 @@
 					"default": false,
 					"description": "Whether the queue is paused because other sessions woke the agent too often\nin a row, the pause `wokenTooOften` (T-0200). Only the person lets it go on.",
 					"type": "boolean"
+				},
+				"worktrees": {
+					"description": "The worktrees that the session got when it started, at most one of each\nrepository (T-0248). Empty, it works in the folder of its project.",
+					"items": {
+						"$ref": "#/$defs/SessionWorktree"
+					},
+					"type": "array"
 				}
 			},
 			"required": [
@@ -5983,6 +6021,19 @@
 					"type": "object"
 				},
 				{
+					"$ref": "#/$defs/WorktreeNotPossible",
+					"properties": {
+						"reason": {
+							"const": "worktreeNotPossible",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
 					"$ref": "#/$defs/HostStopping",
 					"properties": {
 						"reason": {
@@ -6031,6 +6082,13 @@
 						}
 					],
 					"description": "The project whose folder the agent runs in. Left out, the session has\nno project: the agent runs in a new empty folder on the host, which no\nother session uses (D-0143). The host never deletes that folder."
+				},
+				"worktrees": {
+					"description": "The worktrees in which the session works, at most one of each repository of its\nproject. Empty, it works in the folder of the project.",
+					"items": {
+						"$ref": "#/$defs/WorktreeChoice"
+					},
+					"type": "array"
 				}
 			},
 			"required": [
@@ -6181,6 +6239,16 @@
 				"wokenTooOften": {
 					"type": [
 						"boolean",
+						"null"
+					]
+				},
+				"worktrees": {
+					"description": "All the worktrees of the session, when one changed.",
+					"items": {
+						"$ref": "#/$defs/SessionWorktree"
+					},
+					"type": [
+						"array",
 						"null"
 					]
 				}
@@ -6601,6 +6669,54 @@
 			],
 			"type": "object"
 		},
+		"SessionReadWorktreeOutputError": {
+			"description": "The errors of `session/read_worktree_output`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/WorktreeNotFound",
+					"properties": {
+						"reason": {
+							"const": "worktreeNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"SessionReadWorktreeOutputParameters": {
+			"description": "The parameters of `session/read_worktree_output`.",
+			"properties": {
+				"folder": {
+					"description": "The `folder` of one of the worktrees of the session.",
+					"type": "string"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"folder"
+			],
+			"type": "object"
+		},
 		"SessionRemoved": {
 			"description": "The update of kind `index/sessionRemoved`: a session left the index, as when it\nwas deleted. That of kind `started/sessionRemoved` says that one settled.",
 			"properties": {
@@ -6889,6 +7005,44 @@
 				}
 			],
 			"description": "Where a session is, as the sidebar groups sessions (D-0069)."
+		},
+		"SessionWorktree": {
+			"description": "A worktree in which a session works.\n\nThe agent runs inside of the worktree of the repository that has the folder of the\nproject. With worktrees of other repositories it stays in the folder of the project,\nand the first prompt that it gets names them.",
+			"properties": {
+				"branch": {
+					"description": "The branch of the worktree. Left out, it had none when the session took it.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"folder": {
+					"description": "The absolute path of the worktree.",
+					"type": "string"
+				},
+				"incomplete": {
+					"description": "Whether what prepares the worktree may not have finished: its command failed or was\ninterrupted after it had made the worktree, and the session took what was there. The\nagent hears of it too.",
+					"type": "boolean"
+				},
+				"madeByJade": {
+					"description": "Whether Jade makes the worktree. Otherwise it was there before the session.",
+					"type": "boolean"
+				},
+				"repository": {
+					"description": "The first folder of the repository, from which its worktrees come.",
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/WorktreeState"
+				}
+			},
+			"required": [
+				"repository",
+				"folder",
+				"madeByJade",
+				"state"
+			],
+			"type": "object"
 		},
 		"SessionsWorking": {
 			"description": "Sessions have work that ends with the host, so the host goes on (T-0158).",
@@ -9590,6 +9744,218 @@
 				"marks"
 			],
 			"type": "object"
+		},
+		"WorktreeChoice": {
+			"description": "Where a new session works in one repository of its project, when that is not the folder of the project itself (D-0175).",
+			"oneOf": [
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/NewWorktree"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "new"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A worktree that Jade makes for the session."
+				},
+				{
+					"allOf": [
+						{
+							"$ref": "#/$defs/ExistingWorktree"
+						},
+						{
+							"properties": {
+								"type": {
+									"const": "existing"
+								}
+							},
+							"required": [
+								"type"
+							],
+							"type": "object"
+						}
+					],
+					"description": "A worktree that is there already. Jade never takes it away."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"properties": {
+						"type": {
+							"not": {
+								"enum": [
+									"new",
+									"existing"
+								]
+							},
+							"type": "string"
+						}
+					},
+					"required": [
+						"type"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"WorktreeNotFound": {
+			"description": "The session has no worktree in the folder.",
+			"properties": {
+				"folder": {
+					"type": "string"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"folder"
+			],
+			"type": "object"
+		},
+		"WorktreeNotPossible": {
+			"description": "A new session cannot have a worktree that a client chose.",
+			"properties": {
+				"folder": {
+					"description": "The `repository` or the `folder` of the choice, as the client wrote it. Empty for a\nchoice that the host does not know.",
+					"type": "string"
+				},
+				"problem": {
+					"$ref": "#/$defs/WorktreeProblem"
+				}
+			},
+			"required": [
+				"folder",
+				"problem"
+			],
+			"type": "object"
+		},
+		"WorktreeOutput": {
+			"description": "What the command of a worktree printed, on both of its streams, in order.",
+			"properties": {
+				"text": {
+					"description": "The end of it, with at most [`WORKTREE_OUTPUT_LIMIT`] bytes. Bytes that are no text\nare replaced.",
+					"type": "string"
+				},
+				"truncated": {
+					"description": "Whether something came before the text.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"text"
+			],
+			"type": "object"
+		},
+		"WorktreeProblem": {
+			"anyOf": [
+				{
+					"const": "noProject",
+					"description": "The session has no project."
+				},
+				{
+					"const": "gitMissing",
+					"description": "The host does not find git."
+				},
+				{
+					"const": "notARepository",
+					"description": "The folder is not the top folder of a repository."
+				},
+				{
+					"const": "submodule",
+					"description": "The repository is a submodule, whose worktrees git keeps in another one."
+				},
+				{
+					"const": "outsideProject",
+					"description": "The repository does not have the folder of the project and is not inside of it."
+				},
+				{
+					"const": "repositoryRepeated",
+					"description": "Another choice has the same repository."
+				},
+				{
+					"const": "noCommit",
+					"description": "The repository has no commit from which a branch can start."
+				},
+				{
+					"const": "branchInvalid",
+					"description": "Git takes no branch of this name."
+				},
+				{
+					"const": "branchInUse",
+					"description": "Another folder has the branch, which git allows once."
+				},
+				{
+					"const": "placeTaken",
+					"description": "Something else is where the worktree would go."
+				},
+				{
+					"const": "notAWorktree",
+					"description": "The folder is not a worktree, or it is the first folder of its repository."
+				},
+				{
+					"const": "choiceUnknown",
+					"description": "This host does not know the kind of the choice."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"noProject",
+							"gitMissing",
+							"notARepository",
+							"submodule",
+							"outsideProject",
+							"repositoryRepeated",
+							"noCommit",
+							"branchInvalid",
+							"branchInUse",
+							"placeTaken",
+							"notAWorktree",
+							"choiceUnknown"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "Why a session cannot start with a worktree that a client chose."
+		},
+		"WorktreeState": {
+			"anyOf": [
+				{
+					"const": "making",
+					"description": "Its command runs, or is about to. A prompt waits for it."
+				},
+				{
+					"const": "ready",
+					"description": "The session can work in it."
+				},
+				{
+					"const": "failed",
+					"description": "It could not be made, and the error of the session says why. The next prompt tries again."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"making",
+							"ready",
+							"failed"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "How far a worktree of a session is."
 		}
 	},
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10042,6 +10408,18 @@
 			},
 			"result": {
 				"$ref": "#/$defs/PromptImage"
+			}
+		},
+		"session/read_worktree_output": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/SessionReadWorktreeOutputError"
+			},
+			"params": {
+				"$ref": "#/$defs/SessionReadWorktreeOutputParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/WorktreeOutput"
 			}
 		},
 		"session/set_config_option": {

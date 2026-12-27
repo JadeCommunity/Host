@@ -37,8 +37,13 @@ async fn loading_shows_the_sessions_and_holds_only_what_starts_an_agent() {
 	let settings = HostSettings::new(&SessionsConfiguration::default(), &BTreeMap::new());
 	let sessions = Sessions::load(folders, SessionOptions::default(), settings, store).expect("the sessions load");
 
-	let parameters =
-		SessionCreateParameters { project: None, agent: AgentIdentifier::new(AGENT), model: None, mode: None };
+	let parameters = SessionCreateParameters {
+		project: None,
+		agent: AgentIdentifier::new(AGENT),
+		model: None,
+		mode: None,
+		worktrees: Vec::new(),
+	};
 
 	let mut creating = pin!(sessions.create(&parameters));
 

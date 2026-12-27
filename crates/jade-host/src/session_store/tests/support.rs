@@ -196,7 +196,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What takes each migration back that added something, the newest first, with the
 /// version that it made.
-const UNDONE_MIGRATIONS: [(i64, &str); 13] = [
+const UNDONE_MIGRATIONS: [(i64, &str); 14] = [
+	(17, "DROP TABLE worktrees;"),
 	(
 		16,
 		"ALTER TABLE projects DROP COLUMN new_worktree;
@@ -270,6 +271,7 @@ pub fn details(identifier: &str) -> Session {
 		updated_at: Timestamp(1),
 		lines_added: 0,
 		lines_removed: 0,
+		worktrees: Vec::new(),
 	};
 }
 

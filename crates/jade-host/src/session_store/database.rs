@@ -20,6 +20,9 @@ use super::queue::SavedQueue;
 use super::queue::decode_prompt;
 use super::queue::read_queue;
 use super::requests::Ask;
+use super::worktrees::WORKTREES_SCHEMA;
+use super::worktrees::insert_worktrees;
+use super::worktrees::read_worktrees;
 use super::writes::DELETE_UPDATES;
 use super::writes::Families;
 use super::writes::INSERT_UPDATE;
@@ -39,6 +42,7 @@ use jade_protocol::QueuedPrompt;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionState;
+use jade_protocol::SessionWorktree;
 use jade_protocol::StopReason;
 use jade_protocol::Timestamp;
 use jade_protocol::TranscriptEntry;
@@ -72,7 +76,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
 /// all of them. They are one transaction, so a database has the version of the
 /// host before or that of this one, and none in between.
-const MIGRATIONS: [&str; 16] = [
+const MIGRATIONS: [&str; 17] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -89,6 +93,7 @@ const MIGRATIONS: [&str; 16] = [
 	TURN_MARKS_REMOVAL,
 	PICK_MIGRATION,
 	PROJECT_WORKTREES_MIGRATION,
+	WORKTREES_SCHEMA,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -487,6 +492,7 @@ impl SessionStore {
 		let connection = self.lock();
 
 		let mut assignments = read_assignments(&connection)?;
+		let mut worktrees = read_worktrees(&connection)?;
 
 		let sessions: Vec<StoredSession> = connection
 			.prepare(
@@ -512,7 +518,7 @@ impl SessionStore {
 				FROM sessions
 				ORDER BY created_at, identifier",
 			)?
-			.query_and_then([], |row| return read_session(row, &mut assignments))?
+			.query_and_then([], |row| return read_session(row, &mut assignments, &mut worktrees))?
 			.collect::<Result<_, _>>()?;
 
 		drop(connection);
@@ -584,6 +590,8 @@ impl SessionStore {
 				text(serde_json::to_string(&Extras::default())?),
 			],
 		);
+
+		insert_worktrees(&mut statements, details);
 
 		self.families().add(&details.identifier, details.parent.as_ref());
 
@@ -822,17 +830,20 @@ fn read_facts(row: &Row<'_>) -> Result<SessionFacts, StoreError> {
 }
 
 /// The session that a row of the query of `SessionStore::sessions` holds, with its
-/// work of `assignments`.
+/// work of `assignments` and its `worktrees`.
 fn read_session(
 	row: &Row<'_>,
 	assignments: &mut HashMap<SessionIdentifier, Vec<Assignment>>,
+	worktrees: &mut HashMap<SessionIdentifier, Vec<SessionWorktree>>,
 ) -> Result<StoredSession, StoreError> {
+	let identifier = SessionIdentifier(row.get("identifier")?);
 	let folder: Vec<u8> = row.get("folder")?;
 	let error: Option<String> = row.get("error")?;
 	let pick: Option<String> = row.get("pick")?;
 
 	let details = Session {
-		identifier: SessionIdentifier(row.get("identifier")?),
+		worktrees: worktrees.remove(&identifier).unwrap_or_default(),
+		identifier,
 		agent: AgentIdentifier(row.get("agent")?),
 		agent_session: row.get::<_, Option<String>>("agent_session")?.map(AgentSessionIdentifier),
 		project: row.get::<_, Option<String>>("project")?.map(ProjectIdentifier),

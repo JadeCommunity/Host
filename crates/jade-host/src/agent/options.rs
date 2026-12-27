@@ -29,6 +29,11 @@ pub const DEFAULT_EFFORT_LIMIT: Duration = Duration::from_secs(10);
 /// does not take such an effort, when the host sets no other value.
 pub const DEFAULT_EFFORT_DOUBT: Duration = Duration::from_secs(1);
 
+/// How long the command that makes a worktree may take, when the host sets no other value.
+/// One that prepares a repository with devenv takes about 13 seconds here (T-0209), and one
+/// that has to build or download something takes minutes.
+pub const DEFAULT_WORKTREE_LIMIT: Duration = Duration::from_mins(10);
+
 /// The time limits of the sessions of a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOptions {
@@ -62,6 +67,10 @@ pub struct SessionOptions {
 	/// How long the host waits for something better after options that say that the
 	/// agent does not take such an effort.
 	pub effort_doubt: Duration,
+
+	/// How long the command that makes a worktree may take. It is ended then, and the
+	/// session shows an error that names the limit.
+	pub worktree_limit: Duration,
 }
 
 impl Default for SessionOptions {
@@ -74,6 +83,7 @@ impl Default for SessionOptions {
 			silence_look: DEFAULT_SILENCE_LOOK,
 			effort_limit: DEFAULT_EFFORT_LIMIT,
 			effort_doubt: DEFAULT_EFFORT_DOUBT,
+			worktree_limit: DEFAULT_WORKTREE_LIMIT,
 		};
 	}
 }

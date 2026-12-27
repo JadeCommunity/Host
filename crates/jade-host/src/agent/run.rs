@@ -40,6 +40,7 @@ use jade_protocol::SessionPromptResult;
 use jade_protocol::SessionSecret;
 use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::StopReason;
+use jade_protocol::TextContent;
 use jade_protocol::TurnState;
 use jade_protocol::Update;
 use jade_protocol::method::reason::ConfigurationOptionValueInvalid;
@@ -360,7 +361,7 @@ impl Run {
 			self.tell_ended_turn();
 
 			if let Some(prompt) = prompt {
-				self.command(&DriverCommand::Prompt(prompt)).await;
+				self.send(prompt).await;
 
 				continue;
 			}
@@ -504,7 +505,7 @@ impl Run {
 				let _ = reply.send(());
 
 				if let Some(prompt) = self.record.next_reports() {
-					self.command(&DriverCommand::Prompt(prompt)).await;
+					self.send(prompt).await;
 				}
 			}
 			Request::Cancel { stopper, reply } => {
@@ -689,7 +690,7 @@ impl Run {
 		let message = self.record.start_prompt(&prompt);
 		let _ = reply.send(Ok(SessionPromptResult { message, queued: false }));
 
-		self.command(&DriverCommand::Prompt(prompt.blocks)).await;
+		self.send(prompt.blocks).await;
 	}
 
 	/// Cancels the running turn, when one runs.
@@ -715,7 +716,7 @@ impl Run {
 				let _ = reply.send(Ok(()));
 
 				if let Some(prompt) = prompt {
-					self.command(&DriverCommand::Prompt(prompt)).await;
+					self.send(prompt).await;
 				}
 			}
 			Err(error) => {
@@ -740,7 +741,7 @@ impl Run {
 				let _ = reply.send(Ok(()));
 
 				match prompt {
-					Some(prompt) => self.command(&DriverCommand::Prompt(prompt)).await,
+					Some(prompt) => self.send(prompt).await,
 					None => self.cancel().await,
 				}
 			}
@@ -874,6 +875,24 @@ impl Run {
 			"the agent wrote nothing within the start limit of {}",
 			describe_duration(self.options.start_limit)
 		));
+	}
+
+	/// Gives the driver a prompt, with what the agent has to know about its worktrees after
+	/// it. The transcript has only what the person wrote.
+	async fn send(&mut self, mut prompt: Vec<PromptContent>) {
+		let sessions = self.sessions.upgrade();
+		let line = sessions
+			.as_ref()
+			.and_then(|sessions| return sessions.worktree_line(&self.record));
+		let tells = line.is_some();
+
+		prompt.extend(line.map(|line| return PromptContent::Text(TextContent::new(line))));
+
+		self.command(&DriverCommand::Prompt(prompt)).await;
+
+		if let Some(sessions) = sessions.filter(|_| return tells) {
+			sessions.note_told(&self.record);
+		}
 	}
 
 	/// Gives the driver a command of a person, and carries out what it returns.

@@ -17,6 +17,10 @@ use super::signs::SessionSign;
 use super::starts::Starts;
 use super::title::is_untitled;
 use super::title::title_for;
+use super::worktrees::Places;
+use super::worktrees::PlannedFolder;
+use super::worktrees::interrupt_worktrees;
+use super::worktrees::plan_worktrees;
 use crate::agent_status::AgentStatuses;
 use crate::environment::HostEnvironment;
 use crate::event_log::Detail;
@@ -35,6 +39,7 @@ use crate::session_store::StoredSession;
 use crate::settings::HostSettings;
 use crate::socket::Topic;
 use crate::state::DIRECTORY_MODE;
+use crate::worktree::Stop;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use jade_protocol::AgentIdentifier;
@@ -81,6 +86,8 @@ use jade_protocol::SessionSetConfigurationOptionError;
 use jade_protocol::SessionSetConfigurationOptionParameters;
 use jade_protocol::SessionSettleError;
 use jade_protocol::SessionState;
+use jade_protocol::SessionWorktree;
+use jade_protocol::WorktreeState;
 use jade_protocol::method::MethodError;
 use jade_protocol::method::reason::AgentNotFound;
 use jade_protocol::method::reason::AgentNotReady;
@@ -144,7 +151,7 @@ pub(super) struct Inner {
 	/// session.
 	session_folders: PathBuf,
 
-	options: SessionOptions,
+	pub options: SessionOptions,
 
 	/// What a person sets for the host, such as how many started sessions work at
 	/// once.
@@ -160,6 +167,9 @@ pub(super) struct Inner {
 
 	/// How many times each plugin lost its instance in a call of a session.
 	plugin_failures: Mutex<HashMap<String, u64>>,
+
+	/// Where worktrees are made now.
+	pub places: Places,
 }
 
 /// What the agents of the sessions come from and run with.
@@ -187,6 +197,8 @@ pub(super) struct NewSession {
 
 	/// What the agent starts with.
 	pub pick: SessionPick,
+
+	pub worktrees: Vec<SessionWorktree>,
 }
 
 impl Sessions {
@@ -219,7 +231,8 @@ impl Sessions {
 	/// No agent runs yet, so a session that worked when the host stopped is
 	/// active. One that was to settle after that settles now, with those that it
 	/// started, because nothing goes on there any more. A session that got its first prompt from a host that gave no
-	/// titles gets its title now (T-0153).
+	/// titles gets its title now (T-0153). Nothing makes the worktrees of a session until
+	/// its next prompt, and it says so when the host stopped in between (T-0248).
 	///
 	/// # Errors
 	///
@@ -237,6 +250,7 @@ impl Sessions {
 			let worked = session.details.state == SessionState::Working;
 
 			let settles = settling.contains(&session.details.identifier);
+			let is_interrupted = interrupt_worktrees(&store, &mut session.details)?;
 
 			// A prompt that cannot be read leaves its session without a title. The
 			// session shows the error when its transcript loads.
@@ -245,7 +259,7 @@ impl Sessions {
 				.flatten()
 				.and_then(|prompt| return title_for(&session.details, &prompt));
 
-			if !worked && !settles && title.is_none() {
+			if !worked && !settles && !is_interrupted && title.is_none() {
 				continue;
 			}
 
@@ -306,6 +320,7 @@ impl Sessions {
 			starts: Starts::default(),
 			started_turns: tokio::sync::Mutex::new(()),
 			plugin_failures: Mutex::new(HashMap::new()),
+			places: Places::default(),
 		};
 
 		return Ok(Self { inner: Arc::new(inner) });
@@ -326,6 +341,9 @@ impl Sessions {
 	/// `parameters.mode` when it names them, and returns it once its agent's
 	/// process runs.
 	///
+	/// With worktrees to make, it returns at once, and they are made before the agent
+	/// starts.
+	///
 	/// A failure after the checks, such as a plugin that fails or a program
 	/// that does not start, does not fail the call: the session shows the
 	/// error, and a client can open it again.
@@ -336,7 +354,8 @@ impl Sessions {
 	/// no loaded plugin drives the agent, when the agent's program is not on the
 	/// host's PATH, when its plugin does not support the installed version, and
 	/// when the agent's list does not offer the model and the effort (T-0078), or
-	/// the mode (T-0152), and when the host stops.
+	/// the mode (T-0152), when one of the worktrees is not possible, and when the host
+	/// stops.
 	pub async fn create(&self, parameters: &SessionCreateParameters) -> Result<Session, SessionCreateError> {
 		let runtime = self.inner.runtime.wait().await;
 		let _start = self.inner.starts.begin()?;
@@ -363,6 +382,9 @@ impl Sessions {
 			return Err(ModeNotOffered { agent: parameters.agent.clone(), mode: mode.clone() }.into());
 		}
 
+		// Last, because it asks git several times.
+		let PlannedFolder { folder, worktrees } = plan_worktrees(runtime, folder, &parameters.worktrees).await?;
+
 		let session = NewSession {
 			agent: parameters.agent.clone(),
 			project: parameters.project.clone(),
@@ -370,19 +392,22 @@ impl Sessions {
 			plugin: plugin.manifest().identifier.clone(),
 			folder,
 			pick: SessionPick { model: parameters.model.clone(), mode: parameters.mode.clone() },
+			worktrees,
 		};
 
 		return Ok(self.add_session(session, None).await.details());
 	}
 
 	/// Adds a session to the index, which the agent of `parent` started or a person,
-	/// and starts its agent. A start that failed shows its error on the session.
+	/// and starts its agent. A start that failed shows its error on the session. When it
+	/// lacks a worktree, that is made after this returned, and its agent starts then.
 	pub(super) async fn add_session(
 		&self,
 		session: NewSession,
 		parent: Option<&Arc<SessionRecord>>,
 	) -> Arc<SessionRecord> {
-		let NewSession { agent, project, title, plugin, folder, pick } = session;
+		let NewSession { agent, project, title, plugin, folder, pick, worktrees } = session;
+		let lacks_worktree = worktrees.iter().any(|worktree| return worktree.state != WorktreeState::Ready);
 		let identifier = SessionIdentifier::new(random_identifier());
 		let folder = folder.unwrap_or_else(|| return self.inner.session_folders.join(identifier.as_str()));
 		let created_at = now();
@@ -404,11 +429,18 @@ impl Sessions {
 			updated_at: created_at,
 			lines_added: 0,
 			lines_removed: 0,
+			worktrees,
 		};
 
 		let record = self.inner.add_record(identifier, parent, || {
 			return SessionRecord::create(details, plugin, folder, pick, &self.inner.storage);
 		});
+
+		if lacks_worktree {
+			self.make_and_start(&record);
+
+			return record;
+		}
 
 		let guard = record.starting.lock().await;
 
@@ -671,7 +703,8 @@ impl Sessions {
 	/// Asks the agent to cancel the running turn. The permission requests and
 	/// questions that wait are cancelled at once, for every client, and the
 	/// turn ends when the driver says the agent stopped (D-0080). The queue pauses
-	/// then. With no turn running, it does nothing.
+	/// then. With no turn running, it does nothing. While worktrees are made for the
+	/// session, it ends their command, and a prompt that waits for them is refused.
 	///
 	/// # Errors
 	///
@@ -687,6 +720,10 @@ impl Sessions {
 		stopper: Stopper,
 		session: &SessionIdentifier,
 	) -> Result<(), SessionCancelError> {
+		if self.inner.record(session)?.making.stop(Stop::Unwanted) {
+			return Ok(());
+		}
+
 		let run = self.running::<SessionCancelError>(session)?;
 		let (reply, answer) = oneshot::channel();
 
@@ -814,6 +851,7 @@ impl Sessions {
 		let record = self.inner.record(session)?;
 
 		self.inner.settle(&record);
+		record.making.stop(Stop::Unwanted);
 		self.tell_above(&record);
 
 		return Ok(());
@@ -860,6 +898,7 @@ impl Sessions {
 		record.load()?;
 		record.empty_queue();
 		self.inner.settle_deleted(&record);
+		record.making.stop(Stop::Unwanted);
 		self.tell_above(&record);
 
 		return Ok(SessionDeleteResult { outcome: SessionDeleteOutcome::Settled });
@@ -878,6 +917,8 @@ impl Sessions {
 		let records = self.inner.take_records_of(project);
 
 		for record in &records {
+			record.making.stop(Stop::Unwanted);
+
 			// A start in progress finishes first, so no agent starts after this.
 			let starting = record.starting.lock().await;
 
@@ -1001,6 +1042,8 @@ impl Sessions {
 		let mut runs = Vec::new();
 
 		for record in &records {
+			record.making.stop(Stop::Unwanted);
+
 			// A start that is under way did not see that the plugin is off, and its agent runs once it is over.
 			let starting = record.starting.lock().await;
 
@@ -1043,6 +1086,14 @@ impl Sessions {
 
 		let runs: Vec<RunHandle> = self.inner.lock_runs().values().cloned().collect();
 
+		let making: Vec<_> = self
+			.inner
+			.lock_records()
+			.values()
+			.filter(|record| return record.making.stop(Stop::HostStopping))
+			.cloned()
+			.collect();
+
 		for run in &runs {
 			let _ = run.send(Request::HostStopping);
 		}
@@ -1050,6 +1101,10 @@ impl Sessions {
 		let waiting = async {
 			for mut run in runs {
 				run.wait().await;
+			}
+
+			for record in making {
+				drop(record.starting.lock().await);
 			}
 		};
 
@@ -1127,14 +1182,22 @@ impl Sessions {
 		}
 
 		let details = record.details();
+		let runtime = self.inner.runtime.wait().await;
+
+		if !details.worktrees.is_empty() {
+			// Nothing is made for an agent that cannot start.
+			runtime.check_agent(&details.agent).await.map_err(RequestFailure::rejected)?;
+
+			if !self.make_worktrees(&record).await {
+				return Err(RequestFailure::rejected(not_open(session)));
+			}
+		}
 
 		if let Some(project) = &details.project
 			&& !record.folder().is_dir()
 		{
 			return Err(RequestFailure::rejected(missing_folder(project, record.folder())));
 		}
-
-		let runtime = self.inner.runtime.wait().await;
 
 		runtime.check_agent(&details.agent).await.map_err(RequestFailure::rejected)?;
 
@@ -1161,7 +1224,7 @@ impl Sessions {
 	/// Starts the agent of `record`, with the agent's own session to resume,
 	/// and with what the person picked for a session that has no options yet. The
 	/// caller holds the record's `starting` lock.
-	async fn start(&self, record: &Arc<SessionRecord>, agent_session: Option<AgentSessionIdentifier>) {
+	pub(super) async fn start(&self, record: &Arc<SessionRecord>, agent_session: Option<AgentSessionIdentifier>) {
 		let inner = &self.inner;
 		let runtime = inner.runtime.wait().await;
 		let session = record.identifier();

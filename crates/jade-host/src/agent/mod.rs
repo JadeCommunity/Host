@@ -51,6 +51,7 @@ mod started;
 mod starts;
 mod thought;
 mod title;
+mod worktrees;
 
 #[cfg(test)]
 pub(crate) mod tests;

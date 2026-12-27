@@ -401,6 +401,7 @@ fn details(session: &str, agent_session: Option<AgentSessionIdentifier>, title: 
 		updated_at: None,
 		lines_added: None,
 		lines_removed: None,
+		worktrees: None,
 	}));
 }
 

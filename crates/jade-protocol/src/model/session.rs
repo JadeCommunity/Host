@@ -2,6 +2,7 @@ use crate::AgentIdentifier;
 use crate::AgentSessionIdentifier;
 use crate::ProjectIdentifier;
 use crate::SessionIdentifier;
+use crate::SessionWorktree;
 use crate::Timestamp;
 use crate::open::open_enum;
 use schemars::JsonSchema;
@@ -96,6 +97,11 @@ pub struct Session {
 	/// The lines that the diffs of the session removed.
 	#[serde(default)]
 	pub lines_removed: u64,
+
+	/// The worktrees that the session got when it started, at most one of each
+	/// repository (T-0248). Empty, it works in the folder of its project.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub worktrees: Vec<SessionWorktree>,
 }
 
 /// What stopped the agent of a session, as the host saw it (T-0010): the
@@ -165,6 +171,10 @@ pub struct SessionDetailsUpdate {
 
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub lines_removed: Option<u64>,
+
+	/// All the worktrees of the session, when one changed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub worktrees: Option<Vec<SessionWorktree>>,
 }
 
 impl SessionDetailsUpdate {
@@ -184,6 +194,7 @@ impl SessionDetailsUpdate {
 			updated_at: None,
 			lines_added: None,
 			lines_removed: None,
+			worktrees: None,
 		};
 	}
 }

@@ -17,6 +17,7 @@ pub mod socket;
 pub mod state;
 pub mod status;
 pub mod stop;
+mod worktree;
 
 #[cfg(test)]
 mod test_support;

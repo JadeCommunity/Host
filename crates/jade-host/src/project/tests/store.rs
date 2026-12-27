@@ -36,7 +36,7 @@ fn a_database_from_before_the_projects_gets_their_table() {
 		.pragma_query_value(None, "user_version", |row| return row.get(0))
 		.expect("the version reads");
 
-	assert_eq!(version, 16);
+	assert_eq!(version, 17);
 }
 
 #[test]

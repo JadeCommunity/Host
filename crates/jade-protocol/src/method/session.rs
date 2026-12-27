@@ -12,6 +12,8 @@ use crate::PromptContent;
 use crate::PromptImage;
 use crate::Session;
 use crate::SessionIdentifier;
+use crate::WorktreeChoice;
+use crate::WorktreeOutput;
 use crate::open::open_enum;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -54,6 +56,10 @@ pub struct SessionListResult {
 ///
 /// The session starts on the model and in the permission mode that the person
 /// picked, when the parameters name them (D-0101, D-0142).
+///
+/// With a worktree to make, it returns before that begins. The session shows how far each
+/// one is, a prompt waits for all of them, and `session/cancel` stops the command that
+/// runs (T-0248).
 #[derive(Debug, Clone, Copy)]
 pub struct SessionCreate;
 
@@ -88,6 +94,11 @@ pub struct SessionCreateParameters {
 	/// the agent starts in the mode that its own settings name.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub mode: Option<String>,
+
+	/// The worktrees in which the session works, at most one of each repository of its
+	/// project. Empty, it works in the folder of the project.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub worktrees: Vec<WorktreeChoice>,
 }
 
 /// A model that the person picked for a new session, from the models of the
@@ -113,6 +124,7 @@ method_error! {
 		AgentNotReady,
 		ModelNotOffered,
 		ModeNotOffered,
+		WorktreeNotPossible,
 		HostStopping,
 	}
 }
@@ -227,6 +239,38 @@ method_error! {
 		ImageInvalid,
 		PromptTooLarge,
 		QueueFull,
+	}
+}
+
+/// `session/read_worktree_output`: what the command of a worktree of a session printed,
+/// so far or at its last run (T-0248).
+#[derive(Debug, Clone, Copy)]
+pub struct SessionReadWorktreeOutput;
+
+impl Method for SessionReadWorktreeOutput {
+	const NAME: &'static str = "session/read_worktree_output";
+	const CHANGES_STATE: bool = false;
+
+	type Parameters = SessionReadWorktreeOutputParameters;
+	type Result = WorktreeOutput;
+	type Error = SessionReadWorktreeOutputError;
+}
+
+/// The parameters of `session/read_worktree_output`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionReadWorktreeOutputParameters {
+	pub session: SessionIdentifier,
+
+	/// The `folder` of one of the worktrees of the session.
+	pub folder: String,
+}
+
+method_error! {
+	/// The errors of `session/read_worktree_output`.
+	pub enum SessionReadWorktreeOutputError {
+		SessionNotFound,
+		WorktreeNotFound,
 	}
 }
 
