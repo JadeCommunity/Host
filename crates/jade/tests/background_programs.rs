@@ -1,10 +1,12 @@
-//! A plugin that starts programs beside itself (T-0241), in the `jade` binary: the
+//! Plugins that start programs beside themselves (T-0241), in the `jade` binary: the
 //! host knows the folders of the person, and no program outlives the plugin or
-//! the host.
+//! the host. The default plugin `git` is one of them (T-0243).
 
 use client::Client;
+use jade_protocol::ChangeMarks;
 use jade_protocol::ChangesSnapshot;
 use jade_protocol::SUBSCRIBE_METHOD;
+use jade_protocol::SessionMarks;
 use jade_protocol::Update;
 use serde_json::json;
 use std::fs;
@@ -137,17 +139,26 @@ fn endless_process(project: &Path) -> String {
 }
 
 fn install(sandbox: &Sandbox, manifest: &str, source: &str) -> PathBuf {
+	let project = install_project(sandbox);
+	let plugin = sandbox.plugins().join("watcher");
+
+	fs::create_dir_all(&plugin).expect("a folder");
+	fs::write(plugin.join("plugin.toml"), manifest).expect("the manifest");
+	fs::write(plugin.join("server.js"), source.replace("PROJECT", &project.display().to_string())).expect("the server");
+
+	return project;
+}
+
+/// Makes a repository with a new file, and a host that finds the programs of the test.
+fn install_project(sandbox: &Sandbox) -> PathBuf {
 	let root = sandbox.directory.path();
-	let (project, plugin) = (root.join("project"), sandbox.plugins().join("watcher"));
-	let configuration = root.join("configuration/jade");
+	let (project, configuration) = (root.join("project"), root.join("configuration/jade"));
 	let path = std::env::var("PATH").expect("a PATH");
 
-	for folder in [&project, &plugin, &configuration] {
+	for folder in [&project, &configuration] {
 		fs::create_dir_all(folder).expect("a folder");
 	}
 
-	fs::write(plugin.join("plugin.toml"), manifest).expect("the manifest");
-	fs::write(plugin.join("server.js"), source.replace("PROJECT", &project.display().to_string())).expect("the server");
 	fs::write(configuration.join("config.toml"), format!("[environment.replace]\nPATH = {path:?}\n"))
 		.expect("the configuration");
 
@@ -208,8 +219,8 @@ async fn program_ends_with_its_plugin_and_with_the_host() {
 	wait_until("the program ends with the host", || return !runs(&second));
 }
 
-/// Adds an agent that says nothing, so that a session can start.
-fn install_silent_agent(sandbox: &Sandbox) {
+/// Adds an agent that runs `script` in a shell, so that a session can start.
+fn install_agent(sandbox: &Sandbox, script: &str) {
 	const AGENT: &str = r#"
 identifier = "scripted"
 name = "Scripted"
@@ -219,10 +230,10 @@ exports = ["driver"]
 component = "plugin.wasm"
 
 [[agents]]
-identifier = "silent"
-name = "Silent agent"
-program = "sleep"
-arguments = ["600"]
+identifier = "shell"
+name = "Shell agent"
+program = "sh"
+arguments = ["-c", '''SCRIPT''']
 "#;
 
 	let folder = sandbox.plugins().join("scripted");
@@ -230,7 +241,7 @@ arguments = ["600"]
 		.join("../../target/test-plugins/wasm32-wasip2/debug/jade_test_plugin_scripted.wasm");
 
 	fs::create_dir_all(&folder).expect("a folder");
-	fs::write(folder.join("plugin.toml"), AGENT).expect("the manifest");
+	fs::write(folder.join("plugin.toml"), AGENT.replace("SCRIPT", script)).expect("the manifest");
 	fs::copy(component, folder.join("plugin.wasm")).expect("the plugin, which the script of nextest builds");
 }
 
@@ -256,7 +267,7 @@ async fn plugin_shows_with_git_what_changed_where_a_session_works() {
 	let project = install(&sandbox, VIEW_MANIFEST, VIEW_SOURCE);
 	let file = project.join("file");
 
-	install_silent_agent(&sandbox);
+	install_agent(&sandbox, "sleep 600");
 	fs::write(&file, "one\n").expect("the file");
 	commit(&project);
 	fs::write(&file, "two\n").expect("the file");
@@ -265,7 +276,7 @@ async fn plugin_shows_with_git_what_changed_where_a_session_works() {
 	let mut client = Client::connect(&sandbox.socket(), "test").await;
 	let added = client.call("project/add", json!({ "folder": project })).await;
 	let session = client
-		.call("session/create", json!({ "project": added["identifier"], "agent": "silent" }))
+		.call("session/create", json!({ "project": added["identifier"], "agent": "shell" }))
 		.await;
 
 	let session = session["identifier"].as_str().expect("an identifier");
@@ -296,5 +307,77 @@ async fn plugin_shows_with_git_what_changed_where_a_session_works() {
 			.as_str()
 			.is_some_and(|patch| return patch.ends_with("-one\n+two\n")),
 		"{read}"
+	);
+}
+
+/// The next marks of a session.
+async fn next_marks(client: &mut Client) -> Option<ChangeMarks> {
+	loop {
+		if let Update::ViewsMarks(SessionMarks { marks, .. }) = client.next_update().await {
+			return marks;
+		}
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn default_plugin_git_marks_a_session_until_somebody_turns_it_off() {
+	/// For a prompt it edits the file of the project, and says so.
+	const AGENT: &str = r#"while read -r line; do
+	case "$line" in
+	*'"type":"prompt"'*)
+		echo two > file
+		echo '{"type":"update","update":{"kind":"session/diff","session":"","diff":"1","path":"file","newText":"two"}}'
+		echo '{"type":"done","reason":"turnEnded"}'
+		;;
+	esac
+done"#;
+
+	let sandbox = Sandbox::new();
+	let project = install_project(&sandbox);
+
+	install_agent(&sandbox, AGENT);
+	fs::write(project.join("file"), "one\n").expect("the file");
+	commit(&project);
+
+	let _host = sandbox.start_host();
+	let mut client = Client::connect(&sandbox.socket(), "test").await;
+	let added = client.call("project/add", json!({ "folder": project })).await;
+
+	client.call(SUBSCRIBE_METHOD, json!({ "topic": "views" })).await;
+
+	let session = client
+		.call("session/create", json!({ "project": added["identifier"], "agent": "shell" }))
+		.await;
+
+	let prompt = json!([{ "type": "text", "text": "Work" }]);
+
+	client
+		.call("session/prompt", json!({ "session": session["identifier"], "prompt": prompt }))
+		.await;
+
+	let marks = next_marks(&mut client).await.expect("the session has marks");
+
+	// The other new file is none that the agent named.
+	assert_eq!((marks.lines_added, marks.lines_removed, marks.worktrees), (1, 1, 0));
+	assert!(marks.branch.is_some());
+
+	client.call("plugin/switch", json!({ "plugin": "git", "enabled": false })).await;
+
+	loop {
+		if let Update::ViewsSnapshot(views) = client.next_update().await
+			&& views.views.is_empty()
+		{
+			assert_eq!(views.marks, []);
+			break;
+		}
+	}
+
+	let report = support::text(&sandbox.run("status").stdout);
+
+	assert!(
+		report
+			.lines()
+			.any(|line| return line.starts_with("  git ") && line.ends_with(" (off)")),
+		"{report}"
 	);
 }

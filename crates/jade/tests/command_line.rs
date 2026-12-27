@@ -60,6 +60,9 @@ use tokio::time::timeout;
 mod client;
 mod support;
 
+/// The plugins that the binary carries, in the order of the report.
+const DEFAULT_PLUGINS: [&str; 3] = ["claude-code", "git", "pi"];
+
 fn send_terminate_signal(host: &RunningHost) {
 	let status = Command::new("kill")
 		.arg("-TERM")
@@ -444,7 +447,9 @@ fn command_line_status_of_a_running_host() {
 		.expect("the list of the default plugins has a version")
 		.trim_matches('"');
 
-	assert!(report.contains(&format!("  claude-code {plugin_version}\n")), "{report}");
+	for plugin in DEFAULT_PLUGINS {
+		assert!(report.contains(&format!("  {plugin} {plugin_version}\n")), "{report}");
+	}
 }
 
 /// A debug host compiles the runner of its plugins before it listens. Without
@@ -665,7 +670,7 @@ fn command_line_stop_during_a_turn_ends_the_agent_and_interrupts_the_session() {
 	assert_eq!(snapshot.turn, Turn { state: TurnState::Idle, stop_reason: Some(StopReason::HostStopped) });
 }
 
-/// Both default plugins go off while an agent of one works, and stay so in the next
+/// Every default plugin goes off while an agent of one works, and stays so in the next
 /// host.
 #[test]
 fn command_line_default_plugins_that_are_off_run_nothing_also_after_a_restart() {
@@ -689,7 +694,7 @@ fn command_line_default_plugins_that_are_off_run_nothing_also_after_a_restart() 
 	runtime.block_on(async {
 		let mut client = Client::connect(&sandbox.socket(), "test").await;
 
-		for plugin in ["claude-code", "pi"] {
+		for plugin in DEFAULT_PLUGINS {
 			let parameters = json!({ "plugin": plugin, "enabled": false, "endsWork": true });
 
 			timeout(LIMIT, client.call("plugin/switch", parameters))
@@ -706,7 +711,7 @@ fn command_line_default_plugins_that_are_off_run_nothing_also_after_a_restart() 
 	let report = text(&output.stdout);
 	let off = report.lines().filter(|line| return line.ends_with(" (off)")).count();
 
-	assert_eq!(off, 2, "{report}");
+	assert_eq!(off, DEFAULT_PLUGINS.len(), "{report}");
 	assert!(report.contains("Plugins not loaded:\n  none"), "one that is off did not fail: {report}");
 }
 
