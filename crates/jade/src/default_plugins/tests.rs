@@ -104,10 +104,9 @@ async fn runner_of_the_binary_runs_a_plugin_in_javascript() {
 fn every_default_plugin_carries_the_files_its_manifest_names() {
 	for plugin in DEFAULT_PLUGINS {
 		let manifest = Manifest::parse(plugin.manifest).expect("a valid manifest");
-		let icons = manifest
-			.agents
-			.iter()
-			.filter_map(|agent| return agent.icon.as_ref().map(PathBuf::from));
+		let of_agents = manifest.agents.iter().filter_map(|agent| return agent.icon.as_ref());
+		let of_views = manifest.views.iter().filter_map(|view| return view.icon.as_ref());
+		let icons = of_agents.chain(of_views).map(PathBuf::from);
 		let agent_files = manifest.agents.iter().flat_map(|agent| return agent.files.iter().cloned());
 		let named: BTreeSet<PathBuf> = manifest.server.iter().cloned().chain(icons).chain(agent_files).collect();
 		let carried: BTreeSet<PathBuf> = plugin.files.iter().map(|file| return PathBuf::from(file.path)).collect();
