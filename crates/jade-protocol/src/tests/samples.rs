@@ -41,6 +41,10 @@ use crate::DismissedAnswer;
 use crate::EndedTurn;
 use crate::ExistingWorktree;
 use crate::FileChange;
+use crate::FileKind;
+use crate::FileMention;
+use crate::FileSearchResult;
+use crate::FoundFile;
 use crate::Icon;
 use crate::ImageContent;
 use crate::ImageIdentifier;
@@ -194,6 +198,22 @@ pub fn prompt_image() -> PromptImage {
 	return PromptImage { media_type: ImageMediaType::Jpeg, data: "/9j/4A==".to_owned() };
 }
 
+pub fn file_search_result() -> FileSearchResult {
+	let found = |path: &str, kind: FileKind, changed: bool| {
+		return FoundFile { path: path.to_owned(), kind, mention: format!("@{path}"), changed };
+	};
+
+	return FileSearchResult {
+		files: vec![
+			found("source/main.rs", FileKind::File, true),
+			found("source", FileKind::Folder, false),
+			found("addedLater", FileKind::Unknown("addedLater".to_owned()), false),
+		],
+		total: 120,
+		reading: true,
+	};
+}
+
 pub fn image_support() -> ImageSupport {
 	return ImageSupport {
 		media_types: vec![ImageMediaType::Png, ImageMediaType::Unknown("image/addedLater".to_owned())],
@@ -203,8 +223,15 @@ pub fn image_support() -> ImageSupport {
 pub fn prompt() -> Vec<PromptContent> {
 	return vec![
 		PromptContent::Text(TextContent::new("List the files")),
+		PromptContent::Text(TextContent {
+			text: "Look at @source/main.rs and @\"my notes/\"".to_owned(),
+			mentions: vec![
+				FileMention { path: "source/main.rs".to_owned(), kind: FileKind::File, start: 8, end: 23 },
+				FileMention { path: "my notes".to_owned(), kind: FileKind::Folder, start: 28, end: 40 },
+			],
+		}),
 		PromptContent::Image(prompt_image()),
-		PromptContent::Unknown(unknown_variant("mention")),
+		PromptContent::Unknown(unknown_variant("audio")),
 	];
 }
 

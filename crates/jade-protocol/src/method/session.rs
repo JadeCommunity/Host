@@ -205,8 +205,9 @@ pub struct SessionPromptParameters {
 	/// The blocks of the prompt, in the order of the person. An image needs no
 	/// text beside it.
 	///
-	/// The host refuses the whole prompt when it cannot take one of its images,
-	/// and then neither the transcript nor the agent gets any of it (T-0022).
+	/// The host refuses the whole prompt when it cannot take one of its images or
+	/// one of its mentions, and then neither the transcript nor the agent gets any
+	/// of it (T-0022).
 	pub prompt: Vec<PromptContent>,
 }
 
@@ -237,6 +238,8 @@ method_error! {
 		ImageTypeNotTaken,
 		ImageTooLarge,
 		ImageInvalid,
+		MentionOutside,
+		MentionInvalid,
 		PromptTooLarge,
 		QueueFull,
 	}

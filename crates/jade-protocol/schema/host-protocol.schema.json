@@ -2257,6 +2257,60 @@
 			],
 			"description": "How a file changed."
 		},
+		"FileKind": {
+			"anyOf": [
+				{
+					"const": "file",
+					"description": "A file."
+				},
+				{
+					"const": "folder",
+					"description": "A folder."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"file",
+							"folder"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "What a path names."
+		},
+		"FileMention": {
+			"description": "A file or a folder that the text of a person names (T-0168).\n\nThe text has it as [`mention_text`] writes it, which is what the agent gets. This\nsays where that stands, so that a client shows it as a mention.",
+			"properties": {
+				"end": {
+					"description": "Where it ends.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"kind": {
+					"$ref": "#/$defs/FileKind"
+				},
+				"path": {
+					"description": "The path, relative to the folder where the agent of the session runs. One of a\nworktree outside of that folder is absolute.",
+					"type": "string"
+				},
+				"start": {
+					"description": "Where the mention starts in the text, with its `@`, in UTF-16 code units, as\nJavaScript and the text fields of Apple count.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"path",
+				"kind",
+				"start",
+				"end"
+			],
+			"type": "object"
+		},
 		"FilePatch": {
 			"description": "The change of a file as git writes it.",
 			"properties": {
@@ -2270,6 +2324,33 @@
 			],
 			"type": "object"
 		},
+		"FileSearchResult": {
+			"description": "What a search of files found.",
+			"properties": {
+				"files": {
+					"description": "The first of them, the best one first, and at most 50.",
+					"items": {
+						"$ref": "#/$defs/FoundFile"
+					},
+					"type": "array"
+				},
+				"reading": {
+					"description": "Whether the host still reads the folder, so that the same search can find more a\nmoment later.",
+					"type": "boolean"
+				},
+				"total": {
+					"description": "How many there are in all.",
+					"format": "uint",
+					"minimum": 0,
+					"type": "integer"
+				}
+			},
+			"required": [
+				"files",
+				"total"
+			],
+			"type": "object"
+		},
 		"FolderNotFound": {
 			"description": "The path does not name a folder on the host.",
 			"properties": {
@@ -2279,6 +2360,32 @@
 			},
 			"required": [
 				"folder"
+			],
+			"type": "object"
+		},
+		"FoundFile": {
+			"description": "A file or a folder that a search found.",
+			"properties": {
+				"changed": {
+					"description": "Whether the agent of the session said that it edited the file.",
+					"type": "boolean"
+				},
+				"kind": {
+					"$ref": "#/$defs/FileKind"
+				},
+				"mention": {
+					"description": "What a text says to mention it, as [`mention_text`] writes it.",
+					"type": "string"
+				},
+				"path": {
+					"description": "The path, as a [`FileMention`] has it.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"path",
+				"kind",
+				"mention"
 			],
 			"type": "object"
 		},
@@ -2781,6 +2888,30 @@
 		},
 		"MarkNameInvalid": {
 			"description": "The name of an icon or of a color has other characters than lowercase\nletters, digits and hyphens, or too many, or none.",
+			"type": "object"
+		},
+		"MentionInvalid": {
+			"description": "The text of a prompt does not have a mention where the prompt says, as\n[`mention_text`](crate::mention_text) writes it, so the agent would read something\nelse than the person sees. Only a client with a fault sends that.",
+			"properties": {
+				"path": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path"
+			],
+			"type": "object"
+		},
+		"MentionOutside": {
+			"description": "A prompt mentions a path that is neither in the folder of its session nor in a\nworktree of a repository there (T-0168).",
+			"properties": {
+				"path": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path"
+			],
 			"type": "object"
 		},
 		"Message": {
@@ -4055,6 +4186,41 @@
 			],
 			"type": "object"
 		},
+		"ProjectSearchFilesError": {
+			"description": "The errors of `project/search_files`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/ProjectNotFound",
+					"properties": {
+						"reason": {
+							"const": "projectNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ProjectSearchFilesParameters": {
+			"description": "The parameters of `project/search_files`.",
+			"properties": {
+				"project": {
+					"$ref": "#/$defs/ProjectIdentifier"
+				},
+				"query": {
+					"description": "As in [`SessionSearchFilesParameters`].",
+					"type": "string"
+				}
+			},
+			"required": [
+				"project",
+				"query"
+			],
+			"type": "object"
+		},
 		"ProjectSetMarkError": {
 			"description": "The errors of `project/set_mark`.",
 			"oneOf": [
@@ -4219,7 +4385,7 @@
 			"type": "object"
 		},
 		"PromptContent": {
-			"description": "A block of the content of a prompt. File mentions come later as a new variant (T-0168).",
+			"description": "A block of the content of a prompt.",
 			"oneOf": [
 				{
 					"allOf": [
@@ -5047,6 +5213,32 @@
 					"properties": {
 						"reason": {
 							"const": "imageNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/MentionOutside",
+					"properties": {
+						"reason": {
+							"const": "mentionOutside",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/MentionInvalid",
+					"properties": {
+						"reason": {
+							"const": "mentionInvalid",
 							"type": "string"
 						}
 					},
@@ -6557,6 +6749,32 @@
 					"type": "object"
 				},
 				{
+					"$ref": "#/$defs/MentionOutside",
+					"properties": {
+						"reason": {
+							"const": "mentionOutside",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/MentionInvalid",
+					"properties": {
+						"reason": {
+							"const": "mentionInvalid",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
 					"$ref": "#/$defs/PromptTooLarge",
 					"properties": {
 						"reason": {
@@ -6588,7 +6806,7 @@
 			"description": "The parameters of `session/prompt`.",
 			"properties": {
 				"prompt": {
-					"description": "The blocks of the prompt, in the order of the person. An image needs no\ntext beside it.\n\nThe host refuses the whole prompt when it cannot take one of its images,\nand then neither the transcript nor the agent gets any of it (T-0022).",
+					"description": "The blocks of the prompt, in the order of the person. An image needs no\ntext beside it.\n\nThe host refuses the whole prompt when it cannot take one of its images or\none of its mentions, and then neither the transcript nor the agent gets any\nof it (T-0022).",
 					"items": {
 						"$ref": "#/$defs/PromptContent"
 					},
@@ -6726,6 +6944,41 @@
 			},
 			"required": [
 				"session"
+			],
+			"type": "object"
+		},
+		"SessionSearchFilesError": {
+			"description": "The errors of `session/search_files`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/SessionNotFound",
+					"properties": {
+						"reason": {
+							"const": "sessionNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"SessionSearchFilesParameters": {
+			"description": "The parameters of `session/search_files`.",
+			"properties": {
+				"query": {
+					"description": "Parts of the path, in any order, with spaces between them. One part alone also\nfinds a path that has its letters apart from each other. Without any part, the\nresult starts at the files that the session edited and at the top of the folder.",
+					"type": "string"
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session",
+				"query"
 			],
 			"type": "object"
 		},
@@ -8160,6 +8413,13 @@
 		"TextContent": {
 			"description": "A piece of text.",
 			"properties": {
+				"mentions": {
+					"description": "The files that the text of a person names, in its order (T-0168). The text has\nthem too, so a client and an agent that do not know them lose nothing.",
+					"items": {
+						"$ref": "#/$defs/FileMention"
+					},
+					"type": "array"
+				},
 				"text": {
 					"description": "The text, in Markdown when it comes from an agent.",
 					"type": "string"
@@ -10194,6 +10454,18 @@
 				"$ref": "#/$defs/Project"
 			}
 		},
+		"project/search_files": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/ProjectSearchFilesError"
+			},
+			"params": {
+				"$ref": "#/$defs/ProjectSearchFilesParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/FileSearchResult"
+			}
+		},
 		"project/set_mark": {
 			"changesState": true,
 			"error": {
@@ -10420,6 +10692,18 @@
 			},
 			"result": {
 				"$ref": "#/$defs/WorktreeOutput"
+			}
+		},
+		"session/search_files": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/SessionSearchFilesError"
+			},
+			"params": {
+				"$ref": "#/$defs/SessionSearchFilesParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/FileSearchResult"
 			}
 		},
 		"session/set_config_option": {

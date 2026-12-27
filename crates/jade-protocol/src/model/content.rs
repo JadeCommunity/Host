@@ -1,3 +1,4 @@
+use crate::FileMention;
 use crate::ImageContent;
 use crate::PromptImage;
 use crate::Timestamp;
@@ -21,12 +22,17 @@ pub const MAXIMUM_PROMPT_LENGTH: usize = 12 * 1024 * 1024;
 pub struct TextContent {
 	/// The text, in Markdown when it comes from an agent.
 	pub text: String,
+
+	/// The files that the text of a person names, in its order (T-0168). The text has
+	/// them too, so a client and an agent that do not know them lose nothing.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub mentions: Vec<FileMention>,
 }
 
 impl TextContent {
 	#[must_use]
 	pub fn new(text: impl Into<String>) -> Self {
-		return Self { text: text.into() };
+		return Self { text: text.into(), mentions: Vec::new() };
 	}
 }
 
@@ -94,8 +100,7 @@ impl ContentBlock {
 }
 
 open_union! {
-	/// A block of the content of a prompt. File mentions come later as a new
-	/// variant (T-0168).
+	/// A block of the content of a prompt.
 	#[derive(Eq)]
 	pub enum PromptContent(tag = "type") {
 		/// Text that the person wrote.

@@ -49,6 +49,7 @@ pub fn generate() -> String {
 	describe::<method::ProjectSetMark>(&mut generator, &mut methods);
 	describe::<method::ProjectSetWorktrees>(&mut generator, &mut methods);
 	describe::<method::ProjectRemove>(&mut generator, &mut methods);
+	describe::<method::ProjectSearchFiles>(&mut generator, &mut methods);
 	describe::<method::SessionList>(&mut generator, &mut methods);
 	describe::<method::SessionCreate>(&mut generator, &mut methods);
 	describe::<method::SessionOpen>(&mut generator, &mut methods);
@@ -56,6 +57,7 @@ pub fn generate() -> String {
 	describe::<method::SessionPrompt>(&mut generator, &mut methods);
 	describe::<method::SessionReadImage>(&mut generator, &mut methods);
 	describe::<method::SessionReadWorktreeOutput>(&mut generator, &mut methods);
+	describe::<method::SessionSearchFiles>(&mut generator, &mut methods);
 	describe::<method::SessionCancel>(&mut generator, &mut methods);
 	describe::<method::SessionCancelStarted>(&mut generator, &mut methods);
 	describe::<method::SessionSetConfigurationOption>(&mut generator, &mut methods);

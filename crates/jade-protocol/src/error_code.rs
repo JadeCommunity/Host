@@ -186,3 +186,9 @@ pub const WORKTREE_NOT_POSSIBLE: i64 = -32056;
 
 /// The session has no worktree in the folder.
 pub const WORKTREE_NOT_FOUND: i64 = -32057;
+
+/// A prompt mentions a path outside of what its session can reach.
+pub const MENTION_OUTSIDE: i64 = -32058;
+
+/// The text of a prompt does not have a mention where the prompt says.
+pub const MENTION_INVALID: i64 = -32059;
