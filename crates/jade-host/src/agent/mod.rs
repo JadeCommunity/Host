@@ -32,6 +32,7 @@ pub use self::sessions::AgentRuntime;
 pub use self::sessions::Sessions;
 pub(crate) use self::signs::SessionSign;
 
+mod deletion;
 mod effort;
 pub(crate) mod identifier;
 mod identity;

@@ -191,7 +191,7 @@ async fn settling_and_deleting_a_session_without_a_project_keep_its_folder() {
 
 	let parameters = json!({ "session": session.identifier });
 	let _: Value = client.call_ok("session/settle", &parameters).await;
-	let _: Value = client.call_ok("session/delete", &parameters).await;
+	client.delete(&session.identifier).await.expect("the session is deleted");
 
 	assert_eq!(names_in(&folder_of(&fixture, &session.identifier)), [FILE]);
 }

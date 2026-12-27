@@ -10,7 +10,6 @@ use jade_protocol::QueuePause;
 use jade_protocol::SenderPurpose;
 use jade_protocol::SessionSnapshot;
 use jade_protocol::SessionState;
-use jade_protocol::error_code;
 use serde_json::json;
 
 /// The reports in the transcript of a session: for each message, the texts that it
@@ -332,32 +331,6 @@ async fn a_parent_that_settles_gets_every_report_first() {
 			.all(|session| return host.details(session).state == SessionState::Settled);
 	})
 	.await;
-}
-
-#[tokio::test]
-async fn nobody_reports_to_a_deleted_session_or_writes_to_it() {
-	let mut host = ToolHost::new(&working_script()).await;
-	let parent = host.parent.clone();
-	let first = host.start("First").await;
-	let second = host.start("Second").await;
-
-	host.call("session/delete", &parent).await;
-
-	let refused = host
-		.tool(&second, "message", json!({ "text": "Which one?" }))
-		.await
-		.expect_err("nobody reads it");
-
-	assert_eq!(refused.code, error_code::CALLER_NOT_FOUND, "it is deleted with its parent");
-
-	host.finish(&first).await;
-	host.finish(&second).await;
-	host.wait_until("the end", |host| return host.fixture.sessions.work().is_idle())
-		.await;
-
-	assert_eq!(host.details(&parent).state, SessionState::Settled);
-	assert_eq!(host.reports(), Vec::<String>::new());
-	assert!(host.snapshot(&parent).await.queue.is_default());
 }
 
 /// A message of the parent waited in a paused queue when both settled. The person

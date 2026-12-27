@@ -10,9 +10,11 @@
 //! agent would have to compare them. Here each line says by itself whose it is, and
 //! code that the agent copies stays as it was.
 
+use crate::session_store::DeletedSession;
 use jade_protocol::Cost;
 use jade_protocol::QueuePause;
 use jade_protocol::Session;
+use jade_protocol::SessionIdentifier;
 use jade_protocol::StopReason;
 use jade_protocol::TurnTimes;
 use std::fmt;
@@ -133,6 +135,15 @@ pub(super) fn waiting_line(from: &Session, waits: Duration) -> String {
 		"The session {}, which you started, has waited for the person for {}. Only the person can answer it, so go on with something else. It asks:",
 		name_of(from),
 		describe(waits)
+	);
+}
+
+/// What a session reads in the place of a report when the person deleted the one that it
+/// waited for.
+pub(super) fn deleted_line(deleted: &DeletedSession) -> String {
+	return format!(
+		"Report of the session {}, which you started. The person deleted it, with every session under it, so nothing more comes from it. Start that work again only when the person asks for it.",
+		name(deleted.title.as_deref(), &deleted.session)
 	);
 }
 
@@ -275,10 +286,11 @@ impl fmt::Display for ReportLine<'_> {
 
 /// How an agent sees a session: its title, and the identifier that the tools take.
 fn name_of(session: &Session) -> String {
-	return session.title.as_ref().map_or_else(
-		|| return session.identifier.to_string(),
-		|title| return format!("{} ({})", in_line(title), session.identifier),
-	);
+	return name(session.title.as_deref(), &session.identifier);
+}
+
+fn name(title: Option<&str>, session: &SessionIdentifier) -> String {
+	return title.map_or_else(|| return session.to_string(), |title| return format!("{} ({session})", in_line(title)));
 }
 
 /// Writes a duration as a person says it, with its two largest units at most.

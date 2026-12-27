@@ -454,7 +454,11 @@ done"#;
 
 	assert_eq!(next_counts(&mut client).await, (0, Some(1)), "the second session edited the file");
 
-	client.call("session/delete", json!({ "session": second })).await;
+	let agreed = json!({ "works": false, "started": 0, "startedWorking": 0 });
+
+	client
+		.call("session/delete", json!({ "session": second, "agreed": agreed }))
+		.await;
 
 	// The plugin hears of it beside the answer to the client, so an early look can still see both.
 	let started = Instant::now();

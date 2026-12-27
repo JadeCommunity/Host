@@ -16,10 +16,13 @@
 //! says in the row of each piece of work that the parent heard of it. So a host that
 //! crashes finds a report still to come, or in the transcript of the parent, and never
 //! both.
+//!
+//! A session that the person deletes leaves no work to report (T-0163). When its parent
+//! still waited for something, a row of its own says that it is gone, and goes to the
+//! parent the same way.
 
 use super::RecordState;
 use super::SessionRecord;
-use super::Standing;
 use super::TurnStart;
 use super::overview::Sign;
 use super::queue::order;
@@ -28,9 +31,11 @@ use super::reading::messages;
 use crate::agent::identifier::random_identifier;
 use crate::agent::letter::ReportLine;
 use crate::agent::letter::Stopper;
+use crate::agent::letter::deleted_line;
 use crate::agent::letter::join;
 use crate::event_log::Detail;
 use crate::session_store::Assignment;
+use crate::session_store::DeletedSession;
 use crate::session_store::SessionContent;
 use crate::session_store::Stage;
 use crate::session_store::StoreError;
@@ -96,8 +101,13 @@ struct Report {
 
 impl SessionRecord {
 	/// Whether the session ended work that the parent asked for and did not hear about.
+	/// One that the person deletes has none, because the parent hears of that alone.
 	pub(in crate::agent) fn has_report(&self) -> bool {
 		let mut state = self.lock();
+
+		if state.is_deleted() {
+			return false;
+		}
 
 		// The rows say it without the transcript, which would have to load.
 		let has_untold = state.assignments.iter().any(|work| return !work.stage.is_told());
@@ -234,9 +244,9 @@ impl SessionRecord {
 	}
 
 	/// The started sessions that have a report for this one, or none when the person
-	/// deleted it.
+	/// deletes it.
 	fn reporting(&self, state: &RecordState) -> Vec<Arc<Self>> {
-		if state.standing == Standing::Deleted {
+		if state.is_deleted() {
 			return Vec::new();
 		}
 
@@ -246,25 +256,33 @@ impl SessionRecord {
 		return started;
 	}
 
+	/// Whether the agent has to hear something of the sessions that it started.
+	fn has_news(&self, state: &RecordState) -> bool {
+		return !state.news_of_deleted().is_empty() || !self.reporting(state).is_empty();
+	}
+
 	/// Whether a report wakes the agent now: it rests, the person did not settle the
 	/// session, the session can be read, and the queue is not paused. When other
 	/// sessions woke the agent too often, the queue pauses instead.
 	pub(super) fn is_about_to_wake(&self, state: &mut RecordState) -> bool {
 		let rests = state.cache.details().state == SessionState::Active;
 
-		if !rests || self.reporting(state).is_empty() || state.cache.load().is_err() {
+		if !rests || !self.has_news(state) || state.cache.load().is_err() {
 			return false;
 		}
 
 		return state.cache.content().queue().paused.is_none() && !self.brake(state);
 	}
 
-	/// Makes the queue say which of the started sessions have a report.
+	/// Makes the queue say which of the started sessions have a report, first those that
+	/// the person deleted.
 	pub(super) fn find_reports(&self, state: &mut RecordState) {
-		let reports: Vec<_> = self
-			.reporting(state)
-			.iter()
-			.map(|session| return session.identifier.clone())
+		let reporting = self.reporting(state);
+		let deleted = state.news_of_deleted().iter().map(|deleted| return &deleted.session);
+
+		let reports: Vec<_> = deleted
+			.chain(reporting.iter().map(|session| return &session.identifier))
+			.cloned()
 			.collect();
 
 		let prompts = order(state);
@@ -273,12 +291,13 @@ impl SessionRecord {
 		self.publish_queue(state, prompts, reports, paused);
 	}
 
-	/// Starts a turn with the reports that wait, the oldest first, and returns it
-	/// for the agent. Nothing when none does.
+	/// Starts a turn with the reports that wait, the oldest first after those of sessions
+	/// that the person deleted, and returns it for the agent. Nothing when none does.
 	pub(super) fn take_reports(&self, state: &mut RecordState) -> Option<Vec<PromptContent>> {
 		let reporting = self.reporting(state);
+		let heard = state.news_of_deleted().to_vec();
 
-		if reporting.is_empty() || self.brake(state) {
+		if (reporting.is_empty() && heard.is_empty()) || self.brake(state) {
 			return None;
 		}
 
@@ -307,20 +326,27 @@ impl SessionRecord {
 
 		reports.truncate(fitting);
 
-		if reports.is_empty() {
+		if reports.is_empty() && heard.is_empty() {
 			return None;
 		}
 
-		let senders = reports
+		let deletions = heard
 			.iter()
-			.map(|report| {
+			.map(|deleted| return MessageSender::new(deleted.session.clone(), SenderPurpose::Report));
+
+		let senders = deletions
+			.chain(reports.iter().map(|report| {
 				let turn = Some(report.ended.clone());
 
 				return MessageSender { session: report.session.clone(), purpose: SenderPurpose::Report, turn };
-			})
+			}))
 			.collect();
 
-		let texts: Vec<TextContent> = reports.iter().map(|report| return TextContent::new(&report.text)).collect();
+		let texts: Vec<TextContent> = heard
+			.iter()
+			.map(|deleted| return TextContent::new(deleted_line(deleted)))
+			.chain(reports.iter().map(|report| return TextContent::new(&report.text)))
+			.collect();
 
 		let told: Vec<_> = reports
 			.into_iter()
@@ -330,6 +356,7 @@ impl SessionRecord {
 		let start = TurnStart {
 			senders,
 			told: &told,
+			heard: &heard,
 			..TurnStart::new(
 				MessageIdentifier::new(random_identifier()),
 				texts.iter().cloned().map(ContentBlock::Text).collect(),
@@ -370,6 +397,12 @@ impl RecordState {
 
 		// The session above waits for one less, and no update says so.
 		started.tell_overviews(Sign::State);
+	}
+
+	/// The deleted sessions that the agent has to hear of, or none when the person deletes
+	/// this one too.
+	fn news_of_deleted(&self) -> &[DeletedSession] {
+		return if self.is_deleted() { &[] } else { &self.deleted };
 	}
 
 	fn note_stop(&mut self, stopper: Stopper) {

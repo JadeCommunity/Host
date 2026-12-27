@@ -16,6 +16,7 @@ use crate::PluginIdentifier;
 use crate::ProjectIdentifier;
 use crate::QuestionIdentifier;
 use crate::QuestionStatus;
+use crate::SessionDeletion;
 use crate::SessionIdentifier;
 use crate::error_code;
 use schemars::JsonSchema;
@@ -33,6 +34,20 @@ pub struct SessionsWorking {
 
 impl SessionsWorking {
 	pub const CODE: i64 = error_code::SESSIONS_WORKING;
+}
+
+/// The person did not agree to all that goes with the session, so the host deleted
+/// nothing (T-0163).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the person did not agree to all that goes with the session")]
+pub struct DeletionNotAgreed {
+	/// What goes with it now.
+	pub deletion: SessionDeletion,
+}
+
+impl DeletionNotAgreed {
+	pub const CODE: i64 = error_code::DELETION_NOT_AGREED;
 }
 
 /// The host stops, so it did not take a request that starts a turn or an agent

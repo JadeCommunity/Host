@@ -2013,6 +2013,19 @@
 			],
 			"type": "object"
 		},
+		"DeletionNotAgreed": {
+			"description": "The person did not agree to all that goes with the session, so the host deleted\nnothing (T-0163).",
+			"properties": {
+				"deletion": {
+					"$ref": "#/$defs/SessionDeletion",
+					"description": "What goes with it now."
+				}
+			},
+			"required": [
+				"deletion"
+			],
+			"type": "object"
+		},
 		"Diff": {
 			"description": "A change that an agent made to one file.",
 			"properties": {
@@ -5951,6 +5964,19 @@
 						"reason"
 					],
 					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/DeletionNotAgreed",
+					"properties": {
+						"reason": {
+							"const": "deletionNotAgreed",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
 				}
 			]
 		},
@@ -5958,11 +5984,11 @@
 			"anyOf": [
 				{
 					"const": "deleted",
-					"description": "The session is gone from Jade and from the agent's history."
+					"description": "The session is gone from Jade, with every one under it."
 				},
 				{
 					"const": "settled",
-					"description": "The agent keeps its history, so the host settled the session instead."
+					"description": "A host from before T-0163 settled the session instead, and it is still there."
 				},
 				{
 					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
@@ -5977,6 +6003,29 @@
 			],
 			"description": "What `session/delete` did."
 		},
+		"SessionDeleteParameters": {
+			"description": "The parameters of `session/delete`.",
+			"properties": {
+				"agreed": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionDeletion"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "What the person agreed to. Without it the method always fails, so a client that\nasked nobody deletes nothing."
+				},
+				"session": {
+					"$ref": "#/$defs/SessionIdentifier"
+				}
+			},
+			"required": [
+				"session"
+			],
+			"type": "object"
+		},
 		"SessionDeleteResult": {
 			"description": "The result of `session/delete`.",
 			"properties": {
@@ -5986,6 +6035,33 @@
 			},
 			"required": [
 				"outcome"
+			],
+			"type": "object"
+		},
+		"SessionDeletion": {
+			"description": "What goes with a session that the person deletes.",
+			"properties": {
+				"started": {
+					"description": "How many sessions are under it, at all levels.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"startedWorking": {
+					"description": "How many of those have a turn.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
+				"works": {
+					"description": "Whether the session has a turn, which ends with it. Its agent can wait for the\nperson in it.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"works",
+				"started",
+				"startedWorking"
 			],
 			"type": "object"
 		},
@@ -6242,7 +6318,7 @@
 			]
 		},
 		"SessionParameters": {
-			"description": "The parameters of the methods that name only a session: `session/open`,\n`session/close`, `session/cancel`, `session/cancel_started`,\n`session/settle`, `session/bring_back` and `session/delete`.",
+			"description": "The parameters of the methods that name only a session: `session/open`,\n`session/close`, `session/cancel`, `session/cancel_started`,\n`session/settle` and `session/bring_back`.",
 			"properties": {
 				"session": {
 					"$ref": "#/$defs/SessionIdentifier"
@@ -9876,7 +9952,7 @@
 				"$ref": "#/$defs/SessionDeleteError"
 			},
 			"params": {
-				"$ref": "#/$defs/SessionParameters"
+				"$ref": "#/$defs/SessionDeleteParameters"
 			},
 			"result": {
 				"$ref": "#/$defs/SessionDeleteResult"

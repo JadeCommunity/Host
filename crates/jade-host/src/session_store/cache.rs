@@ -5,6 +5,7 @@ use super::database::SessionPick;
 use super::database::SessionStore;
 use super::database::StoreChange;
 use super::database::StoredSession;
+use super::deleted::DeletedSession;
 use super::error::StoreError;
 use super::images::StoredImage;
 use super::index::SessionIndex;
@@ -177,6 +178,9 @@ pub struct Besides<'a> {
 	/// The started sessions whose reports the updates have, each with the work that
 	/// they tell about.
 	pub told: &'a [(SessionIdentifier, Assignment)],
+
+	/// The started sessions that the updates say the person deleted.
+	pub heard: &'a [DeletedSession],
 }
 
 /// An update that the topic has, and what it changed.
@@ -206,6 +210,7 @@ impl SessionCache {
 			sequence: 0,
 			pick: pick.clone(),
 			assignments: Vec::new(),
+			deleted: Vec::new(),
 			facts: SessionFacts::default(),
 		};
 
@@ -506,6 +511,10 @@ impl SessionCache {
 		}
 
 		self.log_told(besides.told);
+
+		for DeletedSession { session, .. } in besides.heard {
+			self.write_event("deletion-told", &[("of", Detail::Session(session))]);
+		}
 	}
 
 	fn log_told(&self, told: &[(SessionIdentifier, Assignment)]) {
@@ -572,6 +581,7 @@ impl SessionCache {
 			images: besides.images,
 			assigned: besides.assigned,
 			told: besides.told,
+			heard: besides.heard,
 			queue: self.content.as_ref().and_then(|content| return self.unsaved.queue(content)),
 		};
 

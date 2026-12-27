@@ -150,8 +150,6 @@ impl Sessions {
 			return Err(SessionStartFailed { session, problem }.into());
 		}
 
-		self.inner.settle_after_delete(&caller, &record);
-
 		return Ok(AgentToolStartResult { session });
 	}
 
@@ -201,8 +199,6 @@ impl Sessions {
 
 		let result = self.send_prompt(&session, prompt).await?;
 		drop(room);
-
-		self.inner.settle_after_delete(&caller, &started);
 
 		return Ok(AgentToolMessageResult { queued: result.queued });
 	}
@@ -272,7 +268,7 @@ impl Sessions {
 
 impl Inner {
 	/// The session whose agent has `secret`. An agent whose session the person
-	/// deleted gets nothing more, also in the rest of its turn.
+	/// deletes gets nothing more, also until it ended.
 	fn caller(&self, secret: &SessionSecret) -> Result<Arc<SessionRecord>, CallerNotFound> {
 		return self
 			.session_of(secret)
@@ -313,10 +309,10 @@ fn check_unfinished(caller: &Arc<SessionRecord>) -> Result<(), UnfinishedLimitRe
 	return Ok(());
 }
 
-/// Checks that nobody stopped the turn of `caller`, whose agent can go on for a
-/// moment, and calls that waited longer.
+/// Checks that nobody stopped the turn of `caller` or deletes it, whose agent can go on for
+/// a moment, and calls that waited longer.
 fn check_goes_on(caller: &SessionRecord) -> Result<(), TurnStopped> {
-	return if caller.is_stopped() { Err(TurnStopped {}) } else { Ok(()) };
+	return if caller.is_stopped() || caller.is_deleted() { Err(TurnStopped {}) } else { Ok(()) };
 }
 
 /// The session `session`, when the agent of `caller` started it.

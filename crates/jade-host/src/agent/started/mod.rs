@@ -1,6 +1,7 @@
 //! What the host does with the sessions that an agent started (D-0160): their
-//! reports wake it, and stopping, settling and deleting it reaches them.
-//! `tools` has what the agent itself asks for.
+//! reports wake it, and stopping and settling it reaches them.
+//! [`deletion`](super::deletion) has what deleting it does to them, and `tools` has what
+//! the agent itself asks for.
 
 use super::letter::Stopper;
 use super::letter::Writer;
@@ -12,7 +13,6 @@ use super::record::SessionRecord;
 use super::run::Request;
 use super::sessions::Inner;
 use super::sessions::Sessions;
-use super::signs::SessionSign;
 use crate::session_store::RequestFailure;
 use jade_protocol::AgentToolMessageError;
 use jade_protocol::MessageSender;
@@ -207,7 +207,7 @@ impl Sessions {
 
 impl Inner {
 	/// Whether the session of `record` is still in the index.
-	fn knows(&self, record: &SessionRecord) -> bool {
+	pub(super) fn knows(&self, record: &SessionRecord) -> bool {
 		return self.record(record.identifier()).is_ok();
 	}
 
@@ -216,32 +216,6 @@ impl Inner {
 	pub(super) fn settle(&self, record: &SessionRecord) {
 		record.settle();
 		self.release(record);
-	}
-
-	/// Settles the session of `record`, which the person deleted, and every one under
-	/// it, each when its turn ends. None reports, because nobody would read it, and
-	/// none starts anything more.
-	pub(super) fn settle_deleted(&self, record: &SessionRecord) {
-		// First, so that the agent starts nothing that the loop does not see.
-		record.settle_deleted();
-		// One that was settled before says nothing by itself.
-		self.storage.signs.tell(record.identifier(), SessionSign::Deleted);
-
-		for started in record.started() {
-			record.forget_reports_of(&started);
-			self.settle_deleted(&started);
-		}
-
-		self.release(record);
-	}
-
-	/// Settles `started` when the person deleted the session of `caller` while its
-	/// agent gave `started` a turn.
-	fn settle_after_delete(&self, caller: &SessionRecord, started: &SessionRecord) {
-		if caller.is_deleted() {
-			caller.forget_reports_of(started);
-			self.settle_deleted(started);
-		}
 	}
 
 	/// Settles a session that waited for those that it started, once nothing of

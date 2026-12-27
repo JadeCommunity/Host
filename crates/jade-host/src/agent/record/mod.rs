@@ -14,6 +14,7 @@ use crate::event_log::Detail;
 use crate::session_store::Ask;
 use crate::session_store::Assignment;
 use crate::session_store::Besides;
+use crate::session_store::DeletedSession;
 use crate::session_store::Requests;
 use crate::session_store::SessionCache;
 use crate::session_store::SessionIndex;
@@ -41,6 +42,7 @@ use jade_protocol::MessageSender;
 use jade_protocol::MessageUpdate;
 use jade_protocol::ModelChoice;
 use jade_protocol::Plan;
+use jade_protocol::QueuePause;
 use jade_protocol::SelectValue;
 use jade_protocol::SenderPurpose;
 use jade_protocol::Session;
@@ -125,8 +127,12 @@ struct RecordState {
 	/// from it for other sessions.
 	ended_turn: bool,
 
-	/// Whether the person deleted the session.
+	/// Whether the person deletes the session.
 	standing: Standing,
+
+	/// The started sessions that the person deleted while this one waited for them,
+	/// oldest first, until its agent hears of it.
+	deleted: Vec<DeletedSession>,
 
 	/// The work that the parent of the session did not hear of, and the last that it
 	/// heard of, oldest first.
@@ -151,10 +157,17 @@ struct RecordState {
 enum Standing {
 	Kept,
 
-	/// The person deleted it, and the agent keeps its history (D-0080). Until they
-	/// write to it or bring it back, no report wakes it, and it settles whatever
-	/// those that it started do.
-	Deleted,
+	/// The person deletes it (T-0163). Its agent ends, and what happens here meanwhile
+	/// wakes nobody. The session is gone after that, or it is kept when the database cannot
+	/// be written.
+	Deleting,
+}
+
+/// What the parent of a session and the session itself did not hear of yet.
+#[derive(Default)]
+struct Owed {
+	assignments: Vec<Assignment>,
+	deleted: Vec<DeletedSession>,
 }
 
 /// A turn that starts, with the message that starts it.
@@ -172,16 +185,23 @@ struct TurnStart<'a> {
 	/// The sessions whose reports the message has, each with the work that it tells
 	/// about.
 	told: &'a [(SessionIdentifier, Assignment)],
+
+	/// The sessions of which the message says that the person deleted them.
+	heard: &'a [DeletedSession],
 }
 
 impl TurnStart<'_> {
 	/// A turn that a text of the person starts.
 	const fn new(message: MessageIdentifier, content: Vec<ContentBlock>) -> Self {
-		return Self { message, content, images: &[], senders: Vec::new(), told: &[] };
+		return Self { message, content, images: &[], senders: Vec::new(), told: &[], heard: &[] };
 	}
 }
 
 impl RecordState {
+	const fn is_deleted(&self) -> bool {
+		return matches!(self.standing, Standing::Deleting);
+	}
+
 	/// The options that the driver gave last.
 	fn options(&mut self) -> &[ConfigurationOption] {
 		return &self.cache.content().extras().configuration_options;
@@ -233,7 +253,7 @@ impl SessionRecord {
 			)
 			.watched_by(watcher(record, storage));
 
-			return Self::from_cache(cache, plugin, folder, topic, pick, Vec::new(), storage);
+			return Self::from_cache(cache, plugin, folder, topic, pick, Owed::default(), storage);
 		});
 	}
 
@@ -252,9 +272,10 @@ impl SessionRecord {
 			)
 			.watched_by(watcher(record, storage));
 
-			let StoredSession { plugin, folder, pick, assignments, .. } = stored;
+			let StoredSession { plugin, folder, pick, assignments, deleted, .. } = stored;
+			let owed = Owed { assignments, deleted };
 
-			return Self::from_cache(cache, plugin, folder, topic, pick, assignments, storage);
+			return Self::from_cache(cache, plugin, folder, topic, pick, owed, storage);
 		});
 	}
 
@@ -434,18 +455,25 @@ impl SessionRecord {
 		drop(state);
 	}
 
-	/// Settles the session because the person deleted it, or one above it, as
-	/// [`settle`](Self::settle) does but whatever goes on under it. No report wakes it
-	/// any more, and what other sessions wrote to it goes, because they are deleted
-	/// too.
-	pub(super) fn settle_deleted(&self) {
+	/// The person deletes the session, or one above it. Its agent gives no more work to
+	/// others, no report wakes it, and nothing follows its turn. It goes with
+	/// [`forget_started`](Self::forget_started) of its parent.
+	pub(super) fn begin_deletion(&self) {
 		let mut state = self.lock();
 
-		state.standing = Standing::Deleted;
-		self.drop_prompts_of_sessions(&mut state);
-		self.find_reports(&mut state);
-		self.settle_now(&mut state);
+		state.standing = Standing::Deleting;
+		state.sent_now = None;
+
+		if state.cache.details().state == SessionState::Working {
+			self.pause(&mut state, Some(QueuePause::TurnNotFinished));
+		}
+
 		drop(state);
+	}
+
+	/// The database cannot be written, so the session stays, without its agent.
+	pub(super) fn end_deletion(&self) {
+		self.lock().standing = Standing::Kept;
 	}
 
 	/// Makes a settled session active again (T-0146). A session that settles
@@ -453,7 +481,6 @@ impl SessionRecord {
 	pub(super) fn bring_back(&self) {
 		let mut state = self.lock();
 
-		state.standing = Standing::Kept;
 		self.set_settles_after_turn(&mut state, false);
 
 		if state.cache.details().state == SessionState::Settled {
@@ -705,9 +732,11 @@ impl SessionRecord {
 		folder: PathBuf,
 		topic: Topic,
 		pick: SessionPick,
-		assignments: Vec<Assignment>,
+		owed: Owed,
 		storage: &Storage,
 	) -> Self {
+		let Owed { assignments, deleted } = owed;
+
 		return Self {
 			identifier: cache.details().identifier.clone(),
 			plugin,
@@ -725,6 +754,7 @@ impl SessionRecord {
 				releases_agent: false,
 				ended_turn: false,
 				standing: Standing::Kept,
+				deleted,
 				assignments,
 				report_notes: ReportNotes::default(),
 				wakes: 0,
@@ -796,7 +826,7 @@ impl SessionRecord {
 	/// the queue. All of it is one write, so a host that crashes leaves them
 	/// waiting, or in the transcript with a turn that was interrupted.
 	fn start_turn(&self, state: &mut RecordState, start: TurnStart<'_>) {
-		let TurnStart { message, content, images, senders, told } = start;
+		let TurnStart { message, content, images, senders, told, heard } = start;
 
 		self.end_silence(state);
 
@@ -832,24 +862,22 @@ impl SessionRecord {
 
 		if comes_back {
 			// A person who writes wants the session back, and a report only finishes what they settled.
-			let keeps_mark = !told.is_empty();
+			let keeps_mark = !told.is_empty() || !heard.is_empty();
 
 			updates.push(self.state_update(details, SessionState::Working, keeps_mark));
 		}
 
 		state
 			.cache
-			.publish_together(&updates, Besides { images, assigned: assigned.as_ref(), told });
+			.publish_together(&updates, Besides { images, assigned: assigned.as_ref(), told, heard });
+
+		state.deleted.retain(|deleted| return !heard.contains(deleted));
 
 		if let Some(assigned) = assigned {
 			state.set_assignment(assigned);
 		}
 
 		state.releases_agent = false;
-
-		if comes_back {
-			state.standing = Standing::Kept;
-		}
 
 		if is_of_person {
 			state.wakes = 0;

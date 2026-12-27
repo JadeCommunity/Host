@@ -19,7 +19,7 @@ use serde::Serialize;
 
 /// The parameters of the methods that name only a session: `session/open`,
 /// `session/close`, `session/cancel`, `session/cancel_started`,
-/// `session/settle`, `session/bring_back` and `session/delete`.
+/// `session/settle` and `session/bring_back`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionParameters {
@@ -426,15 +426,21 @@ method_error! {
 	}
 }
 
-/// `session/delete`: removes a session from Jade, after the person confirmed
-/// it.
+/// `session/delete`: removes a session from Jade for good, with every session
+/// under it at any level, after the person agreed to it (T-0163).
 ///
-/// When the agent's plugin cannot delete from the agent's history, the host
-/// settles the session instead and says so (D-0041, T-0011). The prompts of its
-/// queue are removed either way, and none of them runs (T-0021).
+/// Their agents end first, also in a turn. Then their transcripts, their queues and
+/// their images leave the database in one write.
+/// The histories that the agents keep stay (D-0080), and so do the files that they
+/// changed. When the session has a parent that waits for it, that one hears once that
+/// the person deleted it.
 ///
-/// The sessions that its agent started settle too, each one when its turn ends
-/// (T-0200). A client says how many still work before the person confirms.
+/// A client asks the person first and says in `agreed` what they agreed to. The host
+/// knows better what goes with the session: when that is more, or without `agreed`,
+/// the method fails with `deletionNotAgreed` and changes nothing.
+///
+/// A host from before T-0163 reads no `agreed` and settles the session instead, with
+/// the outcome `settled`.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionDelete;
 
@@ -442,19 +448,56 @@ impl Method for SessionDelete {
 	const NAME: &'static str = "session/delete";
 	const CHANGES_STATE: bool = true;
 
-	type Parameters = SessionParameters;
+	type Parameters = SessionDeleteParameters;
 	type Result = SessionDeleteResult;
 	type Error = SessionDeleteError;
+}
+
+/// The parameters of `session/delete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDeleteParameters {
+	pub session: SessionIdentifier,
+
+	/// What the person agreed to. Without it the method always fails, so a client that
+	/// asked nobody deletes nothing.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub agreed: Option<SessionDeletion>,
+}
+
+/// What goes with a session that the person deletes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDeletion {
+	/// Whether the session has a turn, which ends with it. Its agent can wait for the
+	/// person in it.
+	pub works: bool,
+
+	/// How many sessions are under it, at all levels.
+	pub started: u64,
+
+	/// How many of those have a turn.
+	pub started_working: u64,
+}
+
+impl SessionDeletion {
+	/// Whether a person who agreed to this agreed to `actual` too, which is no more.
+	#[must_use]
+	pub const fn covers(&self, actual: &Self) -> bool {
+		return (self.works || !actual.works)
+			&& actual.started <= self.started
+			&& actual.started_working <= self.started_working;
+	}
 }
 
 open_enum! {
 	/// What `session/delete` did.
 	pub enum SessionDeleteOutcome {
-		/// The session is gone from Jade and from the agent's history.
+		/// The session is gone from Jade, with every one under it.
 		Deleted = "deleted",
 
-		/// The agent keeps its history, so the host settled the session
-		/// instead.
+		/// A host from before T-0163 settled the session instead, and it is still
+		/// there.
 		Settled = "settled",
 	}
 }
@@ -470,5 +513,6 @@ method_error! {
 	/// The errors of `session/delete`.
 	pub enum SessionDeleteError {
 		SessionNotFound,
+		DeletionNotAgreed,
 	}
 }

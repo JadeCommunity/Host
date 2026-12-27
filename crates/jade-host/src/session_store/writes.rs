@@ -116,6 +116,13 @@ impl Statements {
 }
 
 impl Statement {
+	/// Whether it writes rows of one of `sessions`.
+	fn is_of(&self, sessions: &[SessionIdentifier]) -> bool {
+		return matches!(self.parameters.first(), Some(Value::Text(of)) if {
+			sessions.iter().any(|session| return session.as_str() == of)
+		});
+	}
+
 	fn is_replaced_by(&self, later: &Self) -> bool {
 		return later.key > 0
 			&& self.text == later.text
@@ -201,13 +208,49 @@ impl SessionStore {
 
 		let saved = match families.top_of(session) {
 			Some(top) => self.save_family(&mut families, &top, session, statements),
-			// Its project was removed, so it has no place in the database any more.
-			None => self.run(&statements),
+			// It or its project is gone, so it has no place in the database any more.
+			None => self.run(&statements.0),
 		};
 
 		drop(families);
 
 		return saved;
+	}
+
+	/// Runs `deletion`, which deletes `sessions`, after what is kept of the rest of their
+	/// family, and forgets them. What is kept of the sessions themselves is not written.
+	///
+	/// # Errors
+	///
+	/// Fails when the database cannot be written. The family keeps what it kept then, and
+	/// not the deletion, so that it never happens after it was said to have failed.
+	pub(super) fn save_deletion(
+		&self,
+		sessions: &[SessionIdentifier],
+		deletion: &Statements,
+	) -> Result<(), StoreError> {
+		let mut families = self.families();
+		let top = sessions.first().and_then(|session| return families.top_of(session));
+		let kept = top.as_ref().and_then(|top| return families.kept.get(top));
+
+		let others = kept
+			.into_iter()
+			.flat_map(|kept| return &kept.0)
+			.filter(|statement| return !statement.is_of(sessions));
+
+		self.run(others.chain(&deletion.0))?;
+
+		if let Some(top) = top {
+			families.kept.remove(&top);
+		}
+
+		for session in sessions {
+			families.parents.remove(session);
+		}
+
+		drop(families);
+
+		return Ok(());
 	}
 
 	pub(super) fn families(&self) -> MutexGuard<'_, Families> {
@@ -235,7 +278,7 @@ impl SessionStore {
 			None => statements,
 		};
 
-		let saved = self.run(&all);
+		let saved = self.run(&all.0);
 		let session = ("session", Detail::Session(session));
 
 		match &saved {
@@ -257,11 +300,11 @@ impl SessionStore {
 	}
 
 	/// Runs `statements` in one transaction.
-	fn run(&self, statements: &Statements) -> Result<(), StoreError> {
+	fn run<'a>(&self, statements: impl IntoIterator<Item = &'a Statement>) -> Result<(), StoreError> {
 		let mut connection = self.lock();
 		let transaction = connection.transaction()?;
 
-		for Statement { text, parameters, .. } in &statements.0 {
+		for Statement { text, parameters, .. } in statements {
 			transaction.prepare_cached(text)?.execute(params_from_iter(parameters))?;
 		}
 

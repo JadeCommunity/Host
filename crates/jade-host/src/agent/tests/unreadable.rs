@@ -127,7 +127,6 @@ async fn a_session_that_cannot_be_read_says_so_and_keeps_its_conversation() {
 	for (method, parameters) in [
 		("session/prompt", json!({ "session": session, "prompt": text })),
 		("session/set_config_option", json!({ "session": session, "option": "model", "value": value })),
-		("session/delete", json!({ "session": session })),
 		("queue/continue", json!({ "session": session })),
 		("queue/edit", json!({ "session": session, "message": "message", "content": text })),
 		("queue/remove", message.clone()),

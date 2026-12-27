@@ -196,7 +196,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What takes each migration back that added something, the newest first, with the
 /// version that it made.
-const UNDONE_MIGRATIONS: [(i64, &str); 12] = [
+const UNDONE_MIGRATIONS: [(i64, &str); 13] = [
+	(16, "DROP TABLE deleted_sessions;"),
 	(
 		15,
 		"ALTER TABLE sessions DROP COLUMN pick;

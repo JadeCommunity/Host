@@ -214,49 +214,6 @@ async fn a_session_settles_after_all_under_it_and_after_every_report() {
 }
 
 #[tokio::test]
-async fn deleting_a_session_ends_all_under_it_without_another_turn() {
-	let (mut host, top, middle, bottom) = three_levels().await;
-
-	assert!(
-		host.tool(&middle, "message", json!({ "session": bottom, "text": "More" }))
-			.await
-			.is_ok()
-	);
-
-	host.finish(&middle).await;
-	host.until_rest(&middle).await;
-	host.call("session/delete", &top).await;
-
-	assert_eq!(host.state(&middle), SETTLED, "it only waited");
-	assert_eq!(host.state(&bottom), (SessionState::Working, true));
-	assert!(host.snapshot(&bottom).await.queue.is_default(), "the message of a deleted session goes");
-
-	host.finish(&bottom).await;
-	host.finish(&top).await;
-	host.wait_until("the end", |host| {
-		return [&top, &middle, &bottom]
-			.into_iter()
-			.all(|session| return host.state(session) == SETTLED);
-	})
-	.await;
-
-	assert_eq!(host.reports(), Vec::<String>::new());
-}
-
-/// The person deletes the middle session, so nothing more comes from it, and the
-/// top one goes on with that.
-#[tokio::test]
-async fn a_session_whose_started_one_the_person_deletes_hears_of_it() {
-	let (mut host, top, middle, _) = three_levels().await;
-
-	host.finish(&top).await;
-	host.finish(&middle).await;
-	host.until_rest(&middle).await;
-	host.call("session/delete", &middle).await;
-	host.until_report_of("Middle").await;
-}
-
-#[tokio::test]
 async fn a_crash_at_three_levels_loses_no_report_and_repeats_none() {
 	let (mut host, top, middle, bottom) = three_levels().await;
 

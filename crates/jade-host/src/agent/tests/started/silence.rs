@@ -17,7 +17,7 @@ const LOOK: Duration = Duration::from_millis(50);
 const NOTICE: &str = "waits for a result of \"Task\", and nothing brings it.";
 
 impl ToolHost {
-	fn database(&self) -> Connection {
+	pub(super) fn database(&self) -> Connection {
 		return Connection::open(self.fixture.session_folders().with_file_name(DATABASE_FILE_NAME))
 			.expect("the database opens");
 	}

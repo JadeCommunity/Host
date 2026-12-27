@@ -99,7 +99,7 @@ pub fn add_session_methods(router: Router, sessions: &Sessions) -> Router {
 	});
 
 	let router = add_method::<SessionDelete, _, _, _, _>(router, sessions, |sessions, parameters| {
-		return async move { return sessions.delete(&parameters.session) };
+		return async move { return sessions.delete(&parameters).await };
 	});
 
 	let router =

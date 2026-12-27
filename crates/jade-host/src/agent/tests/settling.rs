@@ -51,25 +51,23 @@ async fn answered(fixture: &Fixture, client: &mut Client) -> Session {
 }
 
 #[tokio::test]
-async fn the_agent_of_a_session_that_settles_or_is_deleted_ends_and_the_next_prompt_resumes_it() {
-	for method in ["session/settle", "session/delete"] {
-		let fixture = Fixture::new(&script());
-		let mut client = fixture.client().await;
-		let session = answered(&fixture, &mut client).await.identifier;
+async fn the_agent_of_a_session_that_settles_ends_and_the_next_prompt_resumes_it() {
+	let fixture = Fixture::new(&script());
+	let mut client = fixture.client().await;
+	let session = answered(&fixture, &mut client).await.identifier;
 
-		call(&mut client, method, &session).await;
-		wait_until_gone(background_process(&fixture.folder("first").join(PROCESS))).await;
+	call(&mut client, "session/settle", &session).await;
+	wait_until_gone(background_process(&fixture.folder("first").join(PROCESS))).await;
 
-		let details = fixture.sessions.open(&session).expect("the session stays");
+	let details = fixture.sessions.open(&session).expect("the session stays");
 
-		assert_eq!((details.state, details.error), (SessionState::Settled, None), "{method}");
+	assert_eq!((details.state, details.error), (SessionState::Settled, None));
 
-		client.prompt(&session, "Again").await.expect("the prompt starts the agent");
+	client.prompt(&session, "Again").await.expect("the prompt starts the agent");
 
-		let updates = client.updates_until(ends_turn).await;
+	let updates = client.updates_until(ends_turn).await;
 
-		assert_eq!(texts_of(&updates, "resumed"), ["resumed agent-1"], "{method}");
-	}
+	assert_eq!(texts_of(&updates, "resumed"), ["resumed agent-1"]);
 }
 
 #[tokio::test]

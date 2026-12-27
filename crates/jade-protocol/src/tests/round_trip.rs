@@ -56,7 +56,9 @@ use crate::SUPPORTED_VERSIONS;
 use crate::Session;
 use crate::SessionCreateParameters;
 use crate::SessionDeleteOutcome;
+use crate::SessionDeleteParameters;
 use crate::SessionDeleteResult;
+use crate::SessionDeletion;
 use crate::SessionListResult;
 use crate::SessionParameters;
 use crate::SessionPromptParameters;
@@ -240,6 +242,15 @@ fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 }
 
 #[test]
+fn the_parameters_and_the_result_of_a_deletion_come_back_the_same() -> TestResult {
+	for agreed in [None, Some(SessionDeletion { works: true, started: 3, started_working: 1 })] {
+		assert_round_trip(&SessionDeleteParameters { session: samples::session_identifier(), agreed })?;
+	}
+
+	return assert_round_trip(&SessionDeleteResult { outcome: SessionDeleteOutcome::Deleted });
+}
+
+#[test]
 fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult {
 	let session = samples::session_identifier;
 	let project = samples::project().identifier;
@@ -326,7 +337,6 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 
 	assert_round_trip(&SessionReadImageParameters { session: session(), image: ImageIdentifier::new("image-0") })?;
 	assert_round_trip(&samples::prompt_image())?;
-	assert_round_trip(&SessionDeleteResult { outcome: SessionDeleteOutcome::Settled })?;
 
 	for value in samples::configuration_option_values() {
 		for effort in [None, Some("high".to_owned())] {
