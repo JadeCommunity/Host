@@ -1,3 +1,4 @@
+use super::background::environment::set_environment;
 use super::bindings::jade::host::programs::Failure;
 use super::bindings::jade::host::programs::Host;
 use super::bindings::jade::host::programs::Limits;
@@ -31,13 +32,26 @@ pub struct ProgramAccess {
 	named: BTreeSet<String>,
 	agent: Option<AgentProgram>,
 	environment: Arc<HostEnvironment>,
+	declared: bool,
 	available: bool,
 }
 
 impl ProgramAccess {
 	/// Gives access to the programs in `named`.
 	pub fn new(named: impl IntoIterator<Item = impl Into<String>>, environment: Arc<HostEnvironment>) -> Self {
-		return Self { named: named.into_iter().map(Into::into).collect(), agent: None, environment, available: true };
+		return Self {
+			named: named.into_iter().map(Into::into).collect(),
+			agent: None,
+			environment,
+			declared: true,
+			available: true,
+		};
+	}
+
+	/// Whether the manifest declares the `programs` interface. The runner always has
+	/// it, and without the declaration `find` finds nothing and `run` runs nothing.
+	pub(super) const fn set_declared(&mut self, declared: bool) {
+		self.declared = declared;
 	}
 
 	/// Whether the plugin reaches its programs in the calls that follow. When
@@ -55,8 +69,25 @@ impl ProgramAccess {
 		self.agent = agent;
 	}
 
-	fn is_reachable(&self, name: &str) -> bool {
+	/// Whether the plugin reaches `name` in the call that runs, through one of the
+	/// interfaces that its manifest declares.
+	pub(super) fn is_reachable(&self, name: &str) -> bool {
 		return self.available && self.named.contains(name);
+	}
+
+	/// The program `name` as it runs beside the plugin, when the plugin reaches it. It
+	/// still needs its folder.
+	pub(super) fn background_command(&self, name: &str, arguments: Vec<String>) -> Option<Command> {
+		let mut command = Command::new(self.locate(name)?);
+		command.args(arguments).stdout(Stdio::piped()).stderr(Stdio::piped());
+
+		set_environment(&mut command, |variable| return self.environment.variables().get(variable));
+
+		if let Some(agent) = self.agent_program(name) {
+			command.envs(&agent.environment);
+		}
+
+		return Some(command);
 	}
 
 	/// The program of the agent, when `name` is its name in the manifest.
@@ -92,14 +123,17 @@ pub struct AgentProgram {
 
 impl Host for ProgramAccess {
 	async fn find(&mut self, name: String) -> Option<String> {
-		return self.locate(&name).map(|path| return path.to_string_lossy().into_owned());
+		return self
+			.locate(&name)
+			.filter(|_| return self.declared)
+			.map(|path| return path.to_string_lossy().into_owned());
 	}
 
 	/// The program runs in a process group of its own. At its limits, and when
 	/// the host drops the call at the limit by the clock, the host ends every
 	/// process of the group, including the ones it started in the background.
 	async fn run(&mut self, name: String, arguments: Vec<String>, limits: Limits) -> Result<Output, Failure> {
-		if !self.is_reachable(&name) {
+		if !self.declared || !self.is_reachable(&name) {
 			return Err(Failure::NotDeclared);
 		}
 

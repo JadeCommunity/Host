@@ -130,7 +130,11 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let socket = listener.path().to_path_buf();
 
 	let load_agents = async {
-		let loading = spawn_blocking(move || return load(&configuration, &stored_settings, log, agent_files));
+		let folders = Arc::clone(&store);
+		// A folder that the host cannot find in its database is one that no plugin may use.
+		let folders = move || return folders.folders().unwrap_or_default();
+		let loading = spawn_blocking(move || return load(&configuration, &stored_settings, log, agent_files, folders));
+
 		let (environment, plugins) = loading.await??;
 
 		let status = host_status(&StatusSources {
@@ -204,18 +208,21 @@ fn test_plugins() -> Option<PathBuf> {
 
 /// Captures the environment and loads the plugins, which write to `log`. They
 /// get their settings from `configuration` and from `stored_settings`, the values
-/// that the host keeps. The files that their agents read go to `agent_files`.
+/// that the host keeps. The files that their agents read go to `agent_files`,
+/// and they start programs in the folders of `program_folders`.
 fn load(
 	configuration: &Configuration,
 	stored_settings: &StoredSettings,
 	log: PluginLog,
 	agent_files: PathBuf,
+	program_folders: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static,
 ) -> Result<(HostEnvironment, PluginHost), ServeError> {
 	let environment = HostEnvironment::capture(&CaptureOptions::default(), &configuration.environment);
 
 	let options = PluginOptions::new(PluginLimits::default(), environment.clone())
 		.with_runner(RUNNER)
 		.with_agent_files(agent_files)
+		.with_program_folders(program_folders)
 		.with_log(log);
 
 	let mut plugins = PluginHost::load_with_defaults(DEFAULT_PLUGINS, test_plugins().as_deref(), options)?;

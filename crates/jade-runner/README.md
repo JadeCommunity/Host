@@ -8,8 +8,8 @@ besides is in `wit/runner.wit` of this crate.
 # What a server.js is
 
 One ES module in one file, with everything it needs inside. The `plugin.toml` of the plugin names it with
-`server = "server.js"`, which takes the place of `component`. The only module it can import is `jade:host/programs`. Any
-other import fails the load with an error that names the module.
+`server = "server.js"`, which takes the place of `component`. The only modules it can import are `jade:host/programs` and
+`jade:host/background-programs`. Any other import fails the load with an error that names the module.
 
 The module runs once in each instance, before the first call. It can use `await` at the top level. The host runs a plugin
 in up to two instances, one for the sessions and one for detection and the listing of models (D-0105), and they share no
@@ -17,7 +17,8 @@ state. After a call that passed a limit, the next call starts a new instance and
 
 # What it exports
 
-`agents` always, and `driver` when the `plugin.toml` of the plugin has `exports = ["driver"]`. Each is an object, or an
+`agents` always, `driver` when the `plugin.toml` of the plugin has `exports = ["driver"]`, and `programEvents` when it has
+`interfaces = ["background-programs"]`. Each is an object, or an
 instance of a class, with every function below. The runner checks that they are there when it loads the module, and
 calls each one as a method of its object. A function returns its answer or a promise of it.
 
@@ -33,6 +34,10 @@ export const driver: {
 	onExit(session: string, code: number | undefined): Answer<Action[]>;
 	listModels(agent: string, settings: Setting[]): Answer<Listing>;
 	onListingOutput(agent: string, line: string): Answer<ListingAnswer | undefined>;
+};
+
+export const programEvents: {
+	onEnded(ended: EndedProgram): Answer<unknown>;
 };
 
 type Answer<Value> = Value | PromiseLike<Value>;
@@ -86,6 +91,19 @@ type Action =
 	| { tag: "end-turn"; val?: string }
 	| { tag: "sign-in-required"; val: string }
 	| { tag: "stop" };
+
+type EndedProgram = {
+	program: number;
+	outcome:
+		| { tag: "exited"; val: number }
+		| { tag: "signaled" }
+		| { tag: "not-started" }
+		| { tag: "folder-refused" }
+		| { tag: "timed-out" }
+		| { tag: "output-too-large" };
+	outputBytes: number;
+	standardError: string;
+};
 ```
 
 `wit/host.wit` says what each function and each value means, and which strings hold the JSON of a type of `jade-protocol`.
@@ -112,6 +130,27 @@ A run that fails throws an `Error` whose `name` is `"ComponentError"` and whose 
 The module can always be imported. What it reaches is up to the host. Without `interfaces = ["programs"]` in
 `plugin.toml`, while the module loads and during every function of the driver, `find` gives `undefined` and `run` throws
 `"not-declared"`.
+
+```ts
+declare module "jade:host/background-programs" {
+	export function start(
+		name: string,
+		arguments_: string[],
+		folder: string,
+		limits: { timeoutMilliseconds: number; outputBytes: number },
+	): number;
+
+	export function read(program: number, offset: number, length: number): Uint8Array | undefined;
+
+	export function release(program: number): void;
+}
+```
+
+`start` returns at once with the number of the program, and the plugin goes on. The host calls `programEvents.onEnded` once
+the program is over. No promise can wait for that, because the event is a call of its own, after the one that started the
+program. The output stays in the host. `read` gives a part of it, and `release` lets the host forget it, or ends a program
+that runs. A program that the host does not take is thrown as a failure of `run` is, with the payload `"not-declared"`,
+`"not-found"`, `"argument-refused"` or `"too-many-programs"`. `wit/host.wit` has the folders and the bounds.
 
 The `settings` interface of `wit/host.wit` has only types. The settings come as arguments.
 

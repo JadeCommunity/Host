@@ -1,3 +1,6 @@
+mod background;
+mod background_folders;
+mod background_git;
 mod driver;
 mod embedded;
 mod limits;

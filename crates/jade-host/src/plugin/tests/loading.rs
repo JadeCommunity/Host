@@ -1,10 +1,12 @@
 use super::support::Plugins;
+use super::support::behavior_component;
 use super::support::behavior_manifest;
 use super::support::loaded;
 use super::support::within;
 use crate::plugin::CallError;
 use crate::plugin::LoadError;
 use crate::plugin::ManifestError;
+use std::fs;
 
 const MINIMAL_AGENT: &str = r#"
 identifier = "agents"
@@ -58,6 +60,54 @@ fn host_api_version_out_of_range_does_not_load() {
 	assert!(message.contains("0.9.0") && message.contains("0.7.x"), "{message}");
 	assert!(host.plugins().next().is_none());
 	assert_eq!(host.agents().count(), 0);
+}
+
+#[tokio::test]
+async fn component_that_was_built_for_the_first_version_of_the_series_works() {
+	const FIRST: &[u8] = b"@0.7.0";
+	const CURRENT: &[u8] = b"@0.7.1";
+
+	let mut component = fs::read(behavior_component()).expect("the component");
+
+	// Only the names of the interfaces have the version, and they stay as long.
+	while let Some(found) = component.windows(CURRENT.len()).position(|part| return part == CURRENT) {
+		component[found..found + CURRENT.len()].copy_from_slice(FIRST);
+	}
+
+	assert!(
+		component.windows(FIRST.len()).any(|part| return part == FIRST),
+		"the component names the version of its interfaces"
+	);
+
+	let plugins = Plugins::new();
+	let manifest = behavior_manifest("behavior", "0.7.0", "\"programs\"", "\"echo\"");
+	let folder = plugins.add("behavior", &manifest);
+	fs::write(folder.join("plugin.wasm"), component).expect("the component");
+
+	let host = plugins.load();
+
+	assert!(host.failures().is_empty(), "{:?}", host.failures());
+
+	let status = within(loaded(&host, "behavior").detect("echo"))
+		.await
+		.expect("the plugin answers");
+
+	assert!(status.version.is_some_and(|path| return path.ends_with("/echo")));
+}
+
+#[test]
+fn component_without_the_events_of_its_programs_does_not_load() {
+	let plugins = Plugins::new();
+	let interfaces = "\"programs\", \"background-programs\"";
+	plugins.add_with_component("behavior", &behavior_manifest("behavior", "0.7.1", interfaces, ""));
+
+	let host = plugins.load();
+	let failure = host.failures().first().expect("the plugin failed to load");
+
+	assert!(
+		matches!(&failure.error, LoadError::MissingExport { interface, .. } if interface == "program-events"),
+		"{failure}"
+	);
 }
 
 #[test]

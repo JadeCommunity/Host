@@ -54,6 +54,7 @@ pub mod bindings;
 
 mod agent;
 mod agent_files;
+mod background;
 #[cfg(feature = "component-cache")]
 mod component_cache;
 mod driver;

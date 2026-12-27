@@ -14,6 +14,17 @@ wasmtime::component::bindgen!({
 	exports: { default: async },
 });
 
+/// What a plugin has that starts programs beside itself. A component without it has
+/// no such export, so it is no part of the world above.
+pub mod background {
+	wasmtime::component::bindgen!({
+		path: "../../wit",
+		world: "program-entry",
+		imports: { default: async },
+		exports: { default: async },
+	});
+}
+
 /// What the runner of the plugins in JavaScript has besides those interfaces.
 pub mod runner {
 	wasmtime::component::bindgen!({

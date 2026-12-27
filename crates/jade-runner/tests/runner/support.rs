@@ -9,6 +9,9 @@ use bindings::exports::jade::host::driver::Launch;
 use bindings::exports::jade::host::driver::Listing;
 use bindings::exports::jade::host::driver::ListingAnswer;
 use bindings::exports::jade::host::driver::SessionStart;
+use bindings::exports::jade::host::program_events::EndedProgram;
+use bindings::jade::host::background_programs;
+use bindings::jade::host::background_programs::Refusal;
 use bindings::jade::host::programs;
 use bindings::jade::host::settings;
 use bindings::jade::host::settings::Setting;
@@ -58,6 +61,13 @@ pub struct Host {
 
 	/// The programs that the plugin ran, with their arguments.
 	pub runs: Vec<(String, Vec<String>)>,
+
+	/// The programs that the plugin started beside itself, with their arguments and
+	/// their folder.
+	pub started: Vec<(String, Vec<String>, String)>,
+
+	/// The programs that the plugin released.
+	pub released: Vec<u32>,
 
 	wasi: WasiCtx,
 	table: ResourceTable,
@@ -109,6 +119,42 @@ impl programs::Host for Host {
 	}
 }
 
+/// Programs that the host takes or refuses as their name says. The output of each one
+/// is the bytes from 0 to 9.
+impl background_programs::Host for Host {
+	async fn start(
+		&mut self,
+		name: String,
+		arguments: Vec<String>,
+		folder: String,
+		_limits: background_programs::Limits,
+	) -> Result<u32, Refusal> {
+		let refusal = match name.as_str() {
+			"present" => None,
+			"absent" => Some(Refusal::NotFound),
+			"careful" => Some(Refusal::ArgumentRefused),
+			"many" => Some(Refusal::TooManyPrograms),
+			_ => Some(Refusal::NotDeclared),
+		};
+
+		if let Some(refusal) = refusal {
+			return Err(refusal);
+		}
+
+		self.started.push((name, arguments, folder));
+
+		return Ok(7);
+	}
+
+	async fn read(&mut self, program: u32, offset: u32, length: u32) -> Option<Vec<u8>> {
+		return (program == 7).then(|| return (0..10).skip(offset as usize).take(length as usize).collect());
+	}
+
+	async fn release(&mut self, program: u32) {
+		self.released.push(program);
+	}
+}
+
 /// An instance of the runner with a plugin in it.
 pub struct Plugin {
 	store: Store<Host>,
@@ -118,12 +164,17 @@ pub struct Plugin {
 impl Plugin {
 	/// Loads `source`, which has no driver.
 	pub async fn load(source: &str) -> Result<Self, Failure> {
-		return Self::start(source, false).await;
+		return Self::start(source, false, false).await;
+	}
+
+	/// Loads `source`, which starts programs beside itself and hears of their end.
+	pub async fn load_with_events(source: &str) -> Result<Self, Failure> {
+		return Self::start(source, false, true).await;
 	}
 
 	/// Loads `source`, which has a driver.
 	pub async fn load_driver(source: &str) -> Result<Self, Failure> {
-		return Self::start(source, true).await;
+		return Self::start(source, true, false).await;
 	}
 
 	/// Loads a plugin whose `agents.detect` is `function`. What it returns
@@ -225,7 +276,14 @@ impl Plugin {
 		return self.settle(answer);
 	}
 
-	async fn start(source: &str, driver: bool) -> Result<Self, Failure> {
+	pub async fn on_ended(&mut self, ended: &EndedProgram) -> Result<(), Failure> {
+		let call = self.runner.jade_host_program_events().call_on_ended(&mut self.store, ended);
+		within(call).await;
+
+		return self.settle(());
+	}
+
+	async fn start(source: &str, driver: bool, program_events: bool) -> Result<Self, Failure> {
 		let mut configuration = Config::new();
 		configuration.max_wasm_stack(STACK_BYTES).async_stack_size(FIBER_BYTES);
 
@@ -242,7 +300,12 @@ impl Plugin {
 		let mut store = Store::new(&engine, Host::default());
 		let runner = within(Runner::instantiate_async(&mut store, &component, &linker)).await;
 
-		within(runner.jade_runner_script().call_load(&mut store, source, driver)).await?;
+		within(
+			runner
+				.jade_runner_script()
+				.call_load(&mut store, source, driver, program_events),
+		)
+		.await?;
 
 		return Ok(Self { store, runner });
 	}

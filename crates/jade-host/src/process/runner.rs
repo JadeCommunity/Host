@@ -43,11 +43,26 @@ pub struct Completed {
 /// Fails when the program cannot start, when it does not end and close its
 /// output within `limits.timeout`, and when either stream holds more than
 /// `limits.output_bytes`.
-pub async fn run(mut command: Command, limits: RunLimits) -> Result<Completed, RunFailure> {
+pub async fn run(command: Command, limits: RunLimits) -> Result<Completed, RunFailure> {
+	let (completed, mut group) = run_in_group(command, limits).await?;
+
+	// Nothing is left running that this call has to end.
+	group.release();
+
+	return Ok(completed);
+}
+
+/// Runs `command` as [`run`] does, and returns its group too. Dropping that ends
+/// what the program left in the background without holding its output.
+///
+/// # Errors
+///
+/// Fails as [`run`] does.
+pub async fn run_in_group(mut command: Command, limits: RunLimits) -> Result<(Completed, Group), RunFailure> {
 	command.stdin(Stdio::null()).process_group(0).kill_on_drop(true);
 
 	let mut child = command.spawn().map_err(RunFailure::Spawn)?;
-	let mut group = Group::of(&child);
+	let group = Group::of(&child);
 
 	let standard_output = child.stdout.take();
 	let standard_error = child.stderr.take();
@@ -64,10 +79,7 @@ pub async fn run(mut command: Command, limits: RunLimits) -> Result<Completed, R
 
 	let (standard_output, standard_error, status) = finished;
 
-	// Nothing is left running that this call has to end.
-	group.release();
-
-	return Ok(Completed { status, standard_output, standard_error });
+	return Ok((Completed { status, standard_output, standard_error }, group));
 }
 
 /// Reads `stream` until it ends. Fails when it holds more than `limit` bytes.

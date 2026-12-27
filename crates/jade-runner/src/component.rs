@@ -8,6 +8,7 @@ use crate::failure;
 use crate::values::FromPlugin;
 use bindings::exports::jade::host::agents;
 use bindings::exports::jade::host::driver;
+use bindings::exports::jade::host::program_events;
 use bindings::exports::jade::runner::script;
 use bindings::jade::host::settings::Setting;
 use bindings::jade::runner::reports;
@@ -36,6 +37,7 @@ const ON_COMMAND: Function = Function { interface: Interface::Driver, name: "onC
 const ON_EXIT: Function = Function { interface: Interface::Driver, name: "onExit" };
 const LIST_MODELS: Function = Function { interface: Interface::Driver, name: "listModels" };
 const ON_LISTING_OUTPUT: Function = Function { interface: Interface::Driver, name: "onListingOutput" };
+const ON_ENDED: Function = Function { interface: Interface::ProgramEvents, name: "onEnded" };
 
 thread_local! {
 	/// The plugin that this instance runs.
@@ -45,11 +47,15 @@ thread_local! {
 struct Runner;
 
 impl script::Guest for Runner {
-	fn load(source: String, driver: bool) -> Result<(), Failure> {
+	fn load(source: String, driver: bool, program_events: bool) -> Result<(), Failure> {
 		let mut functions = vec![DETECT];
 
 		if driver {
 			functions.extend([START, ON_OUTPUT, ON_COMMAND, ON_EXIT, LIST_MODELS, ON_LISTING_OUTPUT]);
+		}
+
+		if program_events {
+			functions.push(ON_ENDED);
 		}
 
 		let engine = Engine::load(&source, &functions)?;
@@ -99,6 +105,12 @@ impl driver::Guest for Runner {
 
 	fn on_listing_output(agent: String, line: String) -> Option<driver::ListingAnswer> {
 		return answer(ON_LISTING_OUTPUT, (agent, line), || return None);
+	}
+}
+
+impl program_events::Guest for Runner {
+	fn on_ended(ended: program_events::EndedProgram) {
+		answer(ON_ENDED, (ended,), || return);
 	}
 }
 

@@ -1,6 +1,7 @@
 //! The engine with one plugin in it, and the loop that runs the plugin during a
 //! call of the host.
 
+use crate::background_programs;
 use crate::component::bindings::jade::runner::reports::Failure;
 use crate::console;
 use crate::failure;
@@ -41,6 +42,7 @@ type Interfaces = BTreeMap<Interface, Persistent<Object<'static>>>;
 pub enum Interface {
 	Agents,
 	Driver,
+	ProgramEvents,
 }
 
 impl Interface {
@@ -49,6 +51,7 @@ impl Interface {
 		return match self {
 			Self::Agents => "agents",
 			Self::Driver => "driver",
+			Self::ProgramEvents => "programEvents",
 		};
 	}
 }
@@ -181,7 +184,9 @@ impl Engine {
 		text::define(context)?;
 		self.timers.define(context)?;
 
-		return programs::declare(context);
+		programs::declare(context)?;
+
+		return background_programs::declare(context);
 	}
 
 	/// Calls `function`. The promise settles as what the function returned does,
