@@ -8,6 +8,7 @@ pub use self::failure::RunFailure;
 pub use self::group::Group;
 pub use self::runner::RunLimits;
 pub use self::runner::run;
+pub use self::runner::run_in_group;
 
 mod failure;
 mod group;

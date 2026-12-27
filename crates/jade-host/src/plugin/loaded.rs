@@ -1,4 +1,7 @@
 use super::agent_files;
+use super::background::BackgroundPrograms;
+use super::background::Ended;
+use super::background::ProgramBounds;
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::settings;
@@ -10,6 +13,7 @@ use super::driver::ModelListing;
 use super::driver::SessionLaunch;
 use super::driver::SessionStart;
 use super::driver::decode_actions;
+use super::epoch::EpochTicker;
 use super::error::CallError;
 use super::error::LoadError;
 use super::host::Loader;
@@ -36,6 +40,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::RwLock;
+use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
@@ -69,10 +74,16 @@ pub struct Plugin {
 	/// The instance that drives the sessions.
 	sessions: Mutex<Option<Running>>,
 
-	/// The instance that detects the agents and lists their models.
+	/// The instance that detects the agents and lists their models. It also starts
+	/// the programs that run beside the plugin, and hears of their end.
 	detection: Mutex<Option<Running>>,
 
 	instantiations: AtomicU64,
+	programs: Arc<ProgramBounds>,
+
+	/// Declared last, so that it stops after the instances. A call that tells the plugin
+	/// of a program can outlive the host of the plugins.
+	_ticker: Arc<EpochTicker>,
 }
 
 impl Plugin {
@@ -83,7 +94,7 @@ impl Plugin {
 		files: &PluginFiles,
 		origin: PluginOrigin,
 		mut manifest: Manifest,
-	) -> Result<Self, LoadError> {
+	) -> Result<Arc<Self>, LoadError> {
 		if !manifest.targets_supported_host_api() {
 			let supported: Vec<String> = SUPPORTED_HOST_API
 				.iter()
@@ -100,7 +111,7 @@ impl Plugin {
 
 		agent_files::place(files, &mut manifest, loader.agent_files.as_deref())?;
 
-		return Ok(Self {
+		return Ok(Arc::new_cyclic(|plugin| Self {
 			settings: RwLock::new(Arc::new(PluginSettings::defaults(&manifest))),
 			icons: read_icons(files, &manifest),
 			log: loader.log.of_plugin(&manifest.identifier),
@@ -112,7 +123,9 @@ impl Plugin {
 			sessions: Mutex::new(None),
 			detection: Mutex::new(None),
 			instantiations: AtomicU64::new(0),
-		});
+			programs: Arc::new(ProgramBounds::new(loader.programs.clone(), Weak::clone(plugin))),
+			_ticker: Arc::clone(&loader.ticker),
+		}));
 	}
 
 	/// What the plugin declares.
@@ -149,11 +162,37 @@ impl Plugin {
 	}
 
 	/// Ends what runs of a plugin that is off: its two instances, with all that they
-	/// keep. The caller ended its sessions first, because their last calls still need the
-	/// instance. It waits for a detection that runs.
+	/// keep, and the programs that it started (T-0241). The caller ended its sessions
+	/// first, because their last calls still need the instance. It waits for a detection
+	/// that runs.
 	pub(crate) async fn unload(&self) {
 		*self.sessions.lock().await = None;
-		*self.detection.lock().await = None;
+
+		let detection = self.detection.lock().await.take();
+
+		if let Some(running) = detection {
+			running.shut_down().await;
+		}
+	}
+
+	/// Tells the plugin that a program which it started is over (T-0241). Nothing
+	/// happens when the plugin released the program, and when the instance that started
+	/// it is gone. A call that fails is in the log, and follows the rules of
+	/// [`detect`](Self::detect).
+	pub(super) async fn tell_ended(self: Arc<Self>, ended: Ended) {
+		let Ok(mut slot) = self.detection().await else {
+			return;
+		};
+
+		let Some(mut running) = slot.take_if(|running| return running.is_waiting_for(ended.program)) else {
+			return;
+		};
+
+		let agent_program = self.settings().agent_program(&self.manifest);
+		let outcome = running.on_ended(ended, agent_program, &self.limits).await;
+
+		// The log has the error, and nobody waits for the answer.
+		let _ = self.give_back(&mut slot, running, outcome, "program-events.on-ended");
 	}
 
 	/// What starts the agent with this identifier, with the standard settings of
@@ -479,13 +518,17 @@ impl Plugin {
 
 	async fn start(&self, runtime: &Runtime) -> Result<Running, CallError> {
 		// The runner can always ask for programs, so a plugin that does not declare them reaches none.
-		let named = self
-			.manifest
-			.named_programs()
-			.filter(|_| return self.manifest.interfaces.contains(&Interface::Programs));
+		let mut programs = ProgramAccess::new(self.manifest.named_programs(), Arc::clone(&self.environment));
+		programs.set_declared(self.manifest.interfaces.contains(&Interface::Programs));
 
-		let programs = ProgramAccess::new(named, Arc::clone(&self.environment));
-		let state = PluginState::new(programs, self.log.clone(), &self.limits);
+		let bounds = self
+			.manifest
+			.interfaces
+			.contains(&Interface::BackgroundPrograms)
+			.then(|| return Arc::clone(&self.programs));
+
+		let background = BackgroundPrograms::new(bounds);
+		let state = PluginState::new(programs, background, self.log.clone(), &self.limits);
 
 		self.instantiations.fetch_add(1, Ordering::Relaxed);
 

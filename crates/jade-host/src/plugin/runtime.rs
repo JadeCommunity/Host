@@ -1,3 +1,9 @@
+use super::background::BackgroundPrograms;
+use super::background::Ended;
+use super::background::git;
+use super::bindings::background::exports::jade::host::program_events;
+use super::bindings::background::jade::host::background_programs;
+use super::bindings::background::jade::host::background_programs::Refusal;
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::programs;
@@ -46,6 +52,7 @@ const MESSAGE_BYTES: usize = 2000;
 /// What the host keeps for one running plugin instance.
 pub(super) struct PluginState {
 	programs: ProgramAccess,
+	background: BackgroundPrograms,
 	limiter: MemoryLimiter,
 	log: PluginLogger,
 
@@ -57,9 +64,15 @@ pub(super) struct PluginState {
 }
 
 impl PluginState {
-	pub(super) fn new(programs: ProgramAccess, log: PluginLogger, limits: &PluginLimits) -> Self {
+	pub(super) fn new(
+		programs: ProgramAccess,
+		background: BackgroundPrograms,
+		log: PluginLogger,
+		limits: &PluginLimits,
+	) -> Self {
 		return Self {
 			programs,
+			background,
 			limiter: MemoryLimiter::new(limits.memory_bytes),
 			log,
 			failure: None,
@@ -71,6 +84,34 @@ impl PluginState {
 }
 
 impl settings::Host for PluginState {}
+
+impl background_programs::Host for PluginState {
+	async fn start(
+		&mut self,
+		name: String,
+		arguments: Vec<String>,
+		folder: String,
+		limits: background_programs::Limits,
+	) -> Result<u32, Refusal> {
+		if !self.background.is_declared() || !self.programs.is_reachable(&name) {
+			return Err(Refusal::NotDeclared);
+		}
+
+		let arguments = git::checked_arguments(&name, arguments).ok_or(Refusal::ArgumentRefused)?;
+
+		let command = self.programs.background_command(&name, arguments).ok_or(Refusal::NotFound)?;
+
+		return self.background.start(command, folder, limits);
+	}
+
+	async fn read(&mut self, program: u32, offset: u32, length: u32) -> Option<Vec<u8>> {
+		return self.background.read(program, offset, length);
+	}
+
+	async fn release(&mut self, program: u32) {
+		self.background.release(program);
+	}
+}
 
 impl reports::Host for PluginState {
 	async fn fail(&mut self, failure: Failure) {
@@ -102,6 +143,7 @@ pub(super) struct Runtime {
 	instance: InstancePre<PluginState>,
 	agents: agents::GuestIndices,
 	driver: Option<driver::GuestIndices>,
+	program_events: Option<program_events::GuestIndices>,
 	script: Option<Script>,
 }
 
@@ -156,6 +198,13 @@ impl Runtime {
 			.transpose()
 			.map_err(|error| return instantiate_error(&error, store.data(), limits))?;
 
+		let program_events = self
+			.program_events
+			.as_ref()
+			.map(|indices| return indices.load(&mut store, &instance))
+			.transpose()
+			.map_err(|error| return instantiate_error(&error, store.data(), limits))?;
+
 		if let Some(script) = &self.script {
 			let guest = script
 				.loader
@@ -165,7 +214,7 @@ impl Runtime {
 			// Which call makes the instance is up to the host, so what the code reaches while it loads does not depend on it.
 			store.data_mut().programs.set_available(false);
 
-			let call = guest.call_load(&mut store, &script.source, driver.is_some());
+			let call = guest.call_load(&mut store, &script.source, driver.is_some(), program_events.is_some());
 			let outcome = timeout(limits.call_duration, call).await;
 
 			settle(outcome, store.data_mut(), limits)?.map_err(|failure| {
@@ -175,7 +224,7 @@ impl Runtime {
 			})?;
 		}
 
-		return Ok(Running { store, agents, driver });
+		return Ok(Running { store, agents, driver, program_events });
 	}
 
 	/// Reads the `server.js` at `relative`. No code of it runs yet, so an error
@@ -202,6 +251,10 @@ impl Runtime {
 			instance: runner.instance,
 			agents: runner.agents,
 			driver: manifest.has_export(Export::Driver).then_some(runner.driver),
+			program_events: manifest
+				.interfaces
+				.contains(&Interface::BackgroundPrograms)
+				.then_some(runner.program_events),
 			script: Some(Script { source, loader: runner.script }),
 		});
 	}
@@ -232,6 +285,12 @@ impl Runtime {
 			link_programs(&mut linker)?;
 		}
 
+		let has_background_programs = manifest.interfaces.contains(&Interface::BackgroundPrograms);
+
+		if has_background_programs {
+			link_background_programs(&mut linker)?;
+		}
+
 		let instance = linker.instantiate_pre(&component).map_err(|error| return link_error(&error))?;
 
 		let agents = agents::GuestIndices::new(&instance).map_err(|error| return missing_export("agents", &error))?;
@@ -242,7 +301,12 @@ impl Runtime {
 			.transpose()
 			.map_err(|error| return missing_export("driver", &error))?;
 
-		return Ok(Self { engine: engine.clone(), instance, agents, driver, script: None });
+		let program_events = has_background_programs
+			.then(|| return program_events::GuestIndices::new(&instance))
+			.transpose()
+			.map_err(|error| return missing_export("program-events", &error))?;
+
+		return Ok(Self { engine: engine.clone(), instance, agents, driver, program_events, script: None });
 	}
 }
 
@@ -257,12 +321,48 @@ pub(super) struct Running {
 	store: Store<PluginState>,
 	agents: agents::Guest,
 	driver: Option<driver::Guest>,
+	program_events: Option<program_events::Guest>,
 }
 
 impl Running {
 	/// The driver of the instance, when the manifest declares it.
 	pub(super) fn driver(&self) -> Option<driver::Guest> {
 		return self.driver.clone();
+	}
+
+	/// Whether the plugin waits for the end of `program`, which this instance started.
+	pub(super) fn is_waiting_for(&self, program: u32) -> bool {
+		return self.store.data().background.is_waiting_for(program);
+	}
+
+	/// Tells the plugin that a program is over. It reaches its programs as in
+	/// [`detect`](Self::detect), so that it can start the next one.
+	pub(super) async fn on_ended(
+		&mut self,
+		ended: Ended,
+		agent_program: Option<AgentProgram>,
+		limits: &PluginLimits,
+	) -> Result<(), CallError> {
+		// Only a plugin that declares the interface starts programs, and the runtime loads the events for it.
+		let Some(events) = &self.program_events else {
+			return Ok(());
+		};
+
+		let state = self.store.data_mut();
+		state.programs.set_available(true);
+		state.programs.set_agent(agent_program);
+		let ended = state.background.end(ended);
+
+		let call = events.call_on_ended(&mut self.store, &ended);
+		let outcome = timeout(limits.call_duration, call).await;
+
+		return settle(outcome, self.store.data_mut(), limits);
+	}
+
+	/// Ends the instance and the programs that it started. They got the signal when it
+	/// returns. An instance that drops ends them too, a little later.
+	pub(super) async fn shut_down(self) {
+		self.store.into_data().background.shut_down().await;
 	}
 
 	/// Calls `agents.detect`. The plugin reaches its programs, and asking for
@@ -379,6 +479,13 @@ pub(super) fn link_host(linker: &mut Linker<PluginState>) -> Result<(), LoadErro
 /// [`ProgramAccess`].
 pub(super) fn link_programs(linker: &mut Linker<PluginState>) -> Result<(), LoadError> {
 	return programs::add_to_linker::<PluginState, HasSelf<ProgramAccess>>(linker, |state| return &mut state.programs)
+		.map_err(|error| return link_error(&error));
+}
+
+/// Links the programs that run beside a plugin. Whether a plugin reaches any is up to
+/// its [`BackgroundPrograms`].
+pub(super) fn link_background_programs(linker: &mut Linker<PluginState>) -> Result<(), LoadError> {
+	return background_programs::add_to_linker::<PluginState, HasSelf<PluginState>>(linker, |state| return state)
 		.map_err(|error| return link_error(&error));
 }
 

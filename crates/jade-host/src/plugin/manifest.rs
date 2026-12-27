@@ -23,6 +23,10 @@ pub const SUPPORTED_HOST_API: &[(u64, u64)] = &[(0, 7)];
 pub enum Interface {
 	/// `jade:host/programs`: finding and running the programs the manifest names.
 	Programs,
+
+	/// `jade:host/background-programs`: starting the programs the manifest names
+	/// beside the plugin (T-0241). The plugin then exports `program-events`.
+	BackgroundPrograms,
 }
 
 impl Interface {
@@ -30,6 +34,7 @@ impl Interface {
 	pub(super) fn from_name(name: &str) -> Option<Self> {
 		return match name {
 			"programs" => Some(Self::Programs),
+			"background-programs" => Some(Self::BackgroundPrograms),
 			_ => None,
 		};
 	}

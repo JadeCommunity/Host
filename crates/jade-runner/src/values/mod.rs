@@ -13,6 +13,7 @@ use rquickjs::Value;
 use rquickjs::function::This;
 
 mod agents;
+mod background_programs;
 mod driver;
 mod mismatch;
 mod programs;

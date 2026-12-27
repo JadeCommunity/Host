@@ -2,7 +2,7 @@
 ///
 /// The version in the package identifier is the version of the host API that a
 /// plugin targets. The host supports a range of versions at once (D-0032).
-package jade:host@0.7.0;
+package jade:host@0.7.1;
 
 /// Finding and running programs on the host.
 ///
@@ -55,6 +55,125 @@ interface programs {
     /// (D-0085). A program that ends with a non-zero exit code is not a
     /// failure: its exit code is in the output.
     run: func(name: string, arguments: list<string>, limits: limits) -> result<output, failure>;
+}
+
+/// Programs that run beside the plugin, which gets their answers as events
+/// (T-0241, since 0.7.1).
+///
+/// `start` returns at once, and the host calls `program-events.on-ended` when
+/// the program is over. A plugin asks for it with `interfaces =
+/// ["background-programs"]` and then exports `program-events`. It reaches the
+/// programs that `programs` reaches, and at the same times: in
+/// `agents.detect` and in `program-events.on-ended`, and never while its code
+/// loads or in a call of the driver.
+///
+/// A program belongs to the instance of the plugin that started it. When that
+/// goes, because the plugin is turned off, passes a limit or the host ends, the
+/// host ends the program with every process of its group, and no event follows.
+interface background-programs {
+    /// The limits of one program. The host takes its own where it is lower.
+    record limits {
+        /// How long the program may run, in milliseconds, before the host ends
+        /// it. The host allows 5 minutes. The time that it waits for its turn
+        /// does not count.
+        timeout-milliseconds: u32,
+        /// How many bytes the program may write to each of its standard output
+        /// and its standard error, before the host ends it. The host allows 16
+        /// MiB.
+        output-bytes: u32,
+    }
+
+    /// Why the host does not take a program.
+    enum refusal {
+        /// The plugin's manifest does not name the program or this interface, or
+        /// the call that runs reaches no program.
+        not-declared,
+        /// The program is not on the host's PATH.
+        not-found,
+        /// The host does not pass one of the arguments on. For `git` these are
+        /// the options before its command, which can move it to another folder
+        /// or give it a program to run, and `--ext-diff` and `--textconv`.
+        argument-refused,
+        /// The host keeps 64 programs for the plugin: those that run or wait, and
+        /// those that ended with an output that the plugin did not release.
+        too-many-programs,
+    }
+
+    /// Starts a program with arguments in `folder`, and returns its number, which
+    /// no other program of the plugin has while the host runs.
+    ///
+    /// The program runs without a shell. 4 programs of a plugin run at once,
+    /// and 8 of all plugins. The next ones wait for their turn, in order.
+    ///
+    /// `folder` is an absolute path. It must be the folder of a project or of a
+    /// session, a worktree of a repository in one of them or around it, or a
+    /// folder inside of these. The host follows links and `..` first. It looks
+    /// when the turn of the program comes, so a refused folder is an event.
+    ///
+    /// The program gets `PATH`, `HOME` and `XDG_CONFIG_HOME` of the host, and
+    /// variables with which git asks nobody, takes no optional lock and runs
+    /// neither a credential helper nor `core.fsmonitor`. The host also adds
+    /// `--no-ext-diff` and `--no-textconv` to the commands of git that show
+    /// changes. The program of the plugin's agent gets the variables of the
+    /// agent too (D-0085).
+    ///
+    /// This is no sandbox: the program runs as the host's user (D-0034).
+    start: func(name: string, arguments: list<string>, folder: string, limits: limits) -> result<u32, refusal>;
+
+    /// Reads a part of the standard output of a program that ended, from the byte
+    /// at `offset`. It returns `length` bytes, or 1 MiB when that is less, and
+    /// fewer at the end. Past the end it returns none.
+    ///
+    /// Returns nothing when the host keeps no output of the program: it did not
+    /// end, wrote nothing, did not run to its end, or was released.
+    read: func(program: u32, offset: u32, length: u32) -> option<list<u8>>;
+
+    /// Forgets a program and its output. One that runs or waits ends without an
+    /// event. The host keeps an output until then, and 64 MiB of a plugin
+    /// together. It does nothing for a program that the host does not know.
+    release: func(program: u32);
+}
+
+/// What a plugin with `background-programs` hears of its programs.
+interface program-events {
+    /// How a program ended.
+    variant outcome {
+        /// It ran to its end, with this exit code. Another code than 0 is no
+        /// failure of the host.
+        exited(s32),
+        /// A signal that did not come from the host ended it.
+        signaled,
+        /// The system could not start it.
+        not-started,
+        /// The plugin may not use the folder, or there is no such folder. The
+        /// host does not say which.
+        folder-refused,
+        /// It ran longer than its limit, and the host ended it. A process that it
+        /// left behind and that holds its output counts too.
+        timed-out,
+        /// It wrote more than its limit, or the outputs that the host keeps for
+        /// the plugin have no room for this one.
+        output-too-large,
+    }
+
+    /// A program that is over.
+    record ended-program {
+        /// The number that `start` returned.
+        program: u32,
+        /// How it ended.
+        outcome: outcome,
+        /// How many bytes `read` has of its standard output. With 0 the host
+        /// forgot the program already.
+        output-bytes: u32,
+        /// What it wrote to its standard error, up to 16 KiB. Empty when it did
+        /// not run to its end.
+        standard-error: string,
+    }
+
+    /// Tells the plugin that a program is over, once for each, in the instance
+    /// that started it. It comes after the call that started the program, so that
+    /// call cannot wait for it.
+    on-ended: func(ended: ended-program);
 }
 
 /// The settings of a plugin, as the host gives them to the plugin's code
@@ -372,6 +491,13 @@ interface driver {
 world server-entry {
     import programs;
     export agents;
+}
+
+/// What a plugin that starts programs beside itself has on top of its entry. Its
+/// manifest says so with `interfaces = ["background-programs"]`.
+world program-entry {
+    import background-programs;
+    export program-events;
 }
 
 /// What the server entry of a plugin that drives agents imports and exports.

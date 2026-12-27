@@ -1,9 +1,11 @@
+use super::bindings::background::exports::jade::host::program_events;
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::runner::exports::jade::runner::script;
 use super::bindings::runner::jade::runner::reports;
 use super::error::LoadError;
 use super::runtime::PluginState;
+use super::runtime::link_background_programs;
 use super::runtime::link_error;
 use super::runtime::link_host;
 use super::runtime::link_programs;
@@ -22,6 +24,7 @@ pub(super) struct Runner {
 	pub(super) instance: InstancePre<PluginState>,
 	pub(super) agents: agents::GuestIndices,
 	pub(super) driver: driver::GuestIndices,
+	pub(super) program_events: program_events::GuestIndices,
 	pub(super) script: script::GuestIndices,
 }
 
@@ -32,6 +35,7 @@ impl Runner {
 
 		link_host(&mut linker)?;
 		link_programs(&mut linker)?;
+		link_background_programs(&mut linker)?;
 		reports::add_to_linker::<PluginState, HasSelf<PluginState>>(&mut linker, |state| return state)
 			.map_err(|error| return link_error(&error))?;
 
@@ -40,6 +44,7 @@ impl Runner {
 		return Ok(Self {
 			agents: agents::GuestIndices::new(&instance).map_err(|error| return link_error(&error))?,
 			driver: driver::GuestIndices::new(&instance).map_err(|error| return link_error(&error))?,
+			program_events: program_events::GuestIndices::new(&instance).map_err(|error| return link_error(&error))?,
 			script: script::GuestIndices::new(&instance).map_err(|error| return link_error(&error))?,
 			instance,
 		});

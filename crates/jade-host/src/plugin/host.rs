@@ -1,4 +1,5 @@
 use super::agent::AgentDeclaration;
+use super::background::HostPrograms;
 #[cfg(feature = "component-cache")]
 use super::component_cache;
 use super::epoch::EpochTicker;
@@ -65,11 +66,9 @@ impl fmt::Display for PluginFailure {
 /// runner once for all the plugins that have a `server.js` (D-0112). It runs no
 /// plugin code: instances come on the first call (D-0055).
 pub struct PluginHost {
-	plugins: BTreeMap<String, Plugin>,
+	plugins: BTreeMap<String, Arc<Plugin>>,
 	failures: Vec<PluginFailure>,
 	settings_problems: Vec<SettingsProblem>,
-	// Declared last, so the ticker stops after the plugins drop.
-	_ticker: EpochTicker,
 }
 
 impl PluginHost {
@@ -128,6 +127,8 @@ impl PluginHost {
 			runner: SharedRunner::new(options.runner),
 			limits: options.limits,
 			environment: Arc::new(options.environment),
+			ticker: Arc::new(ticker),
+			programs: HostPrograms::new(options.program_folders),
 			log: options.log,
 			agent_files: options.agent_files,
 			plugins: BTreeMap::new(),
@@ -144,7 +145,7 @@ impl PluginHost {
 
 		let Loader { plugins, failures, .. } = loader;
 
-		return Ok(Self { plugins, failures, settings_problems: Vec::new(), _ticker: ticker });
+		return Ok(Self { plugins, failures, settings_problems: Vec::new() });
 	}
 
 	/// Reads the settings of every loaded plugin from `configuration` (D-0085),
@@ -186,13 +187,13 @@ impl PluginHost {
 
 	/// The plugins that loaded, ordered by identifier.
 	pub fn plugins(&self) -> impl Iterator<Item = &Plugin> {
-		return self.plugins.values();
+		return self.plugins.values().map(Arc::as_ref);
 	}
 
 	/// The loaded plugin with this identifier.
 	#[must_use]
 	pub fn plugin(&self, identifier: &str) -> Option<&Plugin> {
-		return self.plugins.get(identifier);
+		return self.plugins.get(identifier).map(Arc::as_ref);
 	}
 
 	/// The plugins that did not load, in the order of their folders.
@@ -218,13 +219,15 @@ pub(super) struct Loader<'a> {
 	pub(super) environment: Arc<HostEnvironment>,
 	pub(super) log: PluginLog,
 	pub(super) agent_files: Option<PathBuf>,
-	plugins: BTreeMap<String, Plugin>,
+	pub(super) ticker: Arc<EpochTicker>,
+	pub(super) programs: HostPrograms,
+	plugins: BTreeMap<String, Arc<Plugin>>,
 	failures: Vec<PluginFailure>,
 }
 
 impl Loader<'_> {
 	/// Keeps a loaded plugin, unless another one has its identifier.
-	fn add(&mut self, result: Result<Plugin, Box<PluginFailure>>) {
+	fn add(&mut self, result: Result<Arc<Plugin>, Box<PluginFailure>>) {
 		let plugin = match result {
 			Ok(plugin) => plugin,
 			Err(failure) => {
@@ -255,7 +258,7 @@ impl Loader<'_> {
 		files: &PluginFiles,
 		origin: PluginOrigin,
 		manifest: Result<Manifest, ManifestError>,
-	) -> Result<Plugin, Box<PluginFailure>> {
+	) -> Result<Arc<Plugin>, Box<PluginFailure>> {
 		let manifest = match manifest {
 			Ok(manifest) => manifest,
 			Err(error) => return Err(Box::new(PluginFailure { origin, identifier: None, error: error.into() })),
@@ -286,14 +289,14 @@ fn plugin_folders(directory: &Path) -> Result<Vec<PathBuf>, PluginHostError> {
 	return Ok(folders);
 }
 
-fn load_folder(loader: &Loader, folder: &Path) -> Result<Plugin, Box<PluginFailure>> {
+fn load_folder(loader: &Loader, folder: &Path) -> Result<Arc<Plugin>, Box<PluginFailure>> {
 	let manifest = Manifest::load(&folder.join(MANIFEST_FILE_NAME));
 	let files = PluginFiles::Folder(folder);
 
 	return loader.load(&files, PluginOrigin::Folder(folder.to_path_buf()), manifest);
 }
 
-fn load_embedded(loader: &Loader, plugin: &EmbeddedPlugin) -> Result<Plugin, Box<PluginFailure>> {
+fn load_embedded(loader: &Loader, plugin: &EmbeddedPlugin) -> Result<Arc<Plugin>, Box<PluginFailure>> {
 	let files = PluginFiles::Embedded(plugin.files);
 
 	return loader.load(&files, PluginOrigin::Embedded(plugin.name.to_owned()), Manifest::parse(plugin.manifest));

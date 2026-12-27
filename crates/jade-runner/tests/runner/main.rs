@@ -4,6 +4,7 @@
 #![cfg(not(target_family = "wasm"))]
 
 mod answers;
+mod background_programs;
 mod errors;
 mod loading;
 mod log;

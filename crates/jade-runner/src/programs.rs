@@ -71,7 +71,7 @@ fn define_run<'js>(context: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
 }
 
 /// Reads an argument, or throws a `TypeError` that names it.
-fn argument<'js, Argument>(
+pub fn argument<'js, Argument>(
 	context: &Ctx<'js>,
 	function: &str,
 	name: &str,
@@ -100,6 +100,11 @@ fn refuse(context: &Ctx<'_>, name: &str, failure: programs::Failure) -> rquickjs
 		programs::Failure::OutputTooLarge => ("output-too-large", "it wrote more than its limit"),
 	};
 
+	return throw(context, name, reason, payload);
+}
+
+/// Throws the failure `payload` of a call about the program `name`.
+pub fn throw(context: &Ctx<'_>, name: &str, reason: &str, payload: &str) -> rquickjs::Error {
 	return error(context, &format!("{name}: {reason}"), payload)
 		.map_or_else(|error| return error, |error| return context.throw(error.into_value()));
 }
