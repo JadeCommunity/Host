@@ -10,7 +10,9 @@ use bindings::exports::jade::host::agents;
 use bindings::exports::jade::host::change_events;
 use bindings::exports::jade::host::driver;
 use bindings::exports::jade::host::program_events;
+use bindings::exports::jade::host::worktree_events;
 use bindings::exports::jade::runner::script;
+use bindings::exports::jade::runner::script::Exports;
 use bindings::jade::host::settings::Setting;
 use bindings::jade::runner::reports;
 use bindings::jade::runner::reports::Failure;
@@ -41,6 +43,8 @@ const ON_LISTING_OUTPUT: Function = Function { interface: Interface::Driver, nam
 const ON_ENDED: Function = Function { interface: Interface::ProgramEvents, name: "onEnded" };
 const ON_LOOK: Function = Function { interface: Interface::ChangeEvents, name: "onLook" };
 const ON_FILE: Function = Function { interface: Interface::ChangeEvents, name: "onFile" };
+const ON_LIST: Function = Function { interface: Interface::WorktreeEvents, name: "onList" };
+const ON_CHECK: Function = Function { interface: Interface::WorktreeEvents, name: "onCheck" };
 
 thread_local! {
 	/// The plugin that this instance runs.
@@ -50,19 +54,23 @@ thread_local! {
 struct Runner;
 
 impl script::Guest for Runner {
-	fn load(source: String, driver: bool, program_events: bool, change_events: bool) -> Result<(), Failure> {
+	fn load(source: String, exports: Exports) -> Result<(), Failure> {
 		let mut functions = vec![DETECT];
 
-		if driver {
+		if exports.contains(Exports::DRIVER) {
 			functions.extend([START, ON_OUTPUT, ON_COMMAND, ON_EXIT, LIST_MODELS, ON_LISTING_OUTPUT]);
 		}
 
-		if program_events {
+		if exports.contains(Exports::PROGRAM_EVENTS) {
 			functions.push(ON_ENDED);
 		}
 
-		if change_events {
+		if exports.contains(Exports::CHANGE_EVENTS) {
 			functions.extend([ON_LOOK, ON_FILE]);
+		}
+
+		if exports.contains(Exports::WORKTREE_EVENTS) {
+			functions.extend([ON_LIST, ON_CHECK]);
 		}
 
 		let engine = Engine::load(&source, &functions)?;
@@ -128,6 +136,16 @@ impl change_events::Guest for Runner {
 
 	fn on_file(request: change_events::FileRequest) {
 		answer(ON_FILE, (request,), || return);
+	}
+}
+
+impl worktree_events::Guest for Runner {
+	fn on_list(request: worktree_events::ListRequest) {
+		answer(ON_LIST, (request,), || return);
+	}
+
+	fn on_check(request: worktree_events::CheckRequest) {
+		answer(ON_CHECK, (request,), || return);
 	}
 }
 

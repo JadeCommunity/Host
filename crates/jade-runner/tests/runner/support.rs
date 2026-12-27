@@ -12,6 +12,9 @@ use bindings::exports::jade::host::driver::Listing;
 use bindings::exports::jade::host::driver::ListingAnswer;
 use bindings::exports::jade::host::driver::SessionStart;
 use bindings::exports::jade::host::program_events::EndedProgram;
+use bindings::exports::jade::host::worktree_events::CheckRequest;
+use bindings::exports::jade::host::worktree_events::ListRequest;
+use bindings::exports::jade::runner::script::Exports;
 use bindings::jade::host::background_programs;
 use bindings::jade::host::background_programs::Refusal;
 use bindings::jade::host::changes;
@@ -19,6 +22,7 @@ use bindings::jade::host::changes::FileContent;
 use bindings::jade::host::programs;
 use bindings::jade::host::settings;
 use bindings::jade::host::settings::Setting;
+use bindings::jade::host::worktrees;
 use bindings::jade::runner::reports;
 use bindings::jade::runner::reports::Failure;
 use bindings::jade::runner::reports::Level;
@@ -73,7 +77,7 @@ pub struct Host {
 	/// The programs that the plugin released.
 	pub released: Vec<u32>,
 
-	/// What the plugin answered about changes, each with the number of the question.
+	/// What the plugin answered about changes and about worktrees, each with the number of the question.
 	pub answers: Vec<(u32, String)>,
 
 	wasi: WasiCtx,
@@ -176,6 +180,20 @@ impl changes::Host for Host {
 	}
 }
 
+impl worktrees::Host for Host {
+	async fn answer_list(&mut self, number: u32, answer: String) {
+		self.answers.push((number, format!("list {answer}")));
+	}
+
+	async fn answer_check(&mut self, number: u32, answer: String) {
+		self.answers.push((number, format!("check {answer}")));
+	}
+
+	async fn fail(&mut self, number: u32, problem: String) {
+		self.answers.push((number, problem));
+	}
+}
+
 /// An instance of the runner with a plugin in it.
 pub struct Plugin {
 	store: Store<Host>,
@@ -185,22 +203,27 @@ pub struct Plugin {
 impl Plugin {
 	/// Loads `source`, which has no driver.
 	pub async fn load(source: &str) -> Result<Self, Failure> {
-		return Self::start(source, false, false, false).await;
+		return Self::start(source, Exports::empty()).await;
 	}
 
 	/// Loads `source`, which starts programs beside itself and hears of their end.
 	pub async fn load_with_events(source: &str) -> Result<Self, Failure> {
-		return Self::start(source, false, true, false).await;
+		return Self::start(source, Exports::PROGRAM_EVENTS).await;
 	}
 
 	/// Loads `source`, which has a view of changes.
 	pub async fn load_with_changes(source: &str) -> Result<Self, Failure> {
-		return Self::start(source, false, false, true).await;
+		return Self::start(source, Exports::CHANGE_EVENTS).await;
+	}
+
+	/// Loads `source`, which knows repositories.
+	pub async fn load_with_worktrees(source: &str) -> Result<Self, Failure> {
+		return Self::start(source, Exports::WORKTREE_EVENTS).await;
 	}
 
 	/// Loads `source`, which has a driver.
 	pub async fn load_driver(source: &str) -> Result<Self, Failure> {
-		return Self::start(source, true, false, false).await;
+		return Self::start(source, Exports::DRIVER).await;
 	}
 
 	/// Loads a plugin whose `agents.detect` is `function`. What it returns
@@ -323,7 +346,21 @@ impl Plugin {
 		return self.settle(());
 	}
 
-	async fn start(source: &str, driver: bool, program_events: bool, change_events: bool) -> Result<Self, Failure> {
+	pub async fn on_list(&mut self, request: &ListRequest) -> Result<(), Failure> {
+		let call = self.runner.jade_host_worktree_events().call_on_list(&mut self.store, request);
+		within(call).await;
+
+		return self.settle(());
+	}
+
+	pub async fn on_check(&mut self, request: &CheckRequest) -> Result<(), Failure> {
+		let call = self.runner.jade_host_worktree_events().call_on_check(&mut self.store, request);
+		within(call).await;
+
+		return self.settle(());
+	}
+
+	async fn start(source: &str, exports: Exports) -> Result<Self, Failure> {
 		let mut configuration = Config::new();
 		configuration.max_wasm_stack(STACK_BYTES).async_stack_size(FIBER_BYTES);
 
@@ -340,12 +377,7 @@ impl Plugin {
 		let mut store = Store::new(&engine, Host::default());
 		let runner = within(Runner::instantiate_async(&mut store, &component, &linker)).await;
 
-		within(
-			runner
-				.jade_runner_script()
-				.call_load(&mut store, source, driver, program_events, change_events),
-		)
-		.await?;
+		within(runner.jade_runner_script().call_load(&mut store, source, exports)).await?;
 
 		return Ok(Self { store, runner });
 	}

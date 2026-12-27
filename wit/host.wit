@@ -2,7 +2,7 @@
 ///
 /// The version in the package identifier is the version of the host API that a
 /// plugin targets. The host supports a range of versions at once (D-0032).
-package jade:host@0.7.2;
+package jade:host@0.7.3;
 
 /// Finding and running programs on the host.
 ///
@@ -259,6 +259,59 @@ interface change-events {
 
     /// Asks for the change of one file.
     on-file: func(request: file-request);
+}
+
+/// What a plugin answers about repositories and their worktrees (T-0248, since 0.7.3).
+///
+/// A plugin whose manifest has `exports = ["worktree-events"]` exports that interface. The
+/// host asks there, with a number for each question, and the plugin answers here, as in
+/// `changes`. The host makes worktrees and takes them away itself. The plugin only looks.
+interface worktrees {
+    /// Answers `on-list`, with the JSON of `ProjectRepositories` of `jade-protocol`. It can
+    /// be 1 MiB long. The host sets `worktreesFolder` and the `sessions` itself.
+    answer-list: func(number: u32, answer: string);
+
+    /// Answers `on-check`, with the JSON of `WorktreeCheck` of `jade-protocol`. It can be 1
+    /// MiB long. An answer without a reason lets the host take the worktree away, so a
+    /// plugin that could not find something out gives that as a reason, or calls `fail`.
+    answer-check: func(number: u32, answer: string);
+
+    /// Says that the plugin has no answer to one of the two, with a problem for the
+    /// person.
+    fail: func(number: u32, problem: string);
+}
+
+/// What the host asks a plugin about repositories and their worktrees. The calls run in
+/// the instance that detects agents, and reach programs as `agents.detect` does.
+interface worktree-events {
+    /// A question about the repositories of a project.
+    record list-request {
+        /// The number that the answer names.
+        number: u32,
+        /// The absolute path of the folder of the project.
+        folder: string,
+    }
+
+    /// A question about what would be lost with a worktree.
+    record check-request {
+        /// The number that the answer names.
+        number: u32,
+        /// The first folder of the repository.
+        repository: string,
+        /// The absolute path of the worktree.
+        folder: string,
+    }
+
+    /// Asks in which repositories a session of the project can work: the one that has the
+    /// folder, or else those right inside of it, and which worktrees each one has. The host
+    /// asks when a person is about to start a session.
+    on-list: func(request: list-request);
+
+    /// Asks what would be lost if the worktree went: files that are not committed, ignored
+    /// files that nothing makes again, commits that neither the main branch nor a merged
+    /// pull request has, and repositories and worktrees inside of it. The host asks before
+    /// it takes a worktree away.
+    on-check: func(request: check-request);
 }
 
 /// The settings of a plugin, as the host gives them to the plugin's code
@@ -590,6 +643,13 @@ world program-entry {
 world changes-entry {
     import changes;
     export change-events;
+}
+
+/// What a plugin that knows repositories has on top of its entry. Its manifest says so with
+/// `exports = ["worktree-events"]`.
+world worktrees-entry {
+    import worktrees;
+    export worktree-events;
 }
 
 /// What the server entry of a plugin that drives agents imports and exports.

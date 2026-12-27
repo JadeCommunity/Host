@@ -13,6 +13,7 @@ use crate::worktree::tests::support::empty_repository;
 use crate::worktree::tests::support::git;
 use crate::worktree::tests::support::repository;
 use jade_protocol::ErrorObject;
+use jade_protocol::ProjectRepositories;
 use jade_protocol::Session;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionListResult;
@@ -530,6 +531,96 @@ async fn a_worktree_that_is_not_possible_makes_no_session() {
 	assert_eq!(problem_of(&error), "noProject");
 	assert_eq!(listed.sessions, []);
 	assert!(!place(&host, "one").exists());
+}
+
+/// A plugin that knows repositories. It answers what the file `answer` of the project says,
+/// or as it is asked.
+const KNOWS_REPOSITORIES: &str = r#"
+import { answerCheck, answerList, fail } from "jade:host/worktrees";
+
+export const agents = { detect: () => { throw new Error("there is no agent"); } };
+
+export const worktreeEvents = {
+	onList: ({ number, folder }) => {
+		if (folder.endsWith("/second")) return fail(number, "git is not there");
+
+		const worktrees = ["one", "two"].map((branch) => ({
+			folder: folder + "/../Worktrees/first/" + branch, branch, sessions: ["made-up"],
+		}));
+
+		answerList(number, JSON.stringify({ repositories: [
+			{ folder, branch: "main", hasProject: true, worktreesFolder: "/made/up", worktrees },
+		] }));
+	},
+	onCheck: ({ number }) => answerCheck(number, JSON.stringify({ holds: [] })),
+};
+"#;
+
+const KNOWS_REPOSITORIES_MANIFEST: &str = r#"
+identifier = "repositories"
+name = "Repositories"
+version = "0.1.0"
+host_api_version = "0.7.3"
+exports = ["worktree-events"]
+server = "server.js"
+"#;
+
+#[tokio::test]
+async fn a_plugin_lists_the_repositories_and_the_host_says_who_works_there() {
+	let mut fixture = fixture();
+	let folder = project(&fixture);
+	repository(&folder);
+
+	let parameters = json!({ "project": "first" });
+	let mut client = fixture.client().await;
+	let nobody = client
+		.call("project/list_repositories", &parameters)
+		.await
+		.expect_err("no plugin knows them");
+	assert_eq!(nobody.code, error_code::REPOSITORIES_NOT_KNOWN);
+	drop(client);
+
+	fixture
+		.add_plugin("repositories", KNOWS_REPOSITORIES_MANIFEST, KNOWS_REPOSITORIES)
+		.await;
+
+	let mut client = fixture.client().await;
+	let working = create(&mut client, &[new(&folder, "one")]).await;
+	let settled = create(&mut client, &[new(&folder, "two")]).await;
+
+	ask(&mut client, &working, "Go").await;
+	settled_details(&mut client, &settled).await;
+	let _: Value = client.call_ok("session/settle", &json!({ "session": settled })).await;
+
+	let listed: ProjectRepositories = client.call_ok("project/list_repositories", &parameters).await;
+	let [listed] = listed.repositories.as_slice() else {
+		panic!("the plugin has one repository: {listed:?}");
+	};
+
+	let place = place(&fixture.folder("first"), "one");
+
+	assert_eq!(Path::new(&listed.worktrees_folder).join("one"), place, "the host says where new ones go");
+	assert!(listed.has_project);
+	assert_eq!(listed.worktrees[0].sessions, [working]);
+	assert_eq!(listed.worktrees[1].sessions, [], "a settled session does not work there");
+
+	let failed = client
+		.call("project/list_repositories", &json!({ "project": "second" }))
+		.await
+		.expect_err("the plugin has no answer");
+
+	assert_eq!(failed.code, error_code::VIEW_FAILED);
+	assert!(failed.message.contains("git is not there"), "{failed:?}");
+
+	let _: Value = client
+		.call_ok("plugin/switch", &json!({ "plugin": "repositories", "enabled": false }))
+		.await;
+	let off = client
+		.call("project/list_repositories", &parameters)
+		.await
+		.expect_err("the plugin is off");
+
+	assert_eq!(off.code, error_code::REPOSITORIES_NOT_KNOWN);
 }
 
 /// Both find the place free when they start, and only one makes the worktree.

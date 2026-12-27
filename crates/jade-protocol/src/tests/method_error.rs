@@ -22,6 +22,7 @@ use crate::PluginIdentifier;
 use crate::PluginSwitchError;
 use crate::ProjectAddError;
 use crate::ProjectIdentifier;
+use crate::ProjectListRepositoriesError;
 use crate::ProjectRemoveError;
 use crate::ProjectRenameError;
 use crate::ProjectSetMarkError;
@@ -321,6 +322,23 @@ fn every_error_of_an_image_comes_back_the_same() -> TestResult {
 	assert_errors_round_trip(vec![
 		(SessionReadImageError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
 		(SessionReadImageError::from(not_found), error_code::IMAGE_NOT_FOUND, "imageNotFound"),
+	])?;
+
+	let failed = reason::ViewFailed { plugin: PluginIdentifier::new("git"), problem: "git is not there".to_owned() };
+
+	assert_errors_round_trip(vec![
+		(ProjectListRepositoriesError::from(project_not_found()), error_code::PROJECT_NOT_FOUND, "projectNotFound"),
+		(
+			ProjectListRepositoriesError::from(folder_missing()),
+			error_code::PROJECT_FOLDER_MISSING,
+			"projectFolderMissing",
+		),
+		(
+			ProjectListRepositoriesError::from(reason::RepositoriesNotKnown {}),
+			error_code::REPOSITORIES_NOT_KNOWN,
+			"repositoriesNotKnown",
+		),
+		(ProjectListRepositoriesError::from(failed), error_code::VIEW_FAILED, "viewFailed"),
 	])?;
 
 	let no_worktree = reason::WorktreeNotFound {

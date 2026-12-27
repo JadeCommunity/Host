@@ -14,6 +14,9 @@ use super::sessions::Inner;
 use super::sessions::Sessions;
 use crate::event_log::Detail;
 use crate::event_log::yes_or_no;
+use crate::plugin::Export;
+use crate::plugin::Plugin;
+use crate::plugin::PluginHost;
 use crate::session_store::RequestFailure;
 use crate::session_store::SessionStore;
 use crate::session_store::StoreError;
@@ -30,9 +33,16 @@ use crate::worktree::Stop;
 use crate::worktree::StopReceiver;
 use crate::worktree::StopSender;
 use crate::worktree::plan;
+use crate::worktree::real_path;
 use crate::worktree::stop_channel;
+use crate::worktree::worktrees_folder_of;
+use jade_protocol::PluginIdentifier;
+use jade_protocol::ProjectIdentifier;
+use jade_protocol::ProjectListRepositoriesError;
+use jade_protocol::ProjectRepositories;
 use jade_protocol::Session;
 use jade_protocol::SessionError;
+use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionReadWorktreeOutputError;
 use jade_protocol::SessionReadWorktreeOutputParameters;
 use jade_protocol::SessionWorktree;
@@ -40,6 +50,8 @@ use jade_protocol::WorktreeChoice;
 use jade_protocol::WorktreeOutput;
 use jade_protocol::WorktreeProblem;
 use jade_protocol::WorktreeState;
+use jade_protocol::method::reason::RepositoriesNotKnown;
+use jade_protocol::method::reason::ViewFailed;
 use jade_protocol::method::reason::WorktreeNotFound;
 use jade_protocol::method::reason::WorktreeNotPossible;
 use std::collections::HashSet;
@@ -49,6 +61,10 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::time::Duration;
+
+/// How long a plugin has for an answer about repositories. It can have to ask a server.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 
 /// The command that makes a worktree of a session now, when one runs.
 #[derive(Default)]
@@ -366,6 +382,39 @@ impl Sessions {
 		};
 	}
 
+	/// The repositories in which a session of `project` can work, as the first plugin that
+	/// knows repositories finds them now, with the sessions that work in their worktrees.
+	///
+	/// # Errors
+	///
+	/// Fails when no project has the identifier, when its folder is gone, when no plugin that
+	/// is on knows repositories, and when the plugin gives no answer.
+	pub async fn list_repositories(
+		&self,
+		project: &ProjectIdentifier,
+	) -> Result<ProjectRepositories, ProjectListRepositoriesError> {
+		let runtime = self.inner.runtime.wait().await;
+		let folder = self.inner.project_folder::<ProjectListRepositoriesError>(project)?;
+		let plugin = knows_repositories(&runtime.plugins).ok_or(RepositoriesNotKnown {})?;
+
+		let mut listed = plugin.list_repositories(&folder, ANSWER_LIMIT).await.map_err(|error| {
+			let plugin = PluginIdentifier::new(plugin.manifest().identifier.clone());
+
+			return ViewFailed { plugin, problem: error.to_string() };
+		})?;
+
+		for repository in &mut listed.repositories {
+			repository.worktrees_folder = worktrees_folder_of(Path::new(&repository.folder))
+				.map_or_default(|folder| return folder.to_string_lossy().into_owned());
+
+			for worktree in &mut repository.worktrees {
+				worktree.sessions = self.inner.sessions_in(Path::new(&worktree.folder));
+			}
+		}
+
+		return Ok(listed);
+	}
+
 	/// What the command of a worktree of a session printed, so far or at its last run.
 	///
 	/// # Errors
@@ -390,6 +439,30 @@ impl Sessions {
 }
 
 impl Inner {
+	/// The sessions that work in the worktree in `folder` and are not settled, oldest first.
+	fn sessions_in(&self, folder: &Path) -> Vec<SessionIdentifier> {
+		let folder = real_path(folder);
+
+		let mut sessions: Vec<Session> = self
+			.records()
+			.iter()
+			.filter(|record| {
+				return !record.is_settled()
+					&& (real_path(record.folder()).starts_with(&folder)
+						|| record
+							.details()
+							.worktrees
+							.iter()
+							.any(|worktree| return real_path(Path::new(&worktree.folder)) == folder));
+			})
+			.map(|record| return record.details())
+			.collect();
+
+		sessions.sort_by(|one, other| return one.created_at.cmp(&other.created_at));
+
+		return sessions.into_iter().map(|session| return session.identifier).collect();
+	}
+
 	/// What the agent has to know about the worktrees of its session and did not hear yet.
 	pub(super) fn worktree_line(&self, record: &SessionRecord) -> Option<String> {
 		// Most sessions have none, and need no look into the database.
@@ -468,6 +541,13 @@ pub(super) fn interrupt_worktrees(store: &SessionStore, details: &mut Session) -
 	)));
 
 	return Ok(true);
+}
+
+/// The first plugin that is on and knows repositories.
+fn knows_repositories(plugins: &PluginHost) -> Option<&Plugin> {
+	return plugins
+		.plugins()
+		.find(|plugin| return plugin.is_on() && plugin.manifest().has_export(Export::WorktreeEvents));
 }
 
 fn is_ready(worktree: &SessionWorktree) -> bool {

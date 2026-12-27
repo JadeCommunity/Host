@@ -74,6 +74,8 @@ pub use self::method::PluginSwitchError;
 pub use self::method::PluginSwitchParameters;
 pub use self::method::ProjectAddError;
 pub use self::method::ProjectAddParameters;
+pub use self::method::ProjectListRepositoriesError;
+pub use self::method::ProjectListRepositoriesParameters;
 pub use self::method::ProjectListResult;
 pub use self::method::ProjectRemoveError;
 pub use self::method::ProjectRemoveParameters;

@@ -46,13 +46,20 @@ interface reports {
 interface script {
     use reports.{failure};
 
-    /// Runs `source`, the `server.js` of a plugin, and keeps what it exports.
-    /// `driver` says whether the plugin must export the driver, and
-    /// `program-events` and `change-events` whether it must export those.
+    /// The interfaces that a plugin exports besides `agents`.
+    flags exports {
+        driver,
+        program-events,
+        change-events,
+        worktree-events,
+    }
+
+    /// Runs `source`, the `server.js` of a plugin, and keeps what it exports. It must
+    /// export `agents` and each of `exports`.
     ///
     /// The host calls it once, before any other function. After a failure the
     /// instance is of no use.
-    load: func(source: string, driver: bool, program-events: bool, change-events: bool) -> result<_, failure>;
+    load: func(source: string, exports: exports) -> result<_, failure>;
 }
 
 /// What the runner has besides the interfaces of a plugin.
@@ -63,8 +70,9 @@ world runner-entry {
 
 /// The runner.
 world runner {
-    include jade:host/driver-entry@0.7.2;
-    include jade:host/program-entry@0.7.2;
-    include jade:host/changes-entry@0.7.2;
+    include jade:host/driver-entry@0.7.3;
+    include jade:host/program-entry@0.7.3;
+    include jade:host/changes-entry@0.7.3;
+    include jade:host/worktrees-entry@0.7.3;
     include runner-entry;
 }

@@ -8,9 +8,8 @@ use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::settings;
 use super::bindings::runner::jade::runner::reports::Level;
-use super::changes::Answer;
-use super::changes::AskError;
-use super::changes::Question;
+use super::bindings::worktrees::exports::jade::host::worktree_events::CheckRequest;
+use super::bindings::worktrees::exports::jade::host::worktree_events::ListRequest;
 use super::changes::read_answer;
 use super::driver::DriverAction;
 use super::driver::DriverCommand;
@@ -30,6 +29,9 @@ use super::manifest::Interface;
 use super::manifest::Manifest;
 use super::manifest::SUPPORTED_HOST_API;
 use super::programs::ProgramAccess;
+use super::question::Answer;
+use super::question::AskError;
+use super::question::Question;
 use super::runtime::PluginState;
 use super::runtime::Running;
 use super::runtime::Runtime;
@@ -39,12 +41,16 @@ use super::settings::PluginSettings;
 use super::source::PluginFiles;
 use super::source::PluginOrigin;
 use super::view::DeclaredViewKind;
+use super::worktrees::read_check;
+use super::worktrees::read_repositories;
 use crate::environment::HostEnvironment;
 use jade_protocol::ChangedContent;
 use jade_protocol::ChangesAnswer;
 use jade_protocol::ChangesReadFileParameters;
 use jade_protocol::Comparison;
+use jade_protocol::ProjectRepositories;
 use jade_protocol::SessionIdentifier;
+use jade_protocol::WorktreeCheck;
 use std::collections::BTreeMap;
 use std::path::Component;
 use std::path::Path;
@@ -96,7 +102,7 @@ pub struct Plugin {
 	instantiations: AtomicU64,
 	programs: Arc<ProgramBounds>,
 
-	/// The number of the last question about the changes of a session.
+	/// The number of the last question that the plugin answers later.
 	questions: AtomicU32,
 
 	/// Declared last, so that it stops after the instances. A call that tells the plugin
@@ -436,7 +442,7 @@ impl Plugin {
 		return match self.ask(&question, limit).await? {
 			Answer::Look(text) => read_answer(&text),
 			Answer::Failed(problem) => Err(AskError::Failed(problem)),
-			Answer::File(_) => Err(AskError::Invalid("it is about a file".to_owned())),
+			_ => Err(another_question()),
 		};
 	}
 
@@ -462,7 +468,51 @@ impl Plugin {
 		return match self.ask(&question, limit).await? {
 			Answer::File(content) => Ok(content),
 			Answer::Failed(problem) => Err(AskError::Failed(problem)),
-			Answer::Look(_) => Err(AskError::Invalid("it is not about a file".to_owned())),
+			_ => Err(another_question()),
+		};
+	}
+
+	/// Asks the plugin in which repositories a session of the project in `folder` can work,
+	/// as [`look`](Self::look) does (T-0248).
+	///
+	/// # Errors
+	///
+	/// Returns an error as `look` does.
+	pub async fn list_repositories(&self, folder: &Path, limit: Duration) -> Result<ProjectRepositories, AskError> {
+		let question = Question::Repositories(ListRequest {
+			number: self.next_question(),
+			folder: folder.to_string_lossy().into_owned(),
+		});
+
+		return match self.ask(&question, limit).await? {
+			Answer::Repositories(text) => read_repositories(&text),
+			Answer::Failed(problem) => Err(AskError::Failed(problem)),
+			_ => Err(another_question()),
+		};
+	}
+
+	/// Asks the plugin what would be lost with the worktree in `folder` of the repository
+	/// whose first folder is `repository`, as [`look`](Self::look) does.
+	///
+	/// # Errors
+	///
+	/// Returns an error as `look` does.
+	pub async fn check_worktree(
+		&self,
+		repository: &str,
+		folder: &str,
+		limit: Duration,
+	) -> Result<WorktreeCheck, AskError> {
+		let question = Question::Worktree(CheckRequest {
+			number: self.next_question(),
+			repository: repository.to_owned(),
+			folder: folder.to_owned(),
+		});
+
+		return match self.ask(&question, limit).await? {
+			Answer::Worktree(text) => read_check(&text),
+			Answer::Failed(problem) => Err(AskError::Failed(problem)),
+			_ => Err(another_question()),
 		};
 	}
 
@@ -636,6 +686,10 @@ impl Plugin {
 
 		return self.logged("starting an instance", runtime.start(state, &self.limits).await);
 	}
+}
+
+fn another_question() -> AskError {
+	return AskError::Invalid("it is for another question".to_owned());
 }
 
 /// What the host asks about the changes of a session.

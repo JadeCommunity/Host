@@ -38,9 +38,11 @@ use crate::PluginIdentifier;
 use crate::PluginSwitchParameters;
 use crate::Project;
 use crate::ProjectAddParameters;
+use crate::ProjectListRepositoriesParameters;
 use crate::ProjectListResult;
 use crate::ProjectRemoveParameters;
 use crate::ProjectRenameParameters;
+use crate::ProjectRepositories;
 use crate::ProjectSetMarkParameters;
 use crate::ProjectSetWorktreesParameters;
 use crate::ProjectWorktrees;
@@ -82,6 +84,7 @@ use crate::TranscriptEntry;
 use crate::TurnState;
 use crate::Update;
 use crate::WorktreeChoice;
+use crate::WorktreeHoldKind;
 use crate::WorktreeOutput;
 use crate::WorktreeProblem;
 use crate::WorktreeState;
@@ -225,6 +228,10 @@ fn the_samples_hold_every_value_of_the_string_enums_of_the_model() {
 	let worktrees = samples::session_worktrees();
 
 	assert_covers(worktrees.iter().map(|worktree| worktree.state.as_str()), WorktreeState::KNOWN);
+
+	let holds = samples::worktree_check().holds;
+
+	assert_covers(holds.iter().map(|hold| hold.kind.as_str()), WorktreeHoldKind::KNOWN);
 }
 
 #[test]
@@ -248,6 +255,7 @@ fn every_value_of_every_string_enum_comes_back_the_same() -> TestResult {
 	assert_string_enum_round_trip::<ToolCallCategory>(ToolCallCategory::KNOWN)?;
 	assert_string_enum_round_trip::<ToolCallStatus>(ToolCallStatus::KNOWN)?;
 	assert_string_enum_round_trip::<TurnState>(TurnState::KNOWN)?;
+	assert_string_enum_round_trip::<WorktreeHoldKind>(WorktreeHoldKind::KNOWN)?;
 	assert_string_enum_round_trip::<WorktreeProblem>(WorktreeProblem::KNOWN)?;
 	assert_string_enum_round_trip::<WorktreeState>(WorktreeState::KNOWN)?;
 
@@ -413,6 +421,17 @@ fn the_parameters_and_results_about_worktrees_come_back_the_same() -> TestResult
 		session: samples::session_identifier(),
 		folder: "/work/Worktrees/host/fix".to_owned(),
 	})?;
+
+	assert_round_trip(&ProjectListRepositoriesParameters { project: samples::project().identifier })?;
+	assert_round_trip(&samples::project_repositories())?;
+	assert_round_trip(&samples::worktree_check())?;
+
+	// What the host says and a plugin leaves out.
+	let answer = serde_json::json!({ "repositories": [{ "folder": "/work", "worktrees": [{ "folder": "/fix" }] }] });
+	let repositories: ProjectRepositories = serde_json::from_value(answer)?;
+
+	assert_eq!(repositories.repositories[0].worktrees_folder, "");
+	assert_eq!(repositories.repositories[0].worktrees[0].sessions, []);
 
 	for truncated in [false, true] {
 		assert_round_trip(&WorktreeOutput { text: "Preparing worktree\n".to_owned(), truncated })?;

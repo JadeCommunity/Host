@@ -19,6 +19,7 @@ mod driver;
 mod mismatch;
 mod programs;
 mod settings;
+mod worktrees;
 
 /// How many bytes become a string at a time.
 const CHUNK_BYTES: usize = 8 * 1024;
