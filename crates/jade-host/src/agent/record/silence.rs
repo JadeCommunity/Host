@@ -8,7 +8,6 @@
 
 use super::RecordState;
 use super::SessionRecord;
-use super::Standing;
 use crate::agent::letter::in_line;
 use crate::event_log::Detail;
 use crate::event_log::yes_or_no;
@@ -119,7 +118,7 @@ impl SessionRecord {
 	/// one rests and its queue goes on by itself, so nothing waits for the person, and
 	/// those neither work nor wait for others.
 	fn find_silent(&self, state: &RecordState) -> Vec<Arc<Self>> {
-		let goes_on_by_itself = state.standing == Standing::Kept
+		let goes_on_by_itself = !state.is_deleted()
 			&& state.cache.details().state == SessionState::Active
 			&& state
 				.cache
@@ -135,7 +134,9 @@ impl SessionRecord {
 		started.retain(|started| {
 			let mut state = started.lock();
 
-			return state.has_open_work()
+			// One that the person deletes is news in a moment.
+			return !state.is_deleted()
+				&& state.has_open_work()
 				&& state.cache.details().state != SessionState::Working
 				&& !started.waits_for_started(&mut state);
 		});

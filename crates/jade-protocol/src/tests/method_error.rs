@@ -40,6 +40,7 @@ use crate::SessionCancelStartedError;
 use crate::SessionCloseError;
 use crate::SessionCreateError;
 use crate::SessionDeleteError;
+use crate::SessionDeletion;
 use crate::SessionOpenError;
 use crate::SessionPromptError;
 use crate::SessionReadImageError;
@@ -128,6 +129,22 @@ fn every_error_of_the_methods_of_the_host_comes_back_the_same() -> TestResult {
 }
 
 #[test]
+fn a_person_agreed_to_what_is_no_more_than_they_saw() {
+	let deletion = |works, started, started_working| return SessionDeletion { works, started, started_working };
+	let agreed = deletion(false, 3, 1);
+
+	for actual in [agreed, deletion(false, 3, 0), deletion(false, 0, 0)] {
+		assert!(agreed.covers(&actual), "{actual:?}");
+	}
+
+	for actual in [deletion(true, 3, 1), deletion(false, 4, 1), deletion(false, 3, 2)] {
+		assert!(!agreed.covers(&actual), "{actual:?}");
+	}
+
+	assert!(deletion(true, 0, 0).covers(&deletion(false, 0, 0)));
+}
+
+#[test]
 fn the_work_of_the_sessions_reads_as_a_sentence() {
 	let cases = [
 		(HostSessions::default(), "no session works"),
@@ -213,11 +230,16 @@ fn every_error_of_the_methods_that_start_and_end_sessions_comes_back_the_same() 
 		"sessionNotFound",
 	)])?;
 
-	assert_errors_round_trip(vec![(
-		SessionDeleteError::from(session_not_found()),
-		error_code::SESSION_NOT_FOUND,
-		"sessionNotFound",
-	)])?;
+	let deletion = SessionDeletion { works: true, started: 3, started_working: 1 };
+
+	assert_errors_round_trip(vec![
+		(SessionDeleteError::from(session_not_found()), error_code::SESSION_NOT_FOUND, "sessionNotFound"),
+		(
+			SessionDeleteError::from(reason::DeletionNotAgreed { deletion }),
+			error_code::DELETION_NOT_AGREED,
+			"deletionNotAgreed",
+		),
+	])?;
 
 	return Ok(());
 }

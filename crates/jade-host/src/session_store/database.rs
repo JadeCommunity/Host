@@ -8,6 +8,10 @@ use super::assignments::write_assigned;
 use super::assignments::write_told;
 use super::backup;
 use super::cache::SessionFacts;
+use super::deleted::DELETED_SCHEMA;
+use super::deleted::DeletedSession;
+use super::deleted::read_deleted;
+use super::deleted::write_heard;
 use super::error::StoreError;
 use super::images::IMAGES_SCHEMA;
 use super::images::StoredImage;
@@ -71,7 +75,7 @@ pub const DATABASE_FILE_NAME: &str = "sessions.sqlite";
 /// copies it (see [`backup`]) and runs the ones it lacks, and a new database runs
 /// all of them. They are one transaction, so a database has the version of the
 /// host before or that of this one, and none in between.
-const MIGRATIONS: [&str; 15] = [
+const MIGRATIONS: [&str; 16] = [
 	SESSIONS_SCHEMA,
 	LINE_COUNTS_MIGRATION,
 	PROJECTS_SCHEMA,
@@ -87,6 +91,7 @@ const MIGRATIONS: [&str; 15] = [
 	ASSIGNMENTS_SCHEMA,
 	TURN_MARKS_REMOVAL,
 	PICK_MIGRATION,
+	DELETED_SCHEMA,
 ];
 
 /// How long a write waits for another connection to the file, such as a copy
@@ -232,6 +237,9 @@ pub struct StoredSession {
 	/// The work that its parent waits for, and the last that it heard of, oldest first.
 	pub assignments: Vec<Assignment>,
 
+	/// The sessions that it waited for and that the person deleted, until it heard of it.
+	pub deleted: Vec<DeletedSession>,
+
 	/// What an overview shows of the session. Only read for one that another session
 	/// started, because no other is in an overview.
 	pub facts: SessionFacts,
@@ -296,6 +304,9 @@ pub struct StoreChange<'a> {
 
 	/// What the session heard of the work of those that it started.
 	pub told: &'a [(SessionIdentifier, Assignment)],
+
+	/// The sessions that the session heard were deleted.
+	pub heard: &'a [DeletedSession],
 }
 
 impl StoreChange<'_> {
@@ -390,6 +401,7 @@ impl StoreChange<'_> {
 
 		write_assigned(&mut statements, session, self.assigned);
 		write_told(&mut statements, self.told);
+		write_heard(&mut statements, self.heard);
 
 		if let Some((sequence, _)) = self.updates.last() {
 			let retention = u64::try_from(retention).unwrap_or(u64::MAX);
@@ -485,6 +497,7 @@ impl SessionStore {
 		let connection = self.lock();
 
 		let mut assignments = read_assignments(&connection)?;
+		let mut deleted = read_deleted(&connection)?;
 
 		let sessions: Vec<StoredSession> = connection
 			.prepare(
@@ -496,7 +509,9 @@ impl SessionStore {
 							SELECT 1 FROM sessions AS started
 							JOIN assignments ON assignments.session = started.identifier
 							WHERE started.parent = sessions.identifier AND assignments.stage = 'open'
-						) AS has_queue,
+						)
+						OR EXISTS (SELECT 1 FROM deleted_sessions WHERE deleted_sessions.parent = sessions.identifier)
+						AS has_queue,
 					CASE WHEN parent IS NOT NULL THEN (
 						SELECT json_extract(extras, '$.usage.cost') FROM caches WHERE caches.session = sessions.identifier
 					) END AS cost,
@@ -510,7 +525,7 @@ impl SessionStore {
 				FROM sessions
 				ORDER BY created_at, identifier",
 			)?
-			.query_and_then([], |row| return read_session(row, &mut assignments))?
+			.query_and_then([], |row| return read_session(row, &mut assignments, &mut deleted))?
 			.collect::<Result<_, _>>()?;
 
 		drop(connection);
@@ -820,10 +835,11 @@ fn read_facts(row: &Row<'_>) -> Result<SessionFacts, StoreError> {
 }
 
 /// The session that a row of the query of `SessionStore::sessions` holds, with its
-/// work of `assignments`.
+/// work of `assignments` and what it has to hear of `deleted`.
 fn read_session(
 	row: &Row<'_>,
 	assignments: &mut HashMap<SessionIdentifier, Vec<Assignment>>,
+	deleted: &mut HashMap<SessionIdentifier, Vec<DeletedSession>>,
 ) -> Result<StoredSession, StoreError> {
 	let folder: Vec<u8> = row.get("folder")?;
 	let error: Option<String> = row.get("error")?;
@@ -852,6 +868,7 @@ fn read_session(
 
 	return Ok(StoredSession {
 		assignments: assignments.remove(&details.identifier).unwrap_or_default(),
+		deleted: deleted.remove(&details.identifier).unwrap_or_default(),
 		details,
 		plugin: row.get("plugin")?,
 		folder: PathBuf::from(OsStr::from_bytes(&folder)),

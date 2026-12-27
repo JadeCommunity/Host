@@ -12,9 +12,9 @@
 
 use super::RecordState;
 use super::SessionRecord;
-use super::Standing;
 use super::overview::Sign;
 use crate::agent::prompt::CheckedPrompt;
+use crate::session_store::DeletedSession;
 use jade_protocol::QueuePause;
 use jade_protocol::Session;
 use jade_protocol::SessionState;
@@ -45,6 +45,23 @@ impl SessionRecord {
 			.push(Arc::clone(session));
 
 		session.tell_overviews(Sign::State);
+	}
+
+	/// The person deleted `started`, which is gone. The agent of this session hears of it
+	/// when `deleted` names it, as it hears of one that was stopped.
+	pub(in crate::agent) fn forget_started(&self, started: &Self, deleted: Option<DeletedSession>) {
+		let mut state = self.lock();
+
+		self.family
+			.started
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.retain(|session| return session.identifier != started.identifier);
+
+		state.deleted.extend(deleted);
+		self.find_reports(&mut state);
+		drop(state);
+		started.tell_overviews(Sign::State);
 	}
 
 	/// The session whose agent started this one.
@@ -130,9 +147,16 @@ impl SessionRecord {
 		return self.lock().cache.details().state == SessionState::Settled;
 	}
 
-	/// Whether the person deleted the session, and did not come back to it.
+	/// Whether the person deletes the session.
 	pub(in crate::agent) fn is_deleted(&self) -> bool {
-		return self.lock().standing == Standing::Deleted;
+		return self.lock().is_deleted();
+	}
+
+	/// Whether the parent asked for something here and did not hear how it ended.
+	pub(in crate::agent) fn is_owed(&self) -> bool {
+		let has_untold = self.lock().assignments.iter().any(|work| return !work.stage.is_told());
+
+		return has_untold || self.is_awaited();
 	}
 
 	/// Whether another session can write to this one. Nobody reads what one gets
@@ -140,7 +164,7 @@ impl SessionRecord {
 	pub(in crate::agent) fn hears_others(&self) -> bool {
 		let state = self.lock();
 
-		return state.standing == Standing::Kept && state.cache.details().state != SessionState::Settled;
+		return !state.is_deleted() && state.cache.details().state != SessionState::Settled;
 	}
 
 	/// Settles a session that the person settled while others under it worked, once
@@ -163,11 +187,9 @@ impl SessionRecord {
 	}
 
 	/// Whether the person settled the session meanwhile, and nothing goes on under
-	/// it. That of one that they deleted does not matter.
+	/// it.
 	pub(super) fn may_settle(&self, state: &RecordState) -> bool {
-		let is_free = || return state.standing == Standing::Deleted || !self.has_moving_started();
-
-		return state.cache.details().settles_after_turn && is_free();
+		return state.cache.details().settles_after_turn && !self.has_moving_started();
 	}
 
 	/// Whether something goes on under this session without the person.
@@ -186,9 +208,14 @@ impl SessionRecord {
 	}
 
 	/// Whether a report of a session that this one started is to come, also when it
-	/// waits for the person first. The person did not delete this one.
+	/// waits for the person first, or the news that the person deleted one. The person does
+	/// not delete this one.
 	pub(super) fn expects_reports(&self, state: &RecordState) -> bool {
-		return state.standing == Standing::Kept && self.started().iter().any(|session| return session.is_awaited());
+		let expects = || {
+			return !state.deleted.is_empty() || self.started().iter().any(|session| return session.is_awaited());
+		};
+
+		return !state.is_deleted() && expects();
 	}
 
 	/// Whether the parent has something to come from this session: it asked for a turn

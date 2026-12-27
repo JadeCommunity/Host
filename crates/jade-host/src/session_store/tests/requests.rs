@@ -144,6 +144,7 @@ fn a_database_of_version_3_gains_the_requests() {
 		sequence: 0,
 		pick: SessionPick::default(),
 		assignments: Vec::new(),
+		deleted: Vec::new(),
 		facts: SessionFacts::default(),
 	};
 

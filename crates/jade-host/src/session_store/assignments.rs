@@ -186,18 +186,24 @@ pub(super) fn read_assignments(
 	return Ok(assignments);
 }
 
-/// The sessions that `parent` started and did not hear about, oldest first. No
-/// turn runs when the host starts, so each of them has a report.
+/// The sessions that `parent` started and did not hear about, first those that the person
+/// deleted, each oldest first. No turn runs when the host starts, so each of the others has
+/// a report.
 pub(super) fn read_reports(
 	connection: &Connection,
 	parent: &SessionIdentifier,
 ) -> Result<Vec<SessionIdentifier>, StoreError> {
 	let sessions = connection
 		.prepare_cached(
-			"SELECT identifier FROM sessions
-			WHERE parent = ?1
-				AND EXISTS (SELECT 1 FROM assignments WHERE session = identifier AND stage = 'open')
-			ORDER BY created_at, identifier",
+			"SELECT identifier FROM (
+				SELECT session AS identifier, FALSE AS is_there, sequence AS age
+				FROM deleted_sessions WHERE parent = ?1
+				UNION ALL
+				SELECT identifier, TRUE, created_at FROM sessions
+				WHERE parent = ?1
+					AND EXISTS (SELECT 1 FROM assignments WHERE session = identifier AND stage = 'open')
+			)
+			ORDER BY is_there, age, identifier",
 		)?
 		.query_map([parent.as_str()], |row| return Ok(SessionIdentifier(row.get(0)?)))?
 		.collect::<Result<_, _>>()?;

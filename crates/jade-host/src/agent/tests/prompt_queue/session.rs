@@ -2,7 +2,6 @@
 
 use super::support::QueuedSession;
 use super::support::finishing;
-use super::support::sent;
 use super::support::waiting;
 use jade_protocol::HostSessions;
 use jade_protocol::PromptQueue;
@@ -51,21 +50,6 @@ async fn a_settled_session_keeps_its_paused_queue_until_it_comes_back() {
 	assert_eq!(back.details.state, SessionState::Active);
 	assert_eq!(back.queue, settled.queue);
 	assert_eq!(queue.prompts_of_agents(), ["first"]);
-}
-
-#[tokio::test]
-async fn no_prompt_of_a_deleted_session_runs() {
-	let (mut queue, _) = QueuedSession::with_prompts(&finishing(), &["A", "B"]).await;
-
-	queue.call_ok("session/delete", json!({})).await;
-	queue.finish().await;
-	queue.until_rest().await;
-
-	let snapshot = queue.snapshot().await;
-
-	assert_eq!(snapshot.details.state, SessionState::Settled);
-	assert_eq!(snapshot.queue, PromptQueue::default());
-	assert_eq!((sent(&snapshot), queue.prompts_of_agents()), (vec!["first".to_owned()], vec!["first".to_owned()]));
 }
 
 #[tokio::test]

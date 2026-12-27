@@ -366,8 +366,6 @@ impl Changes {
 	}
 
 	fn on_sign(&self, session: &SessionIdentifier, sign: SessionSign) {
-		// Before the lock, because it reads the session.
-		let is_gone = self.inner.sessions.is_gone(session);
 		let mut state = self.inner.lock();
 
 		match sign {
@@ -390,16 +388,9 @@ impl Changes {
 
 				self.look_for_marks(&mut state, session);
 			}
-			// It settles once its turn ended.
-			SessionSign::Deleted if !is_gone => {}
-			SessionSign::Settled | SessionSign::Deleted => {
+			// It can have left changes, which are not of whoever works there next, so the plugins still know it.
+			SessionSign::Settled => {
 				state.settled.insert(session.clone());
-
-				// One that only settled can have left changes, which are not of whoever works there next.
-				if is_gone {
-					self.look_last(&mut state, session);
-				}
-
 				state.keep_watched(session, |_, watched| return watched.is_followed());
 				self.inner.forget_marks(&mut state, session);
 			}

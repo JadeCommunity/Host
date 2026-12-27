@@ -21,10 +21,7 @@ pub enum SessionSign {
 
 	Settled,
 
-	/// The person deleted the session. One that works settles only when its turn ends.
-	Deleted,
-
-	/// The session left the index.
+	/// The session left the index: the person deleted it, or its project was removed.
 	Removed,
 }
 

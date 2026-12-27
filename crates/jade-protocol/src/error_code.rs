@@ -177,3 +177,6 @@ pub const VIEW_NOT_FOUND: i64 = -32052;
 
 /// The plugin of a view did not give what a client asked for.
 pub const VIEW_FAILED: i64 = -32053;
+
+/// More goes with the session than the person agreed to delete.
+pub const DELETION_NOT_AGREED: i64 = -32054;

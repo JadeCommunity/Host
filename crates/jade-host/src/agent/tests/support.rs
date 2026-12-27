@@ -680,6 +680,15 @@ impl Client {
 			.await;
 	}
 
+	/// Deletes a session as a person does who agreed to whatever goes with it.
+	pub async fn delete(&mut self, session: &SessionIdentifier) -> Result<Value, ErrorObject> {
+		let agreed = json!({ "works": true, "started": 100, "startedWorking": 100 });
+
+		return self
+			.call("session/delete", &json!({ "session": session, "agreed": agreed }))
+			.await;
+	}
+
 	/// Subscribes to `topic` from `last_sequence`.
 	pub async fn subscribe_from(&mut self, topic: &str, last_sequence: Option<u64>) -> SubscribeResult {
 		let parameters = SubscribeParameters { topic: topic.to_owned(), last_sequence };

@@ -10,8 +10,6 @@ use crate::agent::tests::support::Client;
 use crate::agent::tests::support::Fixture;
 use jade_protocol::INDEX_TOPIC;
 use jade_protocol::Session;
-use jade_protocol::SessionDeleteOutcome;
-use jade_protocol::SessionDeleteResult;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionListResult;
 use jade_protocol::SessionState;
@@ -122,35 +120,6 @@ async fn after_a_restart_the_transcript_comes_from_the_cache_and_no_agent_starts
 	assert_eq!(transcript.get(1).map(|(_, text)| return text.as_str()), Some("Hello"), "{transcript:?}");
 	assert_eq!(transcript.first().map(|(_, text)| return text.as_str()), Some("Say hello"));
 	assert!(!fixture.sessions.has_agent(&session.identifier), "opening a session starts no agent");
-}
-
-#[tokio::test]
-async fn deleting_a_session_whose_agent_keeps_its_history_settles_it() {
-	let fixture = Fixture::new(&hello_script());
-	let (mut client, session) = session_with_a_reply(&fixture).await;
-
-	let parameters = json!({ "session": session.identifier });
-	let deleted: SessionDeleteResult = client.call_ok("session/delete", &parameters).await;
-	let state = state_in_index(&mut client, &session.identifier).await;
-
-	// A client that did not follow the session, as one that opens it now.
-	let mut reader = fixture.client().await;
-	reader.subscribe_from(&format!("session/{}", session.identifier), None).await;
-
-	let first = reader.next_numbered().await;
-	let snapshot = snapshot_of(&first.payload);
-
-	assert_eq!(deleted.outcome, SessionDeleteOutcome::Settled, "Jade says the agent keeps its history");
-	assert_eq!(state, SessionState::Settled);
-	assert_eq!(snapshot.details.state, SessionState::Settled);
-
-	let texts: Vec<_> = messages(&snapshot.transcript)
-		.into_iter()
-		.map(|(_, text)| return text)
-		.collect();
-
-	// The agent ends, and the scripted plugin can have added that it did.
-	assert!(texts.starts_with(&["Say hello".to_owned(), "Hello".to_owned()]), "the cache stays: {texts:?}");
 }
 
 #[tokio::test]

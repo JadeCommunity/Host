@@ -65,9 +65,6 @@ use jade_protocol::SessionCancelError;
 use jade_protocol::SessionCloseError;
 use jade_protocol::SessionCreateError;
 use jade_protocol::SessionCreateParameters;
-use jade_protocol::SessionDeleteError;
-use jade_protocol::SessionDeleteOutcome;
-use jade_protocol::SessionDeleteResult;
 use jade_protocol::SessionError;
 use jade_protocol::SessionIdentifier;
 use jade_protocol::SessionListResult;
@@ -157,6 +154,10 @@ pub(super) struct Inner {
 
 	/// Held while a turn of a started session starts, until it shows in the index.
 	pub started_turns: tokio::sync::Mutex<()>,
+
+	/// Held while sessions are deleted, so that two clients delete one after the other and
+	/// the second one finds what the first one left.
+	pub deleting: tokio::sync::Mutex<()>,
 
 	/// How many times each plugin lost its instance in a call of a session.
 	plugin_failures: Mutex<HashMap<String, u64>>,
@@ -305,6 +306,7 @@ impl Sessions {
 			runs: Mutex::new(HashMap::new()),
 			starts: Starts::default(),
 			started_turns: tokio::sync::Mutex::new(()),
+			deleting: tokio::sync::Mutex::new(()),
 			plugin_failures: Mutex::new(HashMap::new()),
 		};
 
@@ -412,8 +414,9 @@ impl Sessions {
 
 		let guard = record.starting.lock().await;
 
-		// A client that saw the session in the index can have started its agent meanwhile, and a session has one.
-		if self.inner.run(record.identifier()).is_none() {
+		// A client that saw the session in the index can have started its agent meanwhile, and a session has one, or deleted
+		// it.
+		if self.inner.knows(&record) && self.inner.run(record.identifier()).is_none() {
 			self.start(&record, None).await;
 		}
 
@@ -840,31 +843,6 @@ impl Sessions {
 		return Ok(());
 	}
 
-	/// Deletes a session, after the person confirmed it (D-0041).
-	///
-	/// No plugin of M-0001 deletes from an agent's history (D-0080), so the
-	/// agent keeps it, and the session settles instead: the result says so,
-	/// and the cache stays. The prompts that wait go, because no agent has them,
-	/// and none may run in a session that the person deleted. Every session under it
-	/// settles too, each one when its turn ends.
-	///
-	/// # Errors
-	///
-	/// Fails when no session has the identifier, and when the database cannot be read.
-	pub fn delete(
-		&self,
-		session: &SessionIdentifier,
-	) -> Result<SessionDeleteResult, RequestFailure<SessionDeleteError>> {
-		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
-
-		record.load()?;
-		record.empty_queue();
-		self.inner.settle_deleted(&record);
-		self.tell_above(&record);
-
-		return Ok(SessionDeleteResult { outcome: SessionDeleteOutcome::Settled });
-	}
-
 	/// Removes the sessions of a project, because the project is removed
 	/// (D-0045). It ends their agents and returns once the processes ended,
 	/// deletes the sessions and their transcripts from the host's cache and
@@ -875,6 +853,7 @@ impl Sessions {
 	///
 	/// Fails when the database cannot be written.
 	pub async fn remove_project_sessions(&self, project: &ProjectIdentifier) -> Result<usize, StoreError> {
+		let _deleting = self.inner.deleting.lock().await;
 		let records = self.inner.take_records_of(project);
 
 		for record in &records {
@@ -914,14 +893,6 @@ impl Sessions {
 	/// What happens to the sessions from now on. Only the first call gets it.
 	pub(crate) fn follow_signs(&self) -> UnboundedReceiver<(SessionIdentifier, SessionSign)> {
 		return self.inner.storage.signs.follow();
-	}
-
-	/// Whether the person deleted a session and nothing goes on in it.
-	pub(crate) fn is_gone(&self, session: &SessionIdentifier) -> bool {
-		return self
-			.inner
-			.record(session)
-			.is_ok_and(|record| return record.is_deleted() && record.is_settled());
 	}
 
 	/// The folder where the agent of a session runs.
@@ -1115,6 +1086,8 @@ impl Sessions {
 
 		let guard = record.starting.lock().await;
 
+		// Somebody can have deleted it meanwhile.
+		self.inner.record(session).map_err(RequestFailure::rejected)?;
 		self.inner.check_on(&record).map_err(RequestFailure::rejected)?;
 
 		if let Some(mut run) = self.inner.run(session) {
@@ -1406,6 +1379,24 @@ impl Inner {
 		drop(known);
 
 		return taken;
+	}
+
+	/// Takes sessions that the database no longer has out of the host, those further down
+	/// first, so that no client sees one without its parent.
+	pub(super) fn forget_sessions(&self, sessions: &[Arc<SessionRecord>]) {
+		let mut records = self.lock_records();
+
+		for session in sessions {
+			records.remove(session.identifier());
+		}
+
+		drop(records);
+
+		for session in sessions.iter().rev() {
+			self.lock_runs().remove(session.identifier());
+			self.storage.index.remove(session.identifier());
+			self.storage.signs.tell(session.identifier(), SessionSign::Removed);
+		}
 	}
 
 	pub(super) fn record(&self, session: &SessionIdentifier) -> Result<Arc<SessionRecord>, SessionNotFound> {

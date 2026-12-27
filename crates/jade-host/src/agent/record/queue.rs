@@ -251,30 +251,6 @@ impl SessionRecord {
 		return Ok(());
 	}
 
-	/// Removes the prompts that other sessions wrote.
-	pub(super) fn drop_prompts_of_sessions(&self, state: &mut RecordState) {
-		let of_person = state
-			.cache
-			.content()
-			.queue()
-			.prompts
-			.iter()
-			.filter(|prompt| return prompt.senders.is_empty())
-			.map(|prompt| return prompt.message.clone())
-			.collect();
-
-		self.arrange(state, of_person);
-	}
-
-	/// Removes every prompt that waits, as when the person deletes the session.
-	pub(in crate::agent) fn empty_queue(&self) {
-		let mut state = self.lock();
-
-		state.sent_now = None;
-		self.arrange(&mut state, Vec::new());
-		drop(state);
-	}
-
 	/// Checks that a prompt waits in the queue.
 	///
 	/// # Errors

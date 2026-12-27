@@ -588,15 +588,15 @@ async fn sessions_go_on_while_the_plugin_is_silent() {
 	assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 }
 
-/// Waits until the plugin heard that the session is gone, as often as `times` says.
-async fn until_gone(host: &Host, times: usize) {
+/// Waits until the plugin heard that the session is gone.
+async fn until_gone(host: &Host) {
 	let line = format!("gone {}", host.session);
 	let started = Instant::now();
 
 	loop {
 		let looks = host.looks();
 
-		if looks.iter().filter(|look| return **look == line).count() >= times {
+		if looks.contains(&line) {
 			return;
 		}
 
@@ -611,36 +611,22 @@ async fn a_plugin_forgets_a_session_that_is_deleted_and_not_one_that_settles() {
 	host.prompt().await;
 	until_marks(&mut host.client).await;
 
-	let session = json!({ "session": host.session });
-	host.client.call("session/settle", &session).await.expect("the session settles");
+	host.client
+		.call("session/settle", &json!({ "session": host.session }))
+		.await
+		.expect("the session settles");
 	assert_eq!(until_marks(&mut host.client).await.marks, None);
 	sleep(QUIET).await;
 	assert!(!host.looks().iter().any(|look| return look.starts_with("gone")), "{:?}", host.looks());
 
-	// It is settled already, so nothing else of it changes.
-	host.client
-		.call("session/delete", &session)
-		.await
-		.expect("the session is deleted");
-	until_gone(&host, 1).await;
-
-	// One that comes back is known again, and gone again when it is deleted again.
-	host.client
-		.call("session/bring_back", &session)
-		.await
-		.expect("the session comes back");
-	assert_eq!(until_marks(&mut host.client).await.marks, Some(usual_marks()));
-	host.client
-		.call("session/delete", &session)
-		.await
-		.expect("the session is deleted");
-	until_gone(&host, 2).await;
+	host.client.delete(&host.session).await.expect("the session is deleted");
+	until_gone(&host).await;
 }
 
 #[tokio::test]
-async fn a_session_that_is_deleted_while_it_works_is_gone_once_its_turn_ended() {
+async fn a_plugin_forgets_a_session_that_is_deleted_while_it_works() {
 	let mut host = Host::new().await;
-	let steps = [json!({ "sleep": 1500 }), done("turnEnded")];
+	let steps = [json!({ "sleep": 60_000 }), done("turnEnded")];
 
 	// The plugin knows it from a first turn.
 	host.prompt().await;
@@ -653,15 +639,8 @@ async fn a_session_that_is_deleted_while_it_works_is_gone_once_its_turn_ended() 
 		.expect("the agent ends");
 
 	host.prompt().await;
-	host.client
-		.call("session/delete", &json!({ "session": host.session }))
-		.await
-		.expect("the session is deleted");
-
-	sleep(Duration::from_millis(500)).await;
-	assert!(!host.looks().iter().any(|look| return look.starts_with("gone")), "{:?}", host.looks());
-
-	until_gone(&host, 1).await;
+	host.client.delete(&host.session).await.expect("the session is deleted");
+	until_gone(&host).await;
 	sleep(QUIET).await;
 	assert!(host.looks().last().is_some_and(|look| return look.starts_with("gone")), "{:?}", host.looks());
 }
@@ -677,5 +656,5 @@ async fn a_plugin_forgets_the_sessions_of_a_project_that_is_removed() {
 		.await
 		.expect("the project goes");
 
-	until_gone(&host, 1).await;
+	until_gone(&host).await;
 }

@@ -312,6 +312,7 @@ fn an_older_database_keeps_the_project_and_the_transcript_of_every_session() {
 		sequence: 0,
 		pick: SessionPick::default(),
 		assignments: Vec::new(),
+		deleted: Vec::new(),
 		facts: SessionFacts::default(),
 	};
 

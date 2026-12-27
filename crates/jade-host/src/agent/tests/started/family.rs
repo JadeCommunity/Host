@@ -1,4 +1,4 @@
-//! What stopping, settling and deleting a session do to those that it started.
+//! What stopping and settling a session do to those that it started.
 
 use super::support::FamilyHost;
 use super::support::ends_turn_of;
@@ -117,22 +117,4 @@ async fn a_session_that_rests_waits_with_settling_and_can_come_back() {
 	for session in [&parent, &first, &second] {
 		assert_eq!(host.state(session), SETTLED, "nothing works, so all settle at once");
 	}
-}
-
-#[tokio::test]
-async fn a_deleted_session_does_not_wait_and_those_that_it_started_settle_after_their_turn() {
-	let mut host = FamilyHost::new().await;
-	let parent = host.parent.clone();
-	let [working, resting] = host.started.clone();
-
-	host.work(&working).await;
-	host.call("session/delete", &parent).await;
-
-	assert_eq!(host.state(&parent), SETTLED);
-	assert_eq!(host.state(&resting), SETTLED);
-	assert_eq!(host.state(&working), (SessionState::Working, true));
-
-	host.finish(&working).await;
-
-	assert_eq!(host.state(&working), SETTLED);
 }
