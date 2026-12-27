@@ -2,10 +2,16 @@ use super::agent_files;
 use super::background::BackgroundPrograms;
 use super::background::Ended;
 use super::background::ProgramBounds;
+use super::bindings::changes::exports::jade::host::change_events::FileRequest;
+use super::bindings::changes::exports::jade::host::change_events::Look;
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::settings;
 use super::bindings::runner::jade::runner::reports::Level;
+use super::changes::Answer;
+use super::changes::AskError;
+use super::changes::Question;
+use super::changes::read_answer;
 use super::driver::DriverAction;
 use super::driver::DriverCommand;
 use super::driver::ListingAnswer;
@@ -32,7 +38,12 @@ use super::settings::AgentLaunch;
 use super::settings::PluginSettings;
 use super::source::PluginFiles;
 use super::source::PluginOrigin;
+use super::view::DeclaredViewKind;
 use crate::environment::HostEnvironment;
+use jade_protocol::ChangedContent;
+use jade_protocol::ChangesAnswer;
+use jade_protocol::ChangesReadFileParameters;
+use jade_protocol::Comparison;
 use jade_protocol::SessionIdentifier;
 use std::collections::BTreeMap;
 use std::path::Component;
@@ -41,10 +52,13 @@ use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::RwLock;
 use std::sync::Weak;
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::MutexGuard;
+use tokio::time::timeout;
 use wasmtime::Store;
 
 /// A plugin that loaded: its manifest, and its code when it has any, which is a
@@ -69,6 +83,7 @@ pub struct Plugin {
 	log: PluginLogger,
 	runtime: Option<Runtime>,
 	icons: BTreeMap<String, String>,
+	view_icons: BTreeMap<DeclaredViewKind, String>,
 	settings: RwLock<Arc<PluginSettings>>,
 
 	/// The instance that drives the sessions.
@@ -80,6 +95,9 @@ pub struct Plugin {
 
 	instantiations: AtomicU64,
 	programs: Arc<ProgramBounds>,
+
+	/// The number of the last question about the changes of a session.
+	questions: AtomicU32,
 
 	/// Declared last, so that it stops after the instances. A call that tells the plugin
 	/// of a program can outlive the host of the plugins.
@@ -114,6 +132,11 @@ impl Plugin {
 		return Ok(Arc::new_cyclic(|plugin| Self {
 			settings: RwLock::new(Arc::new(PluginSettings::defaults(&manifest))),
 			icons: read_icons(files, &manifest),
+			view_icons: manifest
+				.views
+				.iter()
+				.filter_map(|view| return Some((view.kind, read_icon(files, view.icon.as_deref()?)?)))
+				.collect(),
 			log: loader.log.of_plugin(&manifest.identifier),
 			manifest,
 			origin,
@@ -124,6 +147,7 @@ impl Plugin {
 			detection: Mutex::new(None),
 			instantiations: AtomicU64::new(0),
 			programs: Arc::new(ProgramBounds::new(loader.programs.clone(), Weak::clone(plugin))),
+			questions: AtomicU32::new(0),
 			_ticker: Arc::clone(&loader.ticker),
 		}));
 	}
@@ -139,6 +163,13 @@ impl Plugin {
 	#[must_use]
 	pub fn agent_icon(&self, agent: &str) -> Option<&str> {
 		return self.icons.get(agent).map(String::as_str);
+	}
+
+	/// The SVG document of the icon of the view of this kind, as
+	/// [`agent_icon`](Self::agent_icon) gives that of an agent.
+	#[must_use]
+	pub fn view_icon(&self, kind: DeclaredViewKind) -> Option<&str> {
+		return self.view_icons.get(&kind).map(String::as_str);
 	}
 
 	/// The settings of the plugin as they are now: the defaults until the host
@@ -384,6 +415,57 @@ impl Plugin {
 		self.log.line(Level::Warning, &text);
 	}
 
+	/// Asks the plugin what changed where a session works, and waits up to `limit` for
+	/// the answer (T-0242). The call runs in the instance for detection, and follows the
+	/// rules of [`detect`](Self::detect).
+	///
+	/// # Errors
+	///
+	/// Returns an error when the call fails, and when the plugin says that it has no
+	/// answer, gives none in time or gives one that is not valid.
+	pub async fn look(&self, look: &LookRequest<'_>, limit: Duration) -> Result<ChangesAnswer, AskError> {
+		let question = Question::Look(Look {
+			number: self.next_question(),
+			session: look.session.to_string(),
+			folder: look.folder.to_string_lossy().into_owned(),
+			comparison: look.comparison.to_string(),
+			edited: look.edited.to_vec(),
+			files: look.files,
+		});
+
+		return match self.ask(&question, limit).await? {
+			Answer::Look(text) => read_answer(&text),
+			Answer::Failed(problem) => Err(AskError::Failed(problem)),
+			Answer::File(_) => Err(AskError::Invalid("it is about a file".to_owned())),
+		};
+	}
+
+	/// Asks the plugin for the change of one file, as [`look`](Self::look) does.
+	///
+	/// # Errors
+	///
+	/// Returns an error as `look` does.
+	pub async fn read_changed_file(
+		&self,
+		request: &ChangesReadFileParameters,
+		limit: Duration,
+	) -> Result<ChangedContent, AskError> {
+		let question = Question::File(FileRequest {
+			number: self.next_question(),
+			session: request.changes.session.to_string(),
+			comparison: request.changes.comparison.to_string(),
+			repository: request.repository.clone(),
+			path: request.path.clone(),
+			old_path: request.old_path.clone(),
+		});
+
+		return match self.ask(&question, limit).await? {
+			Answer::File(content) => Ok(content),
+			Answer::Failed(problem) => Err(AskError::Failed(problem)),
+			Answer::Look(_) => Err(AskError::Invalid("it is not about a file".to_owned())),
+		};
+	}
+
 	/// Asks the driver how to run `agent` once so that it lists its models and
 	/// its modes, with the settings of the plugin (T-0078, T-0152). The listing runs in the
 	/// instance for detection, as [`detect`](Self::detect) does.
@@ -425,6 +507,26 @@ impl Plugin {
 				},
 			)
 			.await;
+	}
+
+	fn next_question(&self) -> u32 {
+		return self.questions.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+	}
+
+	async fn ask(&self, question: &Question, limit: Duration) -> Result<Answer, AskError> {
+		let mut slot = self.detection().await?;
+		let mut running = self.take_instance(&mut slot).await?;
+
+		let agent_program = self.settings().agent_program(&self.manifest);
+		let asked = running.ask(question, agent_program, &self.limits).await;
+		let answer = self.give_back(&mut slot, running, asked, question.function())?;
+		drop(slot);
+
+		// The other calls of the plugin go on meanwhile, and one of them answers.
+		return timeout(limit, answer)
+			.await
+			.map_err(|_| return AskError::TimedOut(limit))?
+			.map_err(|_| return AskError::Lost);
 	}
 
 	/// The place of the instance for detection, unless the plugin is off. Whoever turns it
@@ -536,6 +638,22 @@ impl Plugin {
 	}
 }
 
+/// What the host asks about the changes of a session.
+pub struct LookRequest<'a> {
+	pub session: &'a SessionIdentifier,
+
+	/// The folder where the agent runs.
+	pub folder: &'a Path,
+
+	pub comparison: &'a Comparison,
+
+	/// The files that the agent said it edited, the last one first.
+	pub edited: &'a [String],
+
+	/// Whether a client shows the files, and not only the marks.
+	pub files: bool,
+}
+
 /// The settings that `settings` gives the plugin, as the host API passes them.
 fn interface_settings(settings: &PluginSettings) -> Vec<settings::Setting> {
 	return settings
@@ -564,24 +682,21 @@ fn read_icons(files: &PluginFiles, manifest: &Manifest) -> BTreeMap<String, Stri
 	let mut icons = BTreeMap::new();
 
 	for agent in &manifest.agents {
-		let Some(icon) = &agent.icon else {
-			continue;
-		};
-
-		let relative = Path::new(icon);
-
-		if !relative.components().all(|part| return matches!(part, Component::Normal(_))) {
-			continue;
-		}
-
-		let Ok(bytes) = files.read(relative) else {
-			continue;
-		};
-
-		if let Ok(document) = String::from_utf8(bytes.into_owned()) {
+		if let Some(document) = agent.icon.as_deref().and_then(|icon| return read_icon(files, icon)) {
 			icons.insert(agent.identifier.clone(), document);
 		}
 	}
 
 	return icons;
+}
+
+/// Reads the SVG document at `icon`, a path inside the plugin's folder.
+fn read_icon(files: &PluginFiles, icon: &str) -> Option<String> {
+	let relative = Path::new(icon);
+
+	if !relative.components().all(|part| return matches!(part, Component::Normal(_))) {
+		return None;
+	}
+
+	return String::from_utf8(files.read(relative).ok()?.into_owned()).ok();
 }

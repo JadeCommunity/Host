@@ -9,6 +9,7 @@ pub use self::agent::AgentDeclaration;
 pub use self::bindings::exports::jade::host::agents::SignIn;
 pub use self::bindings::exports::jade::host::agents::Status as AgentStatus;
 pub use self::bindings::exports::jade::host::agents::Support as VersionSupport;
+pub use self::changes::AskError;
 pub use self::driver::DriverAction;
 pub use self::driver::DriverCommand;
 pub use self::driver::ListingAnswer;
@@ -22,6 +23,7 @@ pub use self::error::PluginHostError;
 pub use self::host::PluginFailure;
 pub use self::host::PluginHost;
 pub use self::limits::PluginLimits;
+pub use self::loaded::LookRequest;
 pub use self::loaded::Plugin;
 pub use self::log::PLUGIN_LOG_FILE_NAME;
 pub use self::log::PluginLog;
@@ -49,12 +51,15 @@ pub use self::settings::StandardSettings;
 pub use self::source::EmbeddedFile;
 pub use self::source::EmbeddedPlugin;
 pub use self::source::PluginOrigin;
+pub use self::view::DeclaredViewKind;
+pub use self::view::ViewDeclaration;
 
 pub mod bindings;
 
 mod agent;
 mod agent_files;
 mod background;
+mod changes;
 #[cfg(feature = "component-cache")]
 mod component_cache;
 mod driver;
@@ -72,6 +77,7 @@ mod runtime;
 mod setting;
 mod settings;
 mod source;
+mod view;
 
 #[cfg(test)]
 mod tests;

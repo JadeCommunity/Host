@@ -2,7 +2,7 @@
 ///
 /// The version in the package identifier is the version of the host API that a
 /// plugin targets. The host supports a range of versions at once (D-0032).
-package jade:host@0.7.1;
+package jade:host@0.7.2;
 
 /// Finding and running programs on the host.
 ///
@@ -174,6 +174,89 @@ interface program-events {
     /// that started it. It comes after the call that started the program, so that
     /// call cannot wait for it.
     on-ended: func(ended: ended-program);
+}
+
+/// What a plugin answers about the changes of a session (T-0242, since 0.7.2).
+///
+/// A plugin declares a view of the kind `changes` in its manifest, and then exports
+/// `change-events`. The host asks there, with a number for each question. The plugin
+/// answers here when it knows, in the same call or in a later one, such as
+/// `program-events.on-ended`. The host waits 30 seconds. An answer to a question that
+/// it does not wait for any more changes nothing.
+interface changes {
+    /// The change of a file.
+    variant file-content {
+        /// The standard output of this program of `background-programs` is the patch, in
+        /// the unified format of git. The host takes the output, so the plugin does not
+        /// read or release it. One of more than 4 MiB counts as too large.
+        patch(u32),
+        /// The content of the file is no text.
+        binary,
+        /// The change is too long to show.
+        too-large,
+        /// The file does not differ any more, or is gone.
+        gone,
+    }
+
+    /// Answers `on-look`, with the JSON of `ChangesAnswer` of `jade-protocol`. It can be
+    /// 4 MiB long. The host keeps the first 100 repositories, and the first 1000 files
+    /// of each list. The numbers in the answer stay, so they count every file.
+    answer-look: func(look: u32, answer: string);
+
+    /// Answers `on-file`.
+    answer-file: func(request: u32, content: file-content);
+
+    /// Says that the plugin has no answer to one of the two, with a problem for the
+    /// person.
+    fail: func(number: u32, problem: string);
+}
+
+/// What the host asks a plugin about the changes of a session. The calls run in the
+/// instance that detects agents, and reach programs as `agents.detect` does.
+interface change-events {
+    /// A question about what changed.
+    record look {
+        /// The number that the answer names.
+        number: u32,
+        /// Jade's identifier of the session.
+        session: string,
+        /// The absolute path of the folder where the agent of the session runs.
+        folder: string,
+        /// What to compare with, a value of `Comparison` of `jade-protocol`.
+        comparison: string,
+        /// The absolute paths of the files that the agent said it edited, since the
+        /// session began, without the ones that it named a second time. The last edited
+        /// one comes first, and there are up to 5000.
+        edited: list<string>,
+        /// Whether a client shows the files. Otherwise only the marks are of use.
+        files: bool,
+    }
+
+    /// A question about the change of one file.
+    record file-request {
+        /// The number that the answer names.
+        number: u32,
+        session: string,
+        comparison: string,
+        /// The `folder` of the repository, as the plugin gave it.
+        repository: string,
+        /// The `path` and the `oldPath` of the file, as the plugin gave them.
+        path: string,
+        old-path: option<string>,
+    }
+
+    /// Asks what changed where a session works. The host asks when a turn of the
+    /// session ended, when a client opens the view, and when the person asks. While a
+    /// client has the view open, it also asks a moment after the agent edited files.
+    /// It asks once for each comparison that a client shows, and has at most one open
+    /// question for each.
+    ///
+    /// The question has everything that the plugin needs, because the instance can be
+    /// a new one.
+    on-look: func(look: look);
+
+    /// Asks for the change of one file.
+    on-file: func(request: file-request);
 }
 
 /// The settings of a plugin, as the host gives them to the plugin's code
@@ -498,6 +581,13 @@ world server-entry {
 world program-entry {
     import background-programs;
     export program-events;
+}
+
+/// What a plugin with a view of changes has on top of its entry. Its manifest says so
+/// with `[[views]]`.
+world changes-entry {
+    import changes;
+    export change-events;
 }
 
 /// What the server entry of a plugin that drives agents imports and exports.

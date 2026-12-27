@@ -4,6 +4,9 @@ use super::background::git;
 use super::bindings::background::exports::jade::host::program_events;
 use super::bindings::background::jade::host::background_programs;
 use super::bindings::background::jade::host::background_programs::Refusal;
+use super::bindings::changes::exports::jade::host::change_events;
+use super::bindings::changes::jade::host::changes;
+use super::bindings::changes::jade::host::changes::FileContent;
 use super::bindings::exports::jade::host::agents;
 use super::bindings::exports::jade::host::driver;
 use super::bindings::jade::host::programs;
@@ -13,6 +16,10 @@ use super::bindings::runner::exports::jade::runner::script;
 use super::bindings::runner::jade::runner::reports;
 use super::bindings::runner::jade::runner::reports::Failure;
 use super::bindings::runner::jade::runner::reports::Level;
+use super::changes::Answer;
+use super::changes::OpenQuestions;
+use super::changes::PATCH_BYTES;
+use super::changes::Question;
 use super::error::CallError;
 use super::error::LoadError;
 use super::limits::MemoryLimiter;
@@ -26,8 +33,13 @@ use super::programs::AgentProgram;
 use super::programs::ProgramAccess;
 use super::runner::SharedRunner;
 use super::source::PluginFiles;
+use super::view::DeclaredViewKind;
+use jade_protocol::ChangedContent;
+use jade_protocol::FilePatch;
+use jade_protocol::NoPatch;
 use std::io;
 use std::path::Path;
+use tokio::sync::oneshot;
 use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 use wasmtime::Engine;
@@ -45,6 +57,9 @@ use wasmtime_wasi::WasiView;
 /// that the exports take.
 const TYPES_ONLY_INTERFACE: &str = "settings";
 
+/// The interface that a plugin gets for a view of changes.
+const CHANGES_INTERFACE: &str = "changes";
+
 /// The longest message of an error that a plugin throws, in bytes. A session
 /// shows it as its error.
 const MESSAGE_BYTES: usize = 2000;
@@ -53,6 +68,7 @@ const MESSAGE_BYTES: usize = 2000;
 pub(super) struct PluginState {
 	programs: ProgramAccess,
 	background: BackgroundPrograms,
+	questions: OpenQuestions,
 	limiter: MemoryLimiter,
 	log: PluginLogger,
 
@@ -73,6 +89,7 @@ impl PluginState {
 		return Self {
 			programs,
 			background,
+			questions: OpenQuestions::default(),
 			limiter: MemoryLimiter::new(limits.memory_bytes),
 			log,
 			failure: None,
@@ -113,6 +130,36 @@ impl background_programs::Host for PluginState {
 	}
 }
 
+impl changes::Host for PluginState {
+	async fn answer_look(&mut self, look: u32, answer: String) {
+		self.questions.answer(look, Answer::Look(answer));
+	}
+
+	async fn answer_file(&mut self, request: u32, content: FileContent) {
+		let content = match content {
+			FileContent::Patch(program) => match self.background.take(program) {
+				Some(patch) if patch.len() > PATCH_BYTES => ChangedContent::TooLarge(NoPatch {}),
+				Some(patch) => ChangedContent::Patch(FilePatch { patch: String::from_utf8_lossy(&patch).into_owned() }),
+				None => {
+					let problem = format!("the host keeps no output of the program {program}");
+					self.questions.answer(request, Answer::Failed(problem));
+
+					return;
+				}
+			},
+			FileContent::Binary => ChangedContent::Binary(NoPatch {}),
+			FileContent::TooLarge => ChangedContent::TooLarge(NoPatch {}),
+			FileContent::Gone => ChangedContent::Gone(NoPatch {}),
+		};
+
+		self.questions.answer(request, Answer::File(content));
+	}
+
+	async fn fail(&mut self, number: u32, problem: String) {
+		self.questions.answer(number, Answer::Failed(shorten(&problem, MESSAGE_BYTES)));
+	}
+}
+
 impl reports::Host for PluginState {
 	async fn fail(&mut self, failure: Failure) {
 		self.failure = Some(failure);
@@ -144,6 +191,7 @@ pub(super) struct Runtime {
 	agents: agents::GuestIndices,
 	driver: Option<driver::GuestIndices>,
 	program_events: Option<program_events::GuestIndices>,
+	change_events: Option<change_events::GuestIndices>,
 	script: Option<Script>,
 }
 
@@ -205,6 +253,13 @@ impl Runtime {
 			.transpose()
 			.map_err(|error| return instantiate_error(&error, store.data(), limits))?;
 
+		let change_events = self
+			.change_events
+			.as_ref()
+			.map(|indices| return indices.load(&mut store, &instance))
+			.transpose()
+			.map_err(|error| return instantiate_error(&error, store.data(), limits))?;
+
 		if let Some(script) = &self.script {
 			let guest = script
 				.loader
@@ -214,7 +269,13 @@ impl Runtime {
 			// Which call makes the instance is up to the host, so what the code reaches while it loads does not depend on it.
 			store.data_mut().programs.set_available(false);
 
-			let call = guest.call_load(&mut store, &script.source, driver.is_some(), program_events.is_some());
+			let call = guest.call_load(
+				&mut store,
+				&script.source,
+				driver.is_some(),
+				program_events.is_some(),
+				change_events.is_some(),
+			);
 			let outcome = timeout(limits.call_duration, call).await;
 
 			settle(outcome, store.data_mut(), limits)?.map_err(|failure| {
@@ -224,7 +285,7 @@ impl Runtime {
 			})?;
 		}
 
-		return Ok(Running { store, agents, driver, program_events });
+		return Ok(Running { store, agents, driver, program_events, change_events });
 	}
 
 	/// Reads the `server.js` at `relative`. No code of it runs yet, so an error
@@ -255,6 +316,7 @@ impl Runtime {
 				.interfaces
 				.contains(&Interface::BackgroundPrograms)
 				.then_some(runner.program_events),
+			change_events: manifest.view(DeclaredViewKind::Changes).map(|_| return runner.change_events),
 			script: Some(Script { source, loader: runner.script }),
 		});
 	}
@@ -291,6 +353,12 @@ impl Runtime {
 			link_background_programs(&mut linker)?;
 		}
 
+		let changes_view = manifest.view(DeclaredViewKind::Changes);
+
+		if changes_view.is_some() {
+			link_changes(&mut linker)?;
+		}
+
 		let instance = linker.instantiate_pre(&component).map_err(|error| return link_error(&error))?;
 
 		let agents = agents::GuestIndices::new(&instance).map_err(|error| return missing_export("agents", &error))?;
@@ -306,7 +374,20 @@ impl Runtime {
 			.transpose()
 			.map_err(|error| return missing_export("program-events", &error))?;
 
-		return Ok(Self { engine: engine.clone(), instance, agents, driver, program_events, script: None });
+		let change_events = changes_view
+			.map(|_| return change_events::GuestIndices::new(&instance))
+			.transpose()
+			.map_err(|error| return missing_export("change-events", &error))?;
+
+		return Ok(Self {
+			engine: engine.clone(),
+			instance,
+			agents,
+			driver,
+			program_events,
+			change_events,
+			script: None,
+		});
 	}
 }
 
@@ -322,6 +403,7 @@ pub(super) struct Running {
 	agents: agents::Guest,
 	driver: Option<driver::Guest>,
 	program_events: Option<program_events::Guest>,
+	change_events: Option<change_events::Guest>,
 }
 
 impl Running {
@@ -357,6 +439,41 @@ impl Running {
 		let outcome = timeout(limits.call_duration, call).await;
 
 		return settle(outcome, self.store.data_mut(), limits);
+	}
+
+	/// Asks the plugin `question`. It reaches its programs as in
+	/// [`detect`](Self::detect). The answer comes through what this returns, now or
+	/// after a later call.
+	pub(super) async fn ask(
+		&mut self,
+		question: &Question,
+		agent_program: Option<AgentProgram>,
+		limits: &PluginLimits,
+	) -> Result<oneshot::Receiver<Answer>, CallError> {
+		let state = self.store.data_mut();
+		let answer = state.questions.open(question.number());
+
+		// Without the view nobody answers, and whoever waits hears that at once.
+		let Some(events) = &self.change_events else {
+			state.questions = OpenQuestions::default();
+
+			return Ok(answer);
+		};
+
+		state.programs.set_available(true);
+		state.programs.set_agent(agent_program);
+
+		let call = async {
+			return match question {
+				Question::Look(look) => events.call_on_look(&mut self.store, look).await,
+				Question::File(request) => events.call_on_file(&mut self.store, request).await,
+			};
+		};
+
+		let outcome = timeout(limits.call_duration, call).await;
+		settle(outcome, self.store.data_mut(), limits)?;
+
+		return Ok(answer);
 	}
 
 	/// Ends the instance and the programs that it started. They got the signal when it
@@ -452,7 +569,9 @@ fn check_imports(engine: &Engine, component: &Component, manifest: &Manifest) ->
 			.map(|rest| return rest.split('@').next().unwrap_or(rest))
 			.ok_or_else(|| return LoadError::UnknownImport { import: name.to_owned() })?;
 
-		if interface == TYPES_ONLY_INTERFACE {
+		let is_of_view = interface == CHANGES_INTERFACE && manifest.view(DeclaredViewKind::Changes).is_some();
+
+		if interface == TYPES_ONLY_INTERFACE || is_of_view {
 			continue;
 		}
 
@@ -486,6 +605,12 @@ pub(super) fn link_programs(linker: &mut Linker<PluginState>) -> Result<(), Load
 /// its [`BackgroundPrograms`].
 pub(super) fn link_background_programs(linker: &mut Linker<PluginState>) -> Result<(), LoadError> {
 	return background_programs::add_to_linker::<PluginState, HasSelf<PluginState>>(linker, |state| return state)
+		.map_err(|error| return link_error(&error));
+}
+
+/// Links the answers about the changes of a session. Without a question they do nothing.
+pub(super) fn link_changes(linker: &mut Linker<PluginState>) -> Result<(), LoadError> {
+	return changes::add_to_linker::<PluginState, HasSelf<PluginState>>(linker, |state| return state)
 		.map_err(|error| return link_error(&error));
 }
 

@@ -1,6 +1,8 @@
 use super::agent::AgentDeclaration;
 use super::error::ManifestError;
 use super::setting::Setting;
+use super::view::DeclaredViewKind;
+use super::view::ViewDeclaration;
 use jade_protocol::HOST_SETTINGS;
 use semver::Version;
 use serde::Deserialize;
@@ -95,6 +97,10 @@ pub struct Manifest {
 	#[serde(default)]
 	pub agents: Vec<AgentDeclaration>,
 
+	/// The views the plugin declares, at most one of each kind (T-0242).
+	#[serde(default)]
+	pub views: Vec<ViewDeclaration>,
+
 	/// The settings the plugin declares. A person sets them in the configuration
 	/// file, under `[plugins.<identifier>.settings]` (D-0085).
 	#[serde(default)]
@@ -135,6 +141,12 @@ impl Manifest {
 	#[must_use]
 	pub fn has_export(&self, interface: Export) -> bool {
 		return self.exports.contains(&interface);
+	}
+
+	/// The view of this kind, when the manifest declares it.
+	#[must_use]
+	pub fn view(&self, kind: DeclaredViewKind) -> Option<&ViewDeclaration> {
+		return self.views.iter().find(|view| return view.kind == kind);
 	}
 
 	/// Whether the host supports the host API version that the plugin targets.
@@ -196,6 +208,16 @@ impl Manifest {
 			}
 		}
 
+		let mut kinds = BTreeSet::new();
+
+		for (index, view) in self.views.iter().enumerate() {
+			view.validate(index)?;
+
+			if !kinds.insert(view.kind) {
+				return Err(ManifestError::invalid(format!("views[{index}].kind"), "the kind is used twice"));
+			}
+		}
+
 		let mut keys = BTreeSet::new();
 
 		for (index, setting) in self.settings.iter().enumerate() {
@@ -227,6 +249,10 @@ impl Manifest {
 
 		if self.server.is_none() && self.component.is_none() && !self.exports.is_empty() {
 			return Err(ManifestError::invalid("exports", "a plugin without a server or a component exports nothing"));
+		}
+
+		if self.server.is_none() && self.component.is_none() && !self.views.is_empty() {
+			return Err(ManifestError::invalid("views", "a plugin without a server or a component has no views"));
 		}
 
 		return Ok(());

@@ -2,6 +2,7 @@
 #![cfg(target_family = "wasm")]
 
 mod background_programs;
+mod changes;
 mod component;
 mod console;
 mod engine;

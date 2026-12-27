@@ -158,6 +158,19 @@ fn manifest_refuses_an_agent_without_a_program() {
 }
 
 #[test]
+fn manifest_takes_one_view_of_each_kind_that_its_code_answers_for() {
+	let view = |name: &str| return format!("[[views]]\nkind = \"changes\"\nname = \"{name}\"\n");
+	let with_code = |views: &str| return parse(&minimal(&format!("server = \"server.js\"\n{views}")));
+
+	assert_eq!(with_code(&view("Changes")).expect("a valid manifest").views.len(), 1);
+	assert!(matches!(parse(&minimal(&view("Changes"))), Err(ManifestError::Invalid { ref key, .. }) if key == "views"));
+
+	for (views, refused) in [(view("a") + &view("b"), "views[1].kind"), (view(" "), "views[0].name")] {
+		assert!(matches!(with_code(&views), Err(ManifestError::Invalid { ref key, .. }) if key == refused), "{views}");
+	}
+}
+
+#[test]
 fn host_api_of_every_patch_is_supported_and_of_another_series_is_not() {
 	let manifest = parse(&minimal("")).expect("a valid manifest");
 	let supports = |version: &str| {

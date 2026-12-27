@@ -8,8 +8,8 @@ besides is in `wit/runner.wit` of this crate.
 # What a server.js is
 
 One ES module in one file, with everything it needs inside. The `plugin.toml` of the plugin names it with
-`server = "server.js"`, which takes the place of `component`. The only modules it can import are `jade:host/programs` and
-`jade:host/background-programs`. Any other import fails the load with an error that names the module.
+`server = "server.js"`, which takes the place of `component`. The only modules it can import are `jade:host/programs`,
+`jade:host/background-programs` and `jade:host/changes`. Any other import fails the load with an error that names the module.
 
 The module runs once in each instance, before the first call. It can use `await` at the top level. The host runs a plugin
 in up to two instances, one for the sessions and one for detection and the listing of models (D-0105), and they share no
@@ -17,8 +17,8 @@ state. After a call that passed a limit, the next call starts a new instance and
 
 # What it exports
 
-`agents` always, `driver` when the `plugin.toml` of the plugin has `exports = ["driver"]`, and `programEvents` when it has
-`interfaces = ["background-programs"]`. Each is an object, or an
+`agents` always, `driver` when the `plugin.toml` of the plugin has `exports = ["driver"]`, `programEvents` when it has
+`interfaces = ["background-programs"]`, and `changeEvents` when it has a view of the kind `changes`. Each is an object, or an
 instance of a class, with every function below. The runner checks that they are there when it loads the module, and
 calls each one as a method of its object. A function returns its answer or a promise of it.
 
@@ -38,6 +38,11 @@ export const driver: {
 
 export const programEvents: {
 	onEnded(ended: EndedProgram): Answer<unknown>;
+};
+
+export const changeEvents: {
+	onLook(look: Look): Answer<unknown>;
+	onFile(request: FileRequest): Answer<unknown>;
 };
 
 type Answer<Value> = Value | PromiseLike<Value>;
@@ -104,6 +109,24 @@ type EndedProgram = {
 	outputBytes: number;
 	standardError: string;
 };
+
+type Look = {
+	number: number;
+	session: string;
+	folder: string;
+	comparison: string;
+	edited: string[];
+	files: boolean;
+};
+
+type FileRequest = {
+	number: number;
+	session: string;
+	comparison: string;
+	repository: string;
+	path: string;
+	oldPath?: string;
+};
 ```
 
 `wit/host.wit` says what each function and each value means, and which strings hold the JSON of a type of `jade-protocol`.
@@ -151,6 +174,23 @@ the program is over. No promise can wait for that, because the event is a call o
 program. The output stays in the host. `read` gives a part of it, and `release` lets the host forget it, or ends a program
 that runs. A program that the host does not take is thrown as a failure of `run` is, with the payload `"not-declared"`,
 `"not-found"`, `"argument-refused"` or `"too-many-programs"`. `wit/host.wit` has the folders and the bounds.
+
+```ts
+declare module "jade:host/changes" {
+	export function answerLook(look: number, answer: string): void;
+
+	export function answerFile(
+		request: number,
+		content: { tag: "patch"; val: number } | { tag: "binary" } | { tag: "too-large" } | { tag: "gone" },
+	): void;
+
+	export function fail(number: number, problem: string): void;
+}
+```
+
+The host asks through `changeEvents`, and each question has a `number`. The plugin answers with that number, in the same
+call or in a later one, such as `programEvents.onEnded`. What `onLook` and `onFile` return has no meaning. When one of them
+throws, the client gets the message of the error.
 
 The `settings` interface of `wit/host.wit` has only types. The settings come as arguments.
 
