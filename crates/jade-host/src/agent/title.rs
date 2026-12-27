@@ -1,5 +1,7 @@
 use jade_protocol::ContentBlock;
 use jade_protocol::Session;
+use jade_protocol::TextContent;
+use std::borrow::Cow;
 
 /// How many characters of a prompt a title keeps, before the ellipsis that
 /// shows a cut.
@@ -79,8 +81,9 @@ fn title_of_prompt(prompt: &[ContentBlock]) -> Option<String> {
 		};
 
 		let mut fence = None;
+		let text = with_names(text);
 
-		for line in text.text.lines().map(str::trim) {
+		for line in text.lines().map(str::trim) {
 			if let Some(opening) = fence {
 				if closes(line, opening) {
 					fence = None;
@@ -88,7 +91,7 @@ fn title_of_prompt(prompt: &[ContentBlock]) -> Option<String> {
 					continue;
 				}
 
-				code = code.or_else(|| return says_something(line).then_some(line));
+				code = code.or_else(|| return says_something(line).then(|| return shorten(line)));
 
 				continue;
 			}
@@ -101,7 +104,32 @@ fn title_of_prompt(prompt: &[ContentBlock]) -> Option<String> {
 		}
 	}
 
-	return code.map(shorten);
+	return code;
+}
+
+/// The text with the name of each file that it mentions in the place of the path, which
+/// can take all of a title (T-0168).
+fn with_names(text: &TextContent) -> Cow<'_, str> {
+	if text.mentions.is_empty() {
+		return Cow::Borrowed(&text.text);
+	}
+
+	let units: Vec<u16> = text.text.encode_utf16().collect();
+	let mut named = String::with_capacity(text.text.len());
+	let mut end = 0;
+
+	for mention in &text.mentions {
+		let name = mention.path.rsplit('/').next().unwrap_or_default();
+
+		named.push_str(&String::from_utf16_lossy(units.get(end..mention.start).unwrap_or_default()));
+		named.push('@');
+		named.push_str(name);
+		end = mention.end;
+	}
+
+	named.push_str(&String::from_utf16_lossy(units.get(end..).unwrap_or_default()));
+
+	return Cow::Owned(named);
 }
 
 fn says_something(line: &str) -> bool {
@@ -188,6 +216,8 @@ mod tests {
 	use super::title_of_prompt;
 	use jade_protocol::AgentIdentifier;
 	use jade_protocol::ContentBlock;
+	use jade_protocol::FileKind;
+	use jade_protocol::FileMention;
 	use jade_protocol::ImageContent;
 	use jade_protocol::ImageIdentifier;
 	use jade_protocol::ImageMediaType;
@@ -199,6 +229,20 @@ mod tests {
 
 	fn title(prompt: &str) -> Option<String> {
 		return title_of_prompt(&[ContentBlock::Text(TextContent::new(prompt))]);
+	}
+
+	#[test]
+	fn a_mention_gives_the_name_of_its_file() {
+		let text = "🙂 Read @source/deep/main.rs and @source/other/ now";
+
+		let mentions = vec![
+			FileMention { path: "source/deep/main.rs".to_owned(), kind: FileKind::File, start: 8, end: 28 },
+			FileMention { path: "source/other".to_owned(), kind: FileKind::Folder, start: 33, end: 47 },
+		];
+
+		let prompt = [ContentBlock::Text(TextContent { text: text.to_owned(), mentions })];
+
+		assert_eq!(title_of_prompt(&prompt).as_deref(), Some("🙂 Read @main.rs and @other now"));
 	}
 
 	fn image() -> ContentBlock {

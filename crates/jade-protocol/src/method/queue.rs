@@ -88,6 +88,8 @@ method_error! {
 		SessionNotFound,
 		QueuedPromptNotFound,
 		ImageNotFound,
+		MentionOutside,
+		MentionInvalid,
 		PromptTooLarge,
 	}
 }

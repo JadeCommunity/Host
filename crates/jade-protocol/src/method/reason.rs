@@ -339,6 +339,33 @@ impl ImageInvalid {
 	pub const CODE: i64 = error_code::IMAGE_INVALID;
 }
 
+/// A prompt mentions a path that is neither in the folder of its session nor in a
+/// worktree of a repository there (T-0168).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("{path} is outside of the folder of the session and of the worktrees of its repositories")]
+pub struct MentionOutside {
+	pub path: String,
+}
+
+impl MentionOutside {
+	pub const CODE: i64 = error_code::MENTION_OUTSIDE;
+}
+
+/// The text of a prompt does not have a mention where the prompt says, as
+/// [`mention_text`](crate::mention_text) writes it, so the agent would read something
+/// else than the person sees. Only a client with a fault sends that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("the text does not mention {path} where the prompt says")]
+pub struct MentionInvalid {
+	pub path: String,
+}
+
+impl MentionInvalid {
+	pub const CODE: i64 = error_code::MENTION_INVALID;
+}
+
 /// The blocks of a prompt are too long together, although each image can be
 /// short enough (T-0022).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]

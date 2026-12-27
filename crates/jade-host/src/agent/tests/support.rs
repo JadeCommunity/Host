@@ -15,6 +15,8 @@ use crate::configuration::SessionsConfiguration;
 use crate::environment::HostEnvironment;
 use crate::event_log::EVENT_LOG_FILE_NAME;
 use crate::event_log::EventLog;
+use crate::files::FileSearch;
+use crate::files::add_file_methods;
 use crate::plugin::PluginHost;
 use crate::plugin::PluginLimits;
 use crate::plugin::PluginOptions;
@@ -477,6 +479,7 @@ fn serve(
 		statuses.clone(),
 	);
 
+	let files = FileSearch::new(sessions.clone(), Arc::clone(&store));
 	let changes = Changes::new(Arc::clone(&plugins), sessions.clone(), store, changes_options());
 
 	let switches = Arc::new(PluginSwitches {
@@ -489,6 +492,7 @@ fn serve(
 	});
 
 	let router = add_changes_methods(Router::new(), &changes);
+	let router = add_file_methods(router, &files);
 	let router = add_setting_methods(add_plugin_methods(router, &switches), &all_settings);
 	let router = add_session_methods(add_agent_methods(router, &statuses), &sessions);
 	let server = Server::new(add_project_methods(router, &projects, &sessions));

@@ -25,6 +25,7 @@ use crate::agent_status::AgentStatuses;
 use crate::environment::HostEnvironment;
 use crate::event_log::Detail;
 use crate::event_log::yes_or_no;
+use crate::files::check_mentions;
 use crate::plugin::AgentDeclaration;
 use crate::plugin::Availability;
 use crate::plugin::Plugin;
@@ -63,6 +64,7 @@ use jade_protocol::QueueMoveError;
 use jade_protocol::QueueMoveParameters;
 use jade_protocol::QueueRemoveError;
 use jade_protocol::QueueSendNowError;
+use jade_protocol::QueuedContent;
 use jade_protocol::QueuedPromptParameters;
 use jade_protocol::Session;
 use jade_protocol::SessionBringBackError;
@@ -504,7 +506,8 @@ impl Sessions {
 	///
 	/// Fails when no session has the identifier, when the folder of its project
 	/// is gone, when its agent cannot start, when the queue is full, when the host
-	/// does not take an image or the length of the prompt (T-0022), when the database
+	/// does not take an image or the length of the prompt (T-0022), when a mention names
+	/// a path outside of where the session works (T-0168), when the database
 	/// cannot be read, and when the host stops. An image fails the prompt before the
 	/// agent starts.
 	pub async fn prompt(
@@ -514,6 +517,12 @@ impl Sessions {
 	) -> Result<SessionPromptResult, RequestFailure<SessionPromptError>> {
 		let runtime = self.inner.runtime.wait().await;
 		let record = self.inner.record(session).map_err(RequestFailure::rejected)?;
+
+		for block in &prompt {
+			if let PromptContent::Text(text) = block {
+				check_mentions(text, record.folder()).map_err(RequestFailure::Rejected)?;
+			}
+		}
 
 		// The images need the options of the session.
 		record.load()?;
@@ -561,10 +570,17 @@ impl Sessions {
 	/// # Errors
 	///
 	/// Fails when no session has the identifier, when the queue does not have the
-	/// prompt, when the prompt does not have one of the images, when the new content is
-	/// too long, and when the database cannot be read.
+	/// prompt, when the prompt does not have one of the images, when a mention names a path
+	/// outside of where the session works, when the new content is too long, and when the
+	/// database cannot be read.
 	pub fn edit_queued_prompt(&self, parameters: &QueueEditParameters) -> Result<(), RequestFailure<QueueEditError>> {
 		let record = self.inner.record(&parameters.session).map_err(RequestFailure::rejected)?;
+
+		for block in &parameters.content {
+			if let QueuedContent::Text(text) = block {
+				check_mentions(text, record.folder()).map_err(RequestFailure::Rejected)?;
+			}
+		}
 
 		record.load()?;
 
@@ -972,6 +988,21 @@ impl Sessions {
 			.record(session)
 			.ok()
 			.map(|record| return record.folder().to_path_buf());
+	}
+
+	/// The folders of the worktrees that a session got when it started.
+	pub(crate) fn worktrees(&self, session: &SessionIdentifier) -> Vec<PathBuf> {
+		return self.inner.record(session).map_or_else(
+			|_| return Vec::new(),
+			|record| {
+				return record
+					.details()
+					.worktrees
+					.into_iter()
+					.map(|worktree| return PathBuf::from(worktree.folder))
+					.collect();
+			},
+		);
 	}
 
 	/// The topic `index`, which starts with a snapshot of the sessions

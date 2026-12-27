@@ -6,8 +6,7 @@
 //! its programs take their turns and the room for their outputs.
 
 use self::folders::allowed_folder;
-#[cfg(test)]
-pub(super) use self::folders::find_allowed;
+pub use self::folders::find_allowed;
 use super::bindings::background::exports::jade::host::program_events::EndedProgram;
 use super::bindings::background::exports::jade::host::program_events::Outcome;
 use super::bindings::background::jade::host::background_programs::Limits;

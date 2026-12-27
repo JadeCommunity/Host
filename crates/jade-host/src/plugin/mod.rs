@@ -6,6 +6,7 @@
 //! executes (D-0112).
 
 pub use self::agent::AgentDeclaration;
+pub(crate) use self::background::find_allowed;
 pub use self::bindings::exports::jade::host::agents::SignIn;
 pub use self::bindings::exports::jade::host::agents::Status as AgentStatus;
 pub use self::bindings::exports::jade::host::agents::Support as VersionSupport;

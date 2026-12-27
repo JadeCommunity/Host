@@ -18,6 +18,8 @@ use jade_host::environment::CaptureOptions;
 use jade_host::environment::HostEnvironment;
 use jade_host::event_log::EVENT_LOG_FILE_NAME;
 use jade_host::event_log::EventLog;
+use jade_host::files::FileSearch;
+use jade_host::files::add_file_methods;
 use jade_host::plugin::PLUGIN_LOG_FILE_NAME;
 use jade_host::plugin::PluginHost;
 use jade_host::plugin::PluginLimits;
@@ -129,6 +131,7 @@ pub(super) async fn serve(arguments: &ServeArguments) -> Result<(), ServeError> 
 	let later = LaterRouter::new();
 	let router = add_host_stop(Router::new().later(later.clone()), &sessions, &stop);
 	let router = add_project_methods(add_session_methods(router, &sessions), &projects, &sessions);
+	let router = add_file_methods(router, &FileSearch::new(sessions.clone(), Arc::clone(&store)));
 	let server = Server::new(router);
 	let socket = listener.path().to_path_buf();
 

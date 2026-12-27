@@ -24,6 +24,7 @@ use crate::ProjectAddError;
 use crate::ProjectIdentifier;
 use crate::ProjectRemoveError;
 use crate::ProjectRenameError;
+use crate::ProjectSearchFilesError;
 use crate::ProjectSetMarkError;
 use crate::ProjectSetWorktreesError;
 use crate::ProtocolVersion;
@@ -45,6 +46,7 @@ use crate::SessionOpenError;
 use crate::SessionPromptError;
 use crate::SessionReadImageError;
 use crate::SessionReadWorktreeOutputError;
+use crate::SessionSearchFilesError;
 use crate::SessionSetConfigurationOptionError;
 use crate::SessionSettleError;
 use crate::SettingSetError;
@@ -334,6 +336,36 @@ fn every_error_of_an_image_comes_back_the_same() -> TestResult {
 	])?;
 
 	return Ok(());
+}
+
+#[test]
+fn every_error_of_the_files_comes_back_the_same() -> TestResult {
+	let path = || return "../secret".to_owned();
+	let outside = || return reason::MentionOutside { path: path() };
+	let invalid = || return reason::MentionInvalid { path: path() };
+	let project_not_found = reason::ProjectNotFound { project: ProjectIdentifier::new("project") };
+
+	assert_errors_round_trip(vec![
+		(SessionPromptError::from(outside()), error_code::MENTION_OUTSIDE, "mentionOutside"),
+		(SessionPromptError::from(invalid()), error_code::MENTION_INVALID, "mentionInvalid"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(QueueEditError::from(outside()), error_code::MENTION_OUTSIDE, "mentionOutside"),
+		(QueueEditError::from(invalid()), error_code::MENTION_INVALID, "mentionInvalid"),
+	])?;
+
+	assert_errors_round_trip(vec![(
+		SessionSearchFilesError::from(session_not_found()),
+		error_code::SESSION_NOT_FOUND,
+		"sessionNotFound",
+	)])?;
+
+	return assert_errors_round_trip(vec![(
+		ProjectSearchFilesError::from(project_not_found),
+		error_code::PROJECT_NOT_FOUND,
+		"projectNotFound",
+	)]);
 }
 
 #[test]

@@ -9,6 +9,7 @@ mod changes;
 mod framing;
 mod image;
 mod location;
+mod mention;
 mod method_error;
 mod queue;
 mod round_trip;
