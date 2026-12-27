@@ -11,6 +11,7 @@ use crate::session_store::SessionPick;
 use crate::session_store::SessionStore;
 use crate::session_store::Stage;
 use crate::session_store::StoredImage;
+use crate::session_store::StoredProject;
 use crate::session_store::StoredSession;
 use crate::session_store::database::StoreChange;
 use crate::socket::DEFAULT_RETENTION;
@@ -28,6 +29,7 @@ use rusqlite::Connection;
 use rusqlite::params;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The database of a host from before sessions without a project (T-0147), as
@@ -37,6 +39,41 @@ const VERSION_5: &str = include_str!("fixtures/version-5.sql");
 
 fn reply(text: &str) -> Vec<(String, String)> {
 	return vec![("reply".to_owned(), text.to_owned())];
+}
+
+#[tokio::test]
+async fn folders_of_the_projects_and_of_the_sessions_come_once_each() {
+	let host = TestHost::new(DEFAULT_RETENTION);
+	let project = |identifier: &str, folder: &str| {
+		return StoredProject {
+			identifier: ProjectIdentifier::new(identifier),
+			name: identifier.to_owned(),
+			folder: PathBuf::from(folder),
+			created_at: details("one").created_at,
+			icon: None,
+			color: None,
+		};
+	};
+
+	assert_eq!(host.store.folders().expect("the folders"), [] as [PathBuf; 0]);
+
+	host.create("one");
+	host.create("two");
+
+	let of_sessions = host.store.folders().expect("the folders");
+	let [folder] = of_sessions.as_slice() else {
+		panic!("both sessions have the same folder: {of_sessions:?}");
+	};
+
+	host.store
+		.insert_project(&project("same", &folder.to_string_lossy()))
+		.expect("a project");
+	host.store.insert_project(&project("other", "/other")).expect("a project");
+
+	let mut expected = vec![folder.clone(), PathBuf::from("/other")];
+	expected.sort();
+
+	assert_eq!(host.store.folders().expect("the folders"), expected);
 }
 
 #[tokio::test]
