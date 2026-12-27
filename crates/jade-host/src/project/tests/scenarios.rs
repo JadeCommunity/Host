@@ -3,9 +3,11 @@
 use crate::agent::tests::support::Client;
 use crate::agent::tests::support::Fixture;
 use jade_protocol::MARK_NAME_LIMIT;
+use jade_protocol::PROJECT_COMMAND_LIMIT;
 use jade_protocol::PROJECTS_TOPIC;
 use jade_protocol::Project;
 use jade_protocol::ProjectListResult;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::Session;
 use jade_protocol::SessionListResult;
 use jade_protocol::Update;
@@ -235,6 +237,86 @@ async fn a_mark_that_is_not_written_as_a_name_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_project_keeps_how_its_sessions_get_their_worktrees() {
+	let mut fixture = Fixture::new(&json!({}));
+	let mut client = fixture.client().await;
+	let project = add(&mut client, &new_folder(&fixture, "notes")).await;
+	let create = "git twig new -b \"$JADE_BRANCH\" \"$JADE_WORKTREE\"";
+
+	assert_eq!(project.worktrees, ProjectWorktrees::default());
+
+	let chosen: Project = client
+		.call_ok(
+			"project/set_worktrees",
+			&json!({
+				"project": project.identifier,
+				"newWorktree": true,
+				"createCommand": create,
+				"removeCommand": "git twig remove \"$JADE_WORKTREE\"",
+			}),
+		)
+		.await;
+
+	assert!(chosen.worktrees.new_worktree);
+	assert_eq!(chosen.worktrees.create_command.as_deref(), Some(create));
+
+	// What is left out stays. `null` takes a command back, and so does an empty field.
+	for nothing in [json!(null), json!(" \n")] {
+		let _: Project = client
+			.call_ok("project/set_worktrees", &json!({ "project": project.identifier, "removeCommand": "true" }))
+			.await;
+
+		let left: Project = client
+			.call_ok("project/set_worktrees", &json!({ "project": project.identifier, "removeCommand": nothing }))
+			.await;
+
+		assert_eq!(left.worktrees, ProjectWorktrees { remove_command: None, ..chosen.worktrees.clone() });
+	}
+
+	let marked: Project = client
+		.call_ok("project/set_mark", &json!({ "project": project.identifier, "icon": "bug" }))
+		.await;
+
+	drop(client);
+	fixture.restart().await;
+
+	let mut client = fixture.client().await;
+	let listed = projects(&mut client).await;
+
+	assert_eq!(marked.worktrees.create_command.as_deref(), Some(create), "the mark changes nothing else");
+	assert!(listed.contains(&marked), "{listed:?}");
+}
+
+#[tokio::test]
+async fn a_command_that_no_shell_can_get_changes_nothing() {
+	let fixture = Fixture::new(&json!({}));
+	let mut client = fixture.client().await;
+	let project = add(&mut client, &new_folder(&fixture, "notes")).await;
+
+	for command in ["true\0", &"a".repeat(PROJECT_COMMAND_LIMIT + 1)] {
+		for name in ["createCommand", "removeCommand"] {
+			let mut parameters = json!({ "project": project.identifier, "newWorktree": true });
+			parameters[name] = json!(command);
+
+			let error = client
+				.call("project/set_worktrees", &parameters)
+				.await
+				.expect_err("the command is refused");
+
+			assert_eq!(error.code, error_code::COMMAND_INVALID);
+		}
+	}
+
+	let unknown = client
+		.call("project/set_worktrees", &json!({ "project": "nothing", "newWorktree": true }))
+		.await
+		.expect_err("an unknown project is refused");
+
+	assert_eq!(unknown.code, error_code::PROJECT_NOT_FOUND);
+	assert!(projects(&mut client).await.contains(&project), "a refused request chose nothing");
+}
+
+#[tokio::test]
 async fn a_project_keeps_its_sessions_across_a_restart() {
 	let mut fixture = Fixture::new(&json!({}));
 	let mut client = fixture.client().await;
@@ -395,6 +477,12 @@ async fn the_topic_starts_with_a_snapshot_and_tells_each_change() {
 
 	assert_eq!(client.next_update().await, Update::Project(marked));
 
+	let chosen: Project = client
+		.call_ok("project/set_worktrees", &json!({ "project": project.identifier, "newWorktree": true }))
+		.await;
+
+	assert_eq!(client.next_update().await, Update::Project(chosen));
+
 	let _: serde_json::Value = client
 		.call_ok("project/remove", &json!({ "project": project.identifier }))
 		.await;
@@ -406,5 +494,5 @@ async fn the_topic_starts_with_a_snapshot_and_tells_each_change() {
 	assert_eq!(removed.project, project.identifier);
 
 	let latest: ProjectListResult = client.call_ok("project/list", &json!({})).await;
-	assert_eq!(latest.sequence, 4);
+	assert_eq!(latest.sequence, 5);
 }

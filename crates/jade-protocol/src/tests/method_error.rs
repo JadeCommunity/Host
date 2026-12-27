@@ -25,6 +25,7 @@ use crate::ProjectIdentifier;
 use crate::ProjectRemoveError;
 use crate::ProjectRenameError;
 use crate::ProjectSetMarkError;
+use crate::ProjectSetWorktreesError;
 use crate::ProtocolVersion;
 use crate::QuestionAnswerError;
 use crate::QuestionIdentifier;
@@ -164,6 +165,11 @@ fn every_error_of_the_project_methods_comes_back_the_same() -> TestResult {
 	assert_errors_round_trip(vec![
 		(ProjectSetMarkError::from(project_not_found()), error_code::PROJECT_NOT_FOUND, "projectNotFound"),
 		(ProjectSetMarkError::from(reason::MarkNameInvalid {}), error_code::MARK_NAME_INVALID, "markNameInvalid"),
+	])?;
+
+	assert_errors_round_trip(vec![
+		(ProjectSetWorktreesError::from(project_not_found()), error_code::PROJECT_NOT_FOUND, "projectNotFound"),
+		(ProjectSetWorktreesError::from(reason::CommandInvalid {}), error_code::COMMAND_INVALID, "commandInvalid"),
 	])?;
 
 	assert_errors_round_trip(vec![(

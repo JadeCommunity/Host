@@ -18,6 +18,7 @@ use crate::socket::DEFAULT_RETENTION;
 use jade_protocol::ImageIdentifier;
 use jade_protocol::ImageMediaType;
 use jade_protocol::ProjectIdentifier;
+use jade_protocol::ProjectWorktrees;
 use jade_protocol::Session;
 use jade_protocol::SessionDetailsUpdate;
 use jade_protocol::SessionIdentifier;
@@ -52,6 +53,7 @@ async fn folders_of_the_projects_and_of_the_sessions_come_once_each() {
 			created_at: details("one").created_at,
 			icon: None,
 			color: None,
+			worktrees: ProjectWorktrees::default(),
 		};
 	};
 

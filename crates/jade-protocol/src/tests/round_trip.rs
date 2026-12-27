@@ -36,11 +36,14 @@ use crate::PlanEntryPriority;
 use crate::PlanEntryStatus;
 use crate::PluginIdentifier;
 use crate::PluginSwitchParameters;
+use crate::Project;
 use crate::ProjectAddParameters;
 use crate::ProjectListResult;
 use crate::ProjectRemoveParameters;
 use crate::ProjectRenameParameters;
 use crate::ProjectSetMarkParameters;
+use crate::ProjectSetWorktreesParameters;
+use crate::ProjectWorktrees;
 use crate::PromptContent;
 use crate::QuestionAnswer;
 use crate::QuestionAnswerParameters;
@@ -272,18 +275,6 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 	})?;
 
 	assert_round_trip(&AgentListResult { agents: samples::agents(), sequence: 7 })?;
-	assert_round_trip(&ProjectListResult { projects: vec![samples::project()], sequence: 3 })?;
-	assert_round_trip(&ProjectAddParameters { folder: "/work/jade".to_owned(), name: Some("Jade".to_owned()) })?;
-	assert_round_trip(&ProjectAddParameters { folder: "/work/jade".to_owned(), name: None })?;
-	assert_round_trip(&ProjectRenameParameters { project: project.clone(), name: "Jade".to_owned() })?;
-
-	for choice in [None, Some(None), Some(Some("square-pen".to_owned()))] {
-		assert_round_trip(&ProjectSetMarkParameters { project: project.clone(), icon: choice.clone(), color: choice })?;
-	}
-
-	assert_round_trip(&ProjectRemoveParameters { project: project.clone() })?;
-	assert_round_trip(&samples::project())?;
-
 	assert_round_trip(&SessionListResult { sessions: samples::sessions(), sequence: 12 })?;
 	let choices = [
 		None,
@@ -361,6 +352,46 @@ fn the_parameters_and_results_of_every_method_come_back_the_same() -> TestResult
 
 		assert_round_trip(&SettingSetParameters { plugin, key: "arguments".to_owned(), value })?;
 	}
+
+	return Ok(());
+}
+
+#[test]
+fn the_parameters_and_results_of_the_project_methods_come_back_the_same() -> TestResult {
+	let project = samples::project().identifier;
+
+	assert_round_trip(&ProjectListResult { projects: vec![samples::project()], sequence: 3 })?;
+	assert_round_trip(&ProjectAddParameters { folder: "/work/jade".to_owned(), name: Some("Jade".to_owned()) })?;
+	assert_round_trip(&ProjectAddParameters { folder: "/work/jade".to_owned(), name: None })?;
+	assert_round_trip(&ProjectRenameParameters { project: project.clone(), name: "Jade".to_owned() })?;
+
+	for choice in [None, Some(None), Some(Some("square-pen".to_owned()))] {
+		assert_round_trip(&ProjectSetMarkParameters { project: project.clone(), icon: choice.clone(), color: choice })?;
+	}
+
+	for command in [None, Some(None), Some(Some("git twig remove \"$JADE_WORKTREE\"".to_owned()))] {
+		assert_round_trip(&ProjectSetWorktreesParameters {
+			project: project.clone(),
+			new_worktree: command.as_ref().map(Option::is_some),
+			create_command: command.clone(),
+			remove_command: command,
+		})?;
+	}
+
+	assert_round_trip(&ProjectRemoveParameters { project })?;
+	assert_round_trip(&samples::project())?;
+
+	return Ok(());
+}
+
+#[test]
+fn a_project_of_an_older_host_has_no_choice_of_worktrees() -> TestResult {
+	let mut project = serde_json::to_value(samples::project())?;
+	project.as_object_mut().expect("a project is an object").remove("worktrees");
+
+	let project: Project = serde_json::from_value(project)?;
+
+	assert_eq!(project, Project { worktrees: ProjectWorktrees::default(), ..samples::project() });
 
 	return Ok(());
 }

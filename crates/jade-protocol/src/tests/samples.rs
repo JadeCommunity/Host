@@ -74,6 +74,7 @@ use crate::PluginSettings;
 use crate::Project;
 use crate::ProjectIdentifier;
 use crate::ProjectRemoved;
+use crate::ProjectWorktrees;
 use crate::ProjectsSnapshot;
 use crate::PromptContent;
 use crate::PromptImage;
@@ -849,6 +850,11 @@ pub fn project() -> Project {
 		folder_exists: true,
 		icon: Some("square-pen".to_owned()),
 		color: Some("violet".to_owned()),
+		worktrees: ProjectWorktrees {
+			new_worktree: true,
+			create_command: Some("git twig new -b \"$JADE_BRANCH\" \"$JADE_WORKTREE\"".to_owned()),
+			remove_command: None,
+		},
 	};
 }
 

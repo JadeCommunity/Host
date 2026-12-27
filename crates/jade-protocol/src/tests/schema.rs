@@ -52,6 +52,7 @@ fn the_schema_names_every_method_and_every_type() -> Result<(), serde_json::Erro
 		"project/add",
 		"project/rename",
 		"project/set_mark",
+		"project/set_worktrees",
 		"project/remove",
 		"session/list",
 		"session/create",

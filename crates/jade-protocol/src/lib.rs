@@ -81,6 +81,8 @@ pub use self::method::ProjectRenameError;
 pub use self::method::ProjectRenameParameters;
 pub use self::method::ProjectSetMarkError;
 pub use self::method::ProjectSetMarkParameters;
+pub use self::method::ProjectSetWorktreesError;
+pub use self::method::ProjectSetWorktreesParameters;
 pub use self::method::QuestionAnswerError;
 pub use self::method::QuestionAnswerParameters;
 pub use self::method::QueueContinueError;
