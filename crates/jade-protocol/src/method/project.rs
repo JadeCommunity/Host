@@ -4,6 +4,7 @@ use super::NoError;
 use super::error::method_error;
 use crate::Project;
 use crate::ProjectIdentifier;
+use crate::ProjectRepositories;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -182,6 +183,37 @@ method_error! {
 	pub enum ProjectSetWorktreesError {
 		ProjectNotFound,
 		CommandInvalid,
+	}
+}
+
+/// `project/list_repositories`: the repositories in which a session of a project can work,
+/// with the worktrees of each, as a plugin finds them now (T-0248).
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectListRepositories;
+
+impl Method for ProjectListRepositories {
+	const NAME: &'static str = "project/list_repositories";
+	const CHANGES_STATE: bool = false;
+
+	type Parameters = ProjectListRepositoriesParameters;
+	type Result = ProjectRepositories;
+	type Error = ProjectListRepositoriesError;
+}
+
+/// The parameters of `project/list_repositories`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectListRepositoriesParameters {
+	pub project: ProjectIdentifier,
+}
+
+method_error! {
+	/// The errors of `project/list_repositories`.
+	pub enum ProjectListRepositoriesError {
+		ProjectNotFound,
+		ProjectFolderMissing,
+		RepositoriesNotKnown,
+		ViewFailed,
 	}
 }
 

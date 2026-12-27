@@ -14,3 +14,4 @@ mod support;
 mod text;
 mod timers;
 mod values;
+mod worktrees;

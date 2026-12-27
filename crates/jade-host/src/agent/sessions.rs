@@ -363,7 +363,7 @@ impl Sessions {
 		let folder = parameters
 			.project
 			.as_ref()
-			.map(|project| return self.inner.project_folder(project))
+			.map(|project| return self.inner.project_folder::<SessionCreateError>(project))
 			.transpose()?;
 
 		let (plugin, declaration) = runtime
@@ -1411,13 +1411,15 @@ impl Inner {
 
 	/// The sessions that the plugin `plugin` drives.
 	fn records_of(&self, plugin: &str) -> Vec<Arc<SessionRecord>> {
-		let records = self.lock_records();
+		let mut records = self.records();
+		records.retain(|record| return record.plugin() == plugin);
 
-		return records
-			.values()
-			.filter(|record| return record.plugin() == plugin)
-			.cloned()
-			.collect();
+		return records;
+	}
+
+	/// Every session.
+	pub(super) fn records(&self) -> Vec<Arc<SessionRecord>> {
+		return self.lock_records().values().cloned().collect();
 	}
 
 	/// The models in the list of `agent`.
@@ -1437,7 +1439,10 @@ impl Inner {
 	}
 
 	/// The folder of a project, where a new session of it runs.
-	fn project_folder(&self, project: &ProjectIdentifier) -> Result<PathBuf, SessionCreateError> {
+	pub(super) fn project_folder<E>(&self, project: &ProjectIdentifier) -> Result<PathBuf, E>
+	where
+		E: From<ProjectNotFound> + From<ProjectFolderMissing>,
+	{
 		let stored = self.storage.store.project(project).ok().flatten();
 		let folder = stored
 			.ok_or_else(|| return ProjectNotFound { project: project.clone() })?

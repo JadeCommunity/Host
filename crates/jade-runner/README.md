@@ -9,7 +9,8 @@ besides is in `wit/runner.wit` of this crate.
 
 One ES module in one file, with everything it needs inside. The `plugin.toml` of the plugin names it with
 `server = "server.js"`, which takes the place of `component`. The only modules it can import are `jade:host/programs`,
-`jade:host/background-programs` and `jade:host/changes`. Any other import fails the load with an error that names the module.
+`jade:host/background-programs`, `jade:host/changes` and `jade:host/worktrees`. Any other import fails the load with an error
+that names the module.
 
 The module runs once in each instance, before the first call. It can use `await` at the top level. The host runs a plugin
 in up to two instances, one for the sessions and one for detection and the listing of models (D-0105), and they share no
@@ -18,9 +19,10 @@ state. After a call that passed a limit, the next call starts a new instance and
 # What it exports
 
 `agents` always, `driver` when the `plugin.toml` of the plugin has `exports = ["driver"]`, `programEvents` when it has
-`interfaces = ["background-programs"]`, and `changeEvents` when it has a view of the kind `changes`. Each is an object, or an
-instance of a class, with every function below. The runner checks that they are there when it loads the module, and
-calls each one as a method of its object. A function returns its answer or a promise of it.
+`interfaces = ["background-programs"]`, `changeEvents` when it has a view of the kind `changes`, and `worktreeEvents` when it
+has `exports = ["worktree-events"]`. Each is an object, or an instance of a class, with every function below. The runner
+checks that they are there when it loads the module, and calls each one as a method of its object. A function returns its
+answer or a promise of it.
 
 ```ts
 export const agents: {
@@ -43,6 +45,11 @@ export const programEvents: {
 export const changeEvents: {
 	onLook(look: Look): Answer<unknown>;
 	onFile(request: FileRequest): Answer<unknown>;
+};
+
+export const worktreeEvents: {
+	onList(request: ListRequest): Answer<unknown>;
+	onCheck(request: CheckRequest): Answer<unknown>;
 };
 
 type Answer<Value> = Value | PromiseLike<Value>;
@@ -191,6 +198,18 @@ declare module "jade:host/changes" {
 The host asks through `changeEvents`, and each question has a `number`. The plugin answers with that number, in the same
 call or in a later one, such as `programEvents.onEnded`. What `onLook` and `onFile` return has no meaning. When one of them
 throws, the client gets the message of the error.
+
+```ts
+declare module "jade:host/worktrees" {
+	export function answerList(number: number, answer: string): void;
+
+	export function answerCheck(number: number, answer: string): void;
+
+	export function fail(number: number, problem: string): void;
+}
+```
+
+The host asks about repositories and their worktrees through `worktreeEvents`, and the plugin answers in the same way.
 
 The `settings` interface of `wit/host.wit` has only types. The settings come as arguments.
 

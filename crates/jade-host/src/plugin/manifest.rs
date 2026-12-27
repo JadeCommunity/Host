@@ -49,6 +49,10 @@ impl Interface {
 pub enum Export {
 	/// `jade:host/driver`: driving the sessions of the plugin's agents (D-0080).
 	Driver,
+
+	/// `jade:host/worktree-events`: what the plugin knows about repositories and their
+	/// worktrees (T-0248). It answers through `jade:host/worktrees`.
+	WorktreeEvents,
 }
 
 /// What a plugin declares about itself, read from `plugin.toml` without running

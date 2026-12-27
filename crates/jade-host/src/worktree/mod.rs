@@ -10,12 +10,14 @@
 
 pub use self::choice::Plan;
 pub use self::choice::plan;
+pub use self::choice::worktrees_folder_of;
 pub use self::command::CommandLimits;
 pub use self::command::Stop;
 pub use self::command::StopReceiver;
 pub use self::command::StopSender;
 pub use self::command::stop_channel;
 pub use self::git::Git;
+pub use self::git::real_path;
 pub use self::making::Maker;
 pub use self::making::NotMade;
 pub use self::making::Place;

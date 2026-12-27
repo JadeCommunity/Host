@@ -76,6 +76,8 @@ use crate::PluginSettings;
 use crate::Project;
 use crate::ProjectIdentifier;
 use crate::ProjectRemoved;
+use crate::ProjectRepositories;
+use crate::ProjectRepository;
 use crate::ProjectWorktrees;
 use crate::ProjectsSnapshot;
 use crate::PromptContent;
@@ -97,6 +99,7 @@ use crate::QueuedContent;
 use crate::QueuedImage;
 use crate::QueuedPrompt;
 use crate::QueuedPromptUpdate;
+use crate::RepositoryWorktree;
 use crate::SelectControl;
 use crate::SelectValue;
 use crate::SenderPurpose;
@@ -151,7 +154,10 @@ use crate::VariablesSettingValue;
 use crate::View;
 use crate::ViewKind;
 use crate::ViewsSnapshot;
+use crate::WorktreeCheck;
 use crate::WorktreeChoice;
+use crate::WorktreeHold;
+use crate::WorktreeHoldKind;
 use crate::WorktreeState;
 use serde_json::Map;
 use serde_json::json;
@@ -346,6 +352,51 @@ pub fn session_worktrees() -> Vec<SessionWorktree> {
 		SessionWorktree { branch: None, made_by_jade: false, ..worktree("nix", WorktreeState::Ready) },
 		worktree("database", WorktreeState::Unknown("leaving".to_owned())),
 	];
+}
+
+pub fn project_repositories() -> ProjectRepositories {
+	let host = ProjectRepository {
+		folder: "/work/host".to_owned(),
+		branch: Some("main".to_owned()),
+		has_project: true,
+		worktrees_folder: "/work/Worktrees/host".to_owned(),
+		worktrees: vec![
+			RepositoryWorktree {
+				folder: "/work/Worktrees/host/fix".to_owned(),
+				branch: Some("fix".to_owned()),
+				sessions: vec![session_identifier()],
+			},
+			RepositoryWorktree { folder: "/work/try".to_owned(), branch: None, sessions: Vec::new() },
+		],
+	};
+	let nix = ProjectRepository {
+		folder: "/work/nix".to_owned(),
+		branch: None,
+		has_project: false,
+		worktrees_folder: "/work/Worktrees/nix".to_owned(),
+		worktrees: Vec::new(),
+	};
+
+	return ProjectRepositories { repositories: vec![host, nix] };
+}
+
+/// A check with a reason of each kind.
+pub fn worktree_check() -> WorktreeCheck {
+	let hold = |kind: WorktreeHoldKind| return WorktreeHold { kind, count: None, paths: Vec::new(), problem: None };
+
+	return WorktreeCheck {
+		holds: vec![
+			WorktreeHold { count: Some(30), paths: vec!["src/new.rs".to_owned()], ..hold(WorktreeHoldKind::Files) },
+			WorktreeHold { count: Some(1), paths: vec![".env".to_owned()], ..hold(WorktreeHoldKind::IgnoredFiles) },
+			WorktreeHold {
+				count: Some(2),
+				problem: Some("gh is not on the host's PATH".to_owned()),
+				..hold(WorktreeHoldKind::Commits)
+			},
+			hold(WorktreeHoldKind::Nested),
+			hold(WorktreeHoldKind::Unknown("locked".to_owned())),
+		],
+	};
 }
 
 pub fn worktree_choices() -> Vec<WorktreeChoice> {

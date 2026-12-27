@@ -13,13 +13,13 @@ use super::bindings::jade::host::programs;
 use super::bindings::jade::host::settings;
 use super::bindings::jade::host::settings::Setting;
 use super::bindings::runner::exports::jade::runner::script;
+use super::bindings::runner::exports::jade::runner::script::Exports;
 use super::bindings::runner::jade::runner::reports;
 use super::bindings::runner::jade::runner::reports::Failure;
 use super::bindings::runner::jade::runner::reports::Level;
-use super::changes::Answer;
-use super::changes::OpenQuestions;
+use super::bindings::worktrees::exports::jade::host::worktree_events;
+use super::bindings::worktrees::jade::host::worktrees;
 use super::changes::PATCH_BYTES;
-use super::changes::Question;
 use super::error::CallError;
 use super::error::LoadError;
 use super::limits::MemoryLimiter;
@@ -31,6 +31,9 @@ use super::manifest::Interface;
 use super::manifest::Manifest;
 use super::programs::AgentProgram;
 use super::programs::ProgramAccess;
+use super::question::Answer;
+use super::question::OpenQuestions;
+use super::question::Question;
 use super::runner::SharedRunner;
 use super::source::PluginFiles;
 use super::view::DeclaredViewKind;
@@ -59,6 +62,9 @@ const TYPES_ONLY_INTERFACE: &str = "settings";
 
 /// The interface that a plugin gets for a view of changes.
 const CHANGES_INTERFACE: &str = "changes";
+
+/// The interface that a plugin gets for what it knows about worktrees.
+const WORKTREES_INTERFACE: &str = "worktrees";
 
 /// The longest message of an error that a plugin throws, in bytes. A session
 /// shows it as its error.
@@ -160,6 +166,20 @@ impl changes::Host for PluginState {
 	}
 }
 
+impl worktrees::Host for PluginState {
+	async fn answer_list(&mut self, number: u32, answer: String) {
+		self.questions.answer(number, Answer::Repositories(answer));
+	}
+
+	async fn answer_check(&mut self, number: u32, answer: String) {
+		self.questions.answer(number, Answer::Worktree(answer));
+	}
+
+	async fn fail(&mut self, number: u32, problem: String) {
+		self.questions.answer(number, Answer::Failed(shorten(&problem, MESSAGE_BYTES)));
+	}
+}
+
 impl reports::Host for PluginState {
 	async fn fail(&mut self, failure: Failure) {
 		self.failure = Some(failure);
@@ -192,6 +212,7 @@ pub(super) struct Runtime {
 	driver: Option<driver::GuestIndices>,
 	program_events: Option<program_events::GuestIndices>,
 	change_events: Option<change_events::GuestIndices>,
+	worktree_events: Option<worktree_events::GuestIndices>,
 	script: Option<Script>,
 }
 
@@ -260,6 +281,13 @@ impl Runtime {
 			.transpose()
 			.map_err(|error| return instantiate_error(&error, store.data(), limits))?;
 
+		let worktree_events = self
+			.worktree_events
+			.as_ref()
+			.map(|indices| return indices.load(&mut store, &instance))
+			.transpose()
+			.map_err(|error| return instantiate_error(&error, store.data(), limits))?;
+
 		if let Some(script) = &self.script {
 			let guest = script
 				.loader
@@ -269,13 +297,17 @@ impl Runtime {
 			// Which call makes the instance is up to the host, so what the code reaches while it loads does not depend on it.
 			store.data_mut().programs.set_available(false);
 
-			let call = guest.call_load(
-				&mut store,
-				&script.source,
-				driver.is_some(),
-				program_events.is_some(),
-				change_events.is_some(),
-			);
+			let exports: Exports = [
+				(driver.is_some(), Exports::DRIVER),
+				(program_events.is_some(), Exports::PROGRAM_EVENTS),
+				(change_events.is_some(), Exports::CHANGE_EVENTS),
+				(worktree_events.is_some(), Exports::WORKTREE_EVENTS),
+			]
+			.into_iter()
+			.filter(|(is_there, _)| return *is_there)
+			.fold(Exports::empty(), |exports, (_, export)| return exports | export);
+
+			let call = guest.call_load(&mut store, &script.source, exports);
 			let outcome = timeout(limits.call_duration, call).await;
 
 			settle(outcome, store.data_mut(), limits)?.map_err(|failure| {
@@ -285,7 +317,7 @@ impl Runtime {
 			})?;
 		}
 
-		return Ok(Running { store, agents, driver, program_events, change_events });
+		return Ok(Running { store, agents, driver, program_events, change_events, worktree_events });
 	}
 
 	/// Reads the `server.js` at `relative`. No code of it runs yet, so an error
@@ -317,6 +349,7 @@ impl Runtime {
 				.contains(&Interface::BackgroundPrograms)
 				.then_some(runner.program_events),
 			change_events: manifest.view(DeclaredViewKind::Changes).map(|_| return runner.change_events),
+			worktree_events: manifest.has_export(Export::WorktreeEvents).then_some(runner.worktree_events),
 			script: Some(Script { source, loader: runner.script }),
 		});
 	}
@@ -359,6 +392,10 @@ impl Runtime {
 			link_changes(&mut linker)?;
 		}
 
+		if manifest.has_export(Export::WorktreeEvents) {
+			link_worktrees(&mut linker)?;
+		}
+
 		let instance = linker.instantiate_pre(&component).map_err(|error| return link_error(&error))?;
 
 		let agents = agents::GuestIndices::new(&instance).map_err(|error| return missing_export("agents", &error))?;
@@ -379,6 +416,12 @@ impl Runtime {
 			.transpose()
 			.map_err(|error| return missing_export("change-events", &error))?;
 
+		let worktree_events = manifest
+			.has_export(Export::WorktreeEvents)
+			.then(|| return worktree_events::GuestIndices::new(&instance))
+			.transpose()
+			.map_err(|error| return missing_export("worktree-events", &error))?;
+
 		return Ok(Self {
 			engine: engine.clone(),
 			instance,
@@ -386,6 +429,7 @@ impl Runtime {
 			driver,
 			program_events,
 			change_events,
+			worktree_events,
 			script: None,
 		});
 	}
@@ -404,6 +448,7 @@ pub(super) struct Running {
 	driver: Option<driver::Guest>,
 	program_events: Option<program_events::Guest>,
 	change_events: Option<change_events::Guest>,
+	worktree_events: Option<worktree_events::Guest>,
 }
 
 impl Running {
@@ -453,20 +498,30 @@ impl Running {
 		let state = self.store.data_mut();
 		let answer = state.questions.open(question.number());
 
-		// Without the view nobody answers, and whoever waits hears that at once.
-		let Some(events) = &self.change_events else {
-			state.questions = OpenQuestions::default();
+		let is_answered = match question {
+			Question::Look(_) | Question::File(_) => self.change_events.is_some(),
+			Question::Repositories(_) | Question::Worktree(_) => self.worktree_events.is_some(),
+		};
+
+		// Without the interface nobody answers, and whoever waits hears that at once.
+		if !is_answered {
+			state.questions.close(question.number());
 
 			return Ok(answer);
-		};
+		}
 
 		state.programs.set_available(true);
 		state.programs.set_agent(agent_program);
 
 		let call = async {
-			return match question {
-				Question::Look(look) => events.call_on_look(&mut self.store, look).await,
-				Question::File(request) => events.call_on_file(&mut self.store, request).await,
+			return match (question, &self.change_events, &self.worktree_events) {
+				(Question::Look(look), Some(events), _) => events.call_on_look(&mut self.store, look).await,
+				(Question::File(request), Some(events), _) => events.call_on_file(&mut self.store, request).await,
+				(Question::Repositories(request), _, Some(events)) => {
+					events.call_on_list(&mut self.store, request).await
+				}
+				(Question::Worktree(request), _, Some(events)) => events.call_on_check(&mut self.store, request).await,
+				_ => Ok(()),
 			};
 		};
 
@@ -570,8 +625,9 @@ fn check_imports(engine: &Engine, component: &Component, manifest: &Manifest) ->
 			.ok_or_else(|| return LoadError::UnknownImport { import: name.to_owned() })?;
 
 		let is_of_view = interface == CHANGES_INTERFACE && manifest.view(DeclaredViewKind::Changes).is_some();
+		let is_of_worktrees = interface == WORKTREES_INTERFACE && manifest.has_export(Export::WorktreeEvents);
 
-		if interface == TYPES_ONLY_INTERFACE || is_of_view {
+		if interface == TYPES_ONLY_INTERFACE || is_of_view || is_of_worktrees {
 			continue;
 		}
 
@@ -611,6 +667,12 @@ pub(super) fn link_background_programs(linker: &mut Linker<PluginState>) -> Resu
 /// Links the answers about the changes of a session. Without a question they do nothing.
 pub(super) fn link_changes(linker: &mut Linker<PluginState>) -> Result<(), LoadError> {
 	return changes::add_to_linker::<PluginState, HasSelf<PluginState>>(linker, |state| return state)
+		.map_err(|error| return link_error(&error));
+}
+
+/// Links the answers about worktrees. Without a question they do nothing.
+pub(super) fn link_worktrees(linker: &mut Linker<PluginState>) -> Result<(), LoadError> {
+	return worktrees::add_to_linker::<PluginState, HasSelf<PluginState>>(linker, |state| return state)
 		.map_err(|error| return link_error(&error));
 }
 

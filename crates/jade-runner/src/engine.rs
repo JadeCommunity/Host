@@ -11,6 +11,7 @@ use crate::rejections::Rejections;
 use crate::text;
 use crate::timers::Timers;
 use crate::values::FromPlugin;
+use crate::worktrees;
 use rquickjs::CatchResultExt;
 use rquickjs::Context;
 use rquickjs::Ctx;
@@ -45,6 +46,7 @@ pub enum Interface {
 	Driver,
 	ProgramEvents,
 	ChangeEvents,
+	WorktreeEvents,
 }
 
 impl Interface {
@@ -55,6 +57,7 @@ impl Interface {
 			Self::Driver => "driver",
 			Self::ProgramEvents => "programEvents",
 			Self::ChangeEvents => "changeEvents",
+			Self::WorktreeEvents => "worktreeEvents",
 		};
 	}
 }
@@ -191,7 +194,9 @@ impl Engine {
 
 		background_programs::declare(context)?;
 
-		return changes::declare(context);
+		changes::declare(context)?;
+
+		return worktrees::declare(context);
 	}
 
 	/// Calls `function`. The promise settles as what the function returned does,

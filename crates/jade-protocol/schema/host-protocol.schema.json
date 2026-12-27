@@ -3932,6 +3932,75 @@
 			"description": "The identifier of a project, which the host makes when a folder is\nadded (D-0045).",
 			"type": "string"
 		},
+		"ProjectListRepositoriesError": {
+			"description": "The errors of `project/list_repositories`.",
+			"oneOf": [
+				{
+					"$ref": "#/$defs/ProjectNotFound",
+					"properties": {
+						"reason": {
+							"const": "projectNotFound",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ProjectFolderMissing",
+					"properties": {
+						"reason": {
+							"const": "projectFolderMissing",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/RepositoriesNotKnown",
+					"properties": {
+						"reason": {
+							"const": "repositoriesNotKnown",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				},
+				{
+					"$ref": "#/$defs/ViewFailed",
+					"properties": {
+						"reason": {
+							"const": "viewFailed",
+							"type": "string"
+						}
+					},
+					"required": [
+						"reason"
+					],
+					"type": "object"
+				}
+			]
+		},
+		"ProjectListRepositoriesParameters": {
+			"description": "The parameters of `project/list_repositories`.",
+			"properties": {
+				"project": {
+					"$ref": "#/$defs/ProjectIdentifier"
+				}
+			},
+			"required": [
+				"project"
+			],
+			"type": "object"
+		},
 		"ProjectListResult": {
 			"description": "The result of `project/list`.",
 			"properties": {
@@ -4052,6 +4121,59 @@
 			"required": [
 				"project",
 				"name"
+			],
+			"type": "object"
+		},
+		"ProjectRepositories": {
+			"description": "The repositories in which a session of a project can work: what a plugin answers, and\nthe result of `project/list_repositories`.",
+			"properties": {
+				"repositories": {
+					"description": "The repository that has the folder of the project, or else those right inside of it.",
+					"items": {
+						"$ref": "#/$defs/ProjectRepository"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"repositories"
+			],
+			"type": "object"
+		},
+		"ProjectRepository": {
+			"description": "A repository in which a session of a project can work.",
+			"properties": {
+				"branch": {
+					"description": "The branch of the first folder, from which a new one starts. Left out, it has none.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"folder": {
+					"description": "The first folder of the repository, which a [`NewWorktree`] names.",
+					"type": "string"
+				},
+				"hasProject": {
+					"description": "Whether the repository has the folder of the project. The agent of a session then\nruns inside of its worktree.",
+					"type": "boolean"
+				},
+				"worktrees": {
+					"default": [],
+					"description": "The worktrees that are there, without the first folder.",
+					"items": {
+						"$ref": "#/$defs/RepositoryWorktree"
+					},
+					"type": "array"
+				},
+				"worktreesFolder": {
+					"default": "",
+					"description": "Where Jade makes its worktrees. The path of one is this, a slash and the name of its\nbranch. The host says it, and not the plugin.",
+					"type": "string"
+				}
+			},
+			"required": [
+				"folder"
 			],
 			"type": "object"
 		},
@@ -5579,6 +5701,37 @@
 			"required": [
 				"role",
 				"text"
+			],
+			"type": "object"
+		},
+		"RepositoriesNotKnown": {
+			"description": "No plugin that is on knows repositories, so there is nothing to choose from.",
+			"type": "object"
+		},
+		"RepositoryWorktree": {
+			"description": "A worktree that a session can take.",
+			"properties": {
+				"branch": {
+					"description": "The branch of the worktree. Left out, it has none.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"folder": {
+					"description": "The absolute path of the worktree, which an [`ExistingWorktree`] names.",
+					"type": "string"
+				},
+				"sessions": {
+					"description": "The sessions that work there and are not settled, oldest first. The host says it, and\nnot the plugin.",
+					"items": {
+						"$ref": "#/$defs/SessionIdentifier"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"folder"
 			],
 			"type": "object"
 		},
@@ -9676,7 +9829,7 @@
 			"type": "object"
 		},
 		"ViewFailed": {
-			"description": "The plugin of a view did not give what a client asked for.",
+			"description": "The plugin of a view, or one that knows repositories, did not give what a client asked\nfor.",
 			"properties": {
 				"plugin": {
 					"$ref": "#/$defs/PluginIdentifier"
@@ -9745,6 +9898,22 @@
 			],
 			"type": "object"
 		},
+		"WorktreeCheck": {
+			"description": "What a plugin answers about a worktree that Jade is about to take away.",
+			"properties": {
+				"holds": {
+					"description": "Why it has to stay. Without a reason, nothing would be lost with it.",
+					"items": {
+						"$ref": "#/$defs/WorktreeHold"
+					},
+					"type": "array"
+				}
+			},
+			"required": [
+				"holds"
+			],
+			"type": "object"
+		},
 		"WorktreeChoice": {
 			"description": "Where a new session works in one repository of its project, when that is not the folder of the project itself (D-0175).",
 			"oneOf": [
@@ -9805,6 +9974,74 @@
 					"type": "object"
 				}
 			]
+		},
+		"WorktreeHold": {
+			"description": "A reason to keep a worktree.",
+			"properties": {
+				"count": {
+					"description": "How many files, commits or folders there are. Left out, nobody counted.",
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"kind": {
+					"$ref": "#/$defs/WorktreeHoldKind"
+				},
+				"paths": {
+					"description": "The first of the files or folders, inside of the worktree.",
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				},
+				"problem": {
+					"description": "What kept the plugin from finding it out, for the person. Without it the reason is\ncertain.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"kind"
+			],
+			"type": "object"
+		},
+		"WorktreeHoldKind": {
+			"anyOf": [
+				{
+					"const": "files",
+					"description": "It has files that are not committed."
+				},
+				{
+					"const": "ignoredFiles",
+					"description": "It has ignored files that nothing makes again, as far as the plugin knows."
+				},
+				{
+					"const": "commits",
+					"description": "It has commits that are not known to be on the main branch or in a merged pull request."
+				},
+				{
+					"const": "nested",
+					"description": "Another repository or worktree is inside of it."
+				},
+				{
+					"description": "A value that a later version of the protocol adds. A receiver keeps it as it came and does not fail.",
+					"not": {
+						"enum": [
+							"files",
+							"ignoredFiles",
+							"commits",
+							"nested"
+						]
+					},
+					"type": "string"
+				}
+			],
+			"description": "Why Jade does not take a worktree away."
 		},
 		"WorktreeNotFound": {
 			"description": "The session has no worktree in the folder.",
@@ -10168,6 +10405,18 @@
 			},
 			"result": {
 				"$ref": "#/$defs/ProjectListResult"
+			}
+		},
+		"project/list_repositories": {
+			"changesState": false,
+			"error": {
+				"$ref": "#/$defs/ProjectListRepositoriesError"
+			},
+			"params": {
+				"$ref": "#/$defs/ProjectListRepositoriesParameters"
+			},
+			"result": {
+				"$ref": "#/$defs/ProjectRepositories"
 			}
 		},
 		"project/remove": {

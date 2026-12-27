@@ -176,7 +176,12 @@ async fn top_folder(git: &Git<'_>, folder: &str) -> Option<Repository> {
 /// Where the worktree of `branch` goes. A branch has no part that leads out of it, because
 /// git takes none with `..`.
 fn place_of(first: &Path, branch: &str) -> Option<PathBuf> {
-	return Some(first.parent()?.join(WORKTREES_FOLDER).join(first.file_name()?).join(branch));
+	return worktrees_folder_of(first).map(|folder| return folder.join(branch));
+}
+
+/// The folder that holds the new worktrees of the repository whose first folder is `first`.
+pub fn worktrees_folder_of(first: &Path) -> Option<PathBuf> {
+	return Some(first.parent()?.join(WORKTREES_FOLDER).join(first.file_name()?));
 }
 
 /// Whether nothing is at `folder`, or an empty folder, and it is not inside of a worktree.

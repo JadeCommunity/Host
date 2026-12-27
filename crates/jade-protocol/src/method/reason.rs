@@ -172,6 +172,16 @@ impl WorktreeNotPossible {
 	pub const CODE: i64 = error_code::WORKTREE_NOT_POSSIBLE;
 }
 
+/// No plugin that is on knows repositories, so there is nothing to choose from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
+#[serde(rename_all = "camelCase")]
+#[error("no plugin that is on knows repositories")]
+pub struct RepositoriesNotKnown {}
+
+impl RepositoriesNotKnown {
+	pub const CODE: i64 = error_code::REPOSITORIES_NOT_KNOWN;
+}
+
 /// The session has no worktree in the folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]
@@ -537,7 +547,8 @@ impl ViewNotFound {
 	pub const CODE: i64 = error_code::VIEW_NOT_FOUND;
 }
 
-/// The plugin of a view did not give what a client asked for.
+/// The plugin of a view, or one that knows repositories, did not give what a client asked
+/// for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Error)]
 #[serde(rename_all = "camelCase")]
 #[error("the plugin {plugin} could not answer: {problem}")]

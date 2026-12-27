@@ -175,7 +175,8 @@ pub const EFFORT_NOT_SET: i64 = -32051;
 /// No plugin that is on has the view.
 pub const VIEW_NOT_FOUND: i64 = -32052;
 
-/// The plugin of a view did not give what a client asked for.
+/// The plugin of a view, or one that knows repositories, did not give what a client asked
+/// for.
 pub const VIEW_FAILED: i64 = -32053;
 
 /// A command of a project is one that no shell can get.
@@ -186,3 +187,6 @@ pub const WORKTREE_NOT_POSSIBLE: i64 = -32056;
 
 /// The session has no worktree in the folder.
 pub const WORKTREE_NOT_FOUND: i64 = -32057;
+
+/// No plugin that is on knows repositories.
+pub const REPOSITORIES_NOT_KNOWN: i64 = -32058;

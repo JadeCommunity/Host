@@ -12,6 +12,7 @@ use crate::SUPPORTED_VERSIONS;
 use crate::SubscriptionClosed;
 use crate::SubscriptionUpdate;
 use crate::SubscriptionUpdatePart;
+use crate::WorktreeCheck;
 use crate::method;
 use crate::method::Method;
 use schemars::SchemaGenerator;
@@ -48,6 +49,7 @@ pub fn generate() -> String {
 	describe::<method::ProjectRename>(&mut generator, &mut methods);
 	describe::<method::ProjectSetMark>(&mut generator, &mut methods);
 	describe::<method::ProjectSetWorktrees>(&mut generator, &mut methods);
+	describe::<method::ProjectListRepositories>(&mut generator, &mut methods);
 	describe::<method::ProjectRemove>(&mut generator, &mut methods);
 	describe::<method::SessionList>(&mut generator, &mut methods);
 	describe::<method::SessionCreate>(&mut generator, &mut methods);
@@ -86,6 +88,9 @@ pub fn generate() -> String {
 		SUBSCRIPTION_UPDATE_PART_METHOD: { "params": generator.subschema_for::<SubscriptionUpdatePart>() },
 		SUBSCRIPTION_CLOSED_METHOD: { "params": generator.subschema_for::<SubscriptionClosed>() },
 	});
+
+	// A plugin sends it, and no method has it. The SDK of the plugins makes its types from here.
+	generator.subschema_for::<WorktreeCheck>();
 
 	let message = generator.subschema_for::<Message>();
 

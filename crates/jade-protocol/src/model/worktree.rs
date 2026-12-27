@@ -1,3 +1,4 @@
+use crate::SessionIdentifier;
 use crate::open::open_enum;
 use crate::open::open_union;
 use schemars::JsonSchema;
@@ -82,6 +83,104 @@ pub struct SessionWorktree {
 	/// agent hears of it too.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub incomplete: bool,
+}
+
+/// The repositories in which a session of a project can work: what a plugin answers, and
+/// the result of `project/list_repositories`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRepositories {
+	/// The repository that has the folder of the project, or else those right inside of it.
+	pub repositories: Vec<ProjectRepository>,
+}
+
+/// A repository in which a session of a project can work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRepository {
+	/// The first folder of the repository, which a [`NewWorktree`] names.
+	pub folder: String,
+
+	/// The branch of the first folder, from which a new one starts. Left out, it has none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub branch: Option<String>,
+
+	/// Whether the repository has the folder of the project. The agent of a session then
+	/// runs inside of its worktree.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub has_project: bool,
+
+	/// Where Jade makes its worktrees. The path of one is this, a slash and the name of its
+	/// branch. The host says it, and not the plugin.
+	#[serde(default)]
+	pub worktrees_folder: String,
+
+	/// The worktrees that are there, without the first folder.
+	#[serde(default)]
+	pub worktrees: Vec<RepositoryWorktree>,
+}
+
+/// A worktree that a session can take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryWorktree {
+	/// The absolute path of the worktree, which an [`ExistingWorktree`] names.
+	pub folder: String,
+
+	/// The branch of the worktree. Left out, it has none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub branch: Option<String>,
+
+	/// The sessions that work there and are not settled, oldest first. The host says it, and
+	/// not the plugin.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub sessions: Vec<SessionIdentifier>,
+}
+
+open_enum! {
+	/// Why Jade does not take a worktree away.
+	pub enum WorktreeHoldKind {
+		/// It has files that are not committed.
+		Files = "files",
+
+		/// It has ignored files that nothing makes again, as far as the plugin knows.
+		IgnoredFiles = "ignoredFiles",
+
+		/// It has commits that are not known to be on the main branch or in a merged pull
+		/// request.
+		Commits = "commits",
+
+		/// Another repository or worktree is inside of it.
+		Nested = "nested",
+	}
+}
+
+/// A reason to keep a worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeHold {
+	pub kind: WorktreeHoldKind,
+
+	/// How many files, commits or folders there are. Left out, nobody counted.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub count: Option<u64>,
+
+	/// The first of the files or folders, inside of the worktree.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub paths: Vec<String>,
+
+	/// What kept the plugin from finding it out, for the person. Without it the reason is
+	/// certain.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub problem: Option<String>,
+}
+
+/// What a plugin answers about a worktree that Jade is about to take away.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeCheck {
+	/// Why it has to stay. Without a reason, nothing would be lost with it.
+	pub holds: Vec<WorktreeHold>,
 }
 
 /// The most bytes that the host keeps of what the command of a worktree prints.
